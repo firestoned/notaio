@@ -21,7 +21,7 @@
 //! | I011 | SandboxAudience objects in the inputs, but no platform audience namespace: their rules were not checked (a warning) |
 //! | I012 | A policy includes a policy that is not in the inputs, in its namespace (ADR-0023) |
 //!
-//! With `--platform-audience-namespace`, every SandboxAudience is linted (L017, L022 to L029)
+//! With `--platform-audience-namespace`, every SandboxAudience is linted (L017, L022 to L029, L037)
 //! and every policy's grants are checked against the definitions (L027, L028, and the definition
 //! half of L014), as the controller does once `NOTAIO_AUDIENCE_PLATFORM_NAMESPACE` is set
 //! (ADR-0020). Without it, policies are checked as before.

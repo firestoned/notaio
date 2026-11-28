@@ -1,0 +1,29 @@
+# A registry audience (ADR-0022): an image registry the sandbox's image is pulled from, marked
+# `role: registry` (the default is `api`). The marker is signed in the definition, and the
+# consumer serves the two roles apart: a registry is pulled from, never called as an API.
+# A registry audience is published under bundle schema audience-bundle/v2; an API one stays v1.
+#
+# L037: a registry lists its rules, and every rule is GET or HEAD on a path under /v2/. An
+# empty list (every method and path, for an API audience) is refused. A team may define one.
+#
+# Granting it needs nothing new: a grant stays inside these rules (L028) and the host must be in
+# the ceiling of every policy that grants it (L014), so Security still approves each registry.
+# Not granted by any example policy, so no ceiling here has to list it.
+apiVersion: sandbox.firestoned.io/v1alpha2
+kind: SandboxAudience
+metadata:
+  name: team-registry
+  namespace: sandboxes
+spec:
+  role: registry
+  credential:
+    backend: secret
+    placement: gateway
+    format: basic
+    source:
+      secretRef: { name: team-registry-pull, tokenKey: token, usernameKey: username }
+  endpoints: ["registry.foo.io:443"]
+  rules:
+    - { method: GET, path: "/v2/**" }
+    - { method: HEAD, path: "/v2/**" }
+  maxTtlSeconds: 300

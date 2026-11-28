@@ -5,7 +5,7 @@
 //! type, so a policy bundle can never verify as an audience bundle, nor the reverse.
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use sandboxpolicy_types::AudienceDefinition;
+use sandboxpolicy_types::{AudienceDefinition, AudienceRole};
 use serde::{Deserialize, Serialize};
 
 use crate::dsse::{pae, signed_envelope};
@@ -15,8 +15,13 @@ use crate::{
     TrustedKeys, VerifyOptions,
 };
 
-/// The schema of an audience bundle's payload.
+/// The schema of an API audience bundle's payload (`role: api`, the field absent).
 pub const AUDIENCE_SCHEMA: &str = "sandbox.firestoned.io/audience-bundle/v1";
+
+/// The schema of a registry audience bundle's payload (`role: registry`, ADR-0022 decision 3). A
+/// consumer that predates it refuses the bundle at the schema check, so a registry audience is
+/// never served as an API one.
+pub const AUDIENCE_SCHEMA_V2: &str = "sandbox.firestoned.io/audience-bundle/v2";
 
 /// The DSSE payload type of an audience bundle.
 pub const AUDIENCE_PAYLOAD_TYPE: &str = "application/vnd.firestoned.sandboxaudience.bundle.v1+json";
@@ -45,6 +50,15 @@ pub struct AudienceBundleContent {
 }
 
 impl AudienceBundleContent {
+    /// The schema this content is published under: `v2` for a registry definition, `v1` for an
+    /// API one (ADR-0022, decision 3).
+    pub fn schema(&self) -> &'static str {
+        match self.definition.role {
+            AudienceRole::Api => AUDIENCE_SCHEMA,
+            AudienceRole::Registry => AUDIENCE_SCHEMA_V2,
+        }
+    }
+
     /// RFC 8785 canonical bytes of the content (ADR-0005).
     ///
     /// # Errors
@@ -77,14 +91,15 @@ pub struct AudienceBundlePayload {
 }
 
 impl AudienceBundlePayload {
-    /// A payload for `content`, with its digest.
+    /// A payload for `content`, with its digest, under the schema its role calls for
+    /// ([`AudienceBundleContent::schema`]).
     ///
     /// # Errors
     /// As [`AudienceBundleContent::canonical_bytes`].
     pub fn new(meta: BundleMeta, content: AudienceBundleContent) -> Result<Self, BundleError> {
         let content_digest = content.digest()?;
         Ok(AudienceBundlePayload {
-            schema: AUDIENCE_SCHEMA.to_string(),
+            schema: content.schema().to_string(),
             meta,
             content,
             content_digest,
@@ -128,12 +143,15 @@ pub fn sign_audience_bundle(
 }
 
 /// Verify an audience envelope and return the payload. Fails closed on every check, in the same
-/// order as [`crate::verify_bundle`]: payload type, signature, schema, digest, validity window,
-/// minimum version.
+/// order as [`crate::verify_bundle`]: payload type, signature, schema (and that the schema matches
+/// the definition's role), digest, validity window, minimum version.
 ///
 /// # Errors
 /// `BundleError::PayloadType` for anything but [`AUDIENCE_PAYLOAD_TYPE`] (a policy bundle
-/// included), and otherwise as [`crate::verify_bundle`].
+/// included), `BundleError::Schema` for a schema that is neither [`AUDIENCE_SCHEMA`] nor
+/// [`AUDIENCE_SCHEMA_V2`] or that does not match the definition's role (a `v1` payload carrying
+/// `role`, a `v2` payload that is not `role: registry`), and otherwise as
+/// [`crate::verify_bundle`].
 pub fn verify_audience_bundle(
     env: &Envelope,
     keys: &TrustedKeys,
@@ -148,7 +166,7 @@ pub fn verify_audience_bundle(
     check_signature(env, &bytes, keys)?;
     let payload: AudienceBundlePayload =
         serde_json::from_slice(&bytes).map_err(|e| BundleError::Malformed(e.to_string()))?;
-    if payload.schema != AUDIENCE_SCHEMA {
+    if payload.schema != payload.content.schema() {
         return Err(BundleError::Schema(payload.schema));
     }
     if payload.content.digest()? != payload.content_digest {

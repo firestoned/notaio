@@ -2,6 +2,40 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-11-28 18:00] - ADR-0022 accepted and implemented: a registry audience, marked by `role`
+
+**Author:** Erick Bourgeois
+
+### Added
+- `role: api | registry` on `AudienceDefinition` (default `api`, serialised only when `registry`, so
+  no existing audience digest or version moves), and a `Role` printed column on `SandboxAudience`.
+- Lint `L037`: a registry audience lists its rules and every one is `GET` or `HEAD` under `/v2/`,
+  platform and team audiences alike, in the controller and `notaio lint`.
+- Audience bundle schema `audience-bundle/v2` for a registry definition (`AUDIENCE_SCHEMA_V2`);
+  an API definition stays `v1`. `verify_audience_bundle` accepts both and refuses a mismatch of
+  schema and role with `BundleError::Schema`.
+- Conformance: `audience-bundle-v2.schema.json` and the vectors `accepted-registry-v2`,
+  `refused-v1-with-role`, `refused-v2-without-role`.
+
+### Changed
+- `examples/sandboxaudience-registry.yaml` (a team registry audience, passes `make policy-lint`),
+  and `ROADMAPS.md` M4 records ADR-0022 as done, with mediatore's side still open.
+- ADR-0022 Accepted. `docs/threat-model-mapping.md`: new row for the registry audience, full pass
+  stamped 2026-11-28 (no other row changed). `docs/architecture.md`, the audiences concept page and
+  the generated reference are current.
+- `refused_in_collision`: `!a || b` in place of `!(a && !b)` (clippy `nonminimal_bool`, no change in
+  behaviour).
+
+### Why
+mediatore ADR-0063 needs a registry marker a bundle can carry, so an installation with gateways can
+move to `audience_definitions.mode: bundles`.
+
+### Impact
+- [x] Breaking change (CRD schema, bundle schema, public API)
+- [x] Requires cluster rollout (CRDs, profiles or controller)
+- [ ] Config or examples change only
+- [ ] Documentation only
+
 ## [2026-11-28 16:20] - v0.9.0 released, release N of roadmap 05
 
 **Author:** Erick Bourgeois

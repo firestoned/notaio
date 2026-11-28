@@ -41,6 +41,7 @@ fn openbao() -> CredentialSource {
 
 fn def(endpoint: &str) -> AudienceDefinition {
     AudienceDefinition {
+        role: Default::default(),
         credential: AudienceCredential {
             backend: Backend::Secret,
             placement: Placement::Gateway,
@@ -447,6 +448,96 @@ fn ordinary_lowercase_headers_pass() {
     }];
     let a = audience("team-a", "x", d);
     assert!(lint_one(&a, std::slice::from_ref(&a)).is_empty());
+}
+
+// L037 (ADR-0022 decision 2)
+
+fn registry(ns: &str, rules: Vec<EndpointRule>) -> SandboxAudience {
+    let mut d = def("registry.example.com:443");
+    d.role = sandboxpolicy_types::AudienceRole::Registry;
+    d.rules = rules;
+    audience(ns, "reg", d)
+}
+
+#[test]
+fn a_registry_that_only_reads_under_v2_passes_l037() {
+    for ns in ["team-a", PLATFORM] {
+        let a = registry(
+            ns,
+            vec![rule("GET", "/v2/**"), rule("HEAD", "/v2/*/manifests/*")],
+        );
+        assert!(lint_one(&a, std::slice::from_ref(&a)).is_empty(), "{ns}");
+    }
+}
+
+#[test]
+fn a_registry_with_no_rules_is_l037() {
+    for ns in ["team-a", PLATFORM] {
+        let a = registry(ns, vec![]);
+        assert_eq!(
+            codes(&lint_one(&a, std::slice::from_ref(&a))),
+            ["L037"],
+            "{ns}"
+        );
+    }
+}
+
+#[test]
+fn a_registry_rule_that_writes_or_leaves_v2_is_l037() {
+    for r in [
+        rule("PUT", "/v2/**"),
+        rule("*", "/v2/**"),
+        rule("DELETE", "/v2/x"),
+        rule("GET", "/other/**"),
+        rule("GET", "/v2"),
+        rule("GET", "/**"),
+    ] {
+        let a = registry("team-a", vec![r.clone()]);
+        assert_eq!(
+            codes(&lint_one(&a, std::slice::from_ref(&a))),
+            ["L037"],
+            "{} {}",
+            r.method,
+            r.path
+        );
+    }
+}
+
+#[test]
+fn a_malformed_registry_rule_is_l017_only() {
+    let a = registry("team-a", vec![rule("GET", "/v2/../admin")]);
+    assert_eq!(codes(&lint_one(&a, std::slice::from_ref(&a))), ["L017"]);
+}
+
+#[test]
+fn an_api_audience_with_no_rules_is_not_l037() {
+    let mut d = def("api.example.com:443");
+    d.rules = vec![];
+    let a = audience("team-a", "x", d);
+    assert!(lint_one(&a, std::slice::from_ref(&a)).is_empty());
+}
+
+#[test]
+fn a_grant_of_a_registry_wider_than_its_definition_is_l028() {
+    let a = registry("team-a", vec![rule("GET", "/v2/**")]);
+    let cat = AudienceCatalog::new(PLATFORM, std::slice::from_ref(&a));
+    let mut g = grant("reg");
+    g.rules = vec![rule("PUT", "/v2/x")];
+    assert_eq!(codes(&lint_grants(&[g], "team-a", &cat)), ["L028"]);
+}
+
+#[test]
+fn a_registry_content_is_published_as_v2() {
+    let a = registry("team-a", vec![rule("GET", "/v2/**")]);
+    assert_eq!(
+        audience_content(&a).schema(),
+        sandboxpolicy_bundle::AUDIENCE_SCHEMA_V2
+    );
+}
+
+#[test]
+fn l037_is_in_the_rule_table() {
+    assert!(crate::lint::RULES.iter().any(|(c, _)| *c == "L037"));
 }
 
 // L029

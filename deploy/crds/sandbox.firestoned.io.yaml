@@ -855,6 +855,9 @@ spec:
   scope: Namespaced
   versions:
   - additionalPrinterColumns:
+    - jsonPath: .spec.role
+      name: Role
+      type: string
     - jsonPath: .spec.credential.backend
       name: Backend
       type: string
@@ -1024,6 +1027,14 @@ spec:
                 format: int64
                 minimum: 0.0
                 type: integer
+              role:
+                description: |-
+                  What the audience is for: `api` (the default) or `registry` (ADR-0022). Serialised only
+                  when it is `registry`.
+                enum:
+                - api
+                - registry
+                type: string
               rules:
                 default: []
                 description: The widest any grant may be (L028). None means every method and path.

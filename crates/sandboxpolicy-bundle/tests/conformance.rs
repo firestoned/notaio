@@ -150,6 +150,9 @@ fn the_audience_suite_covers_every_case_a_consumer_can_see() {
         "refused-not-yet-valid",
         "refused-below-min-version",
         "refused-malformed",
+        "accepted-registry-v2",
+        "refused-v1-with-role",
+        "refused-v2-without-role",
     ] {
         assert!(names.contains(name), "no audience vector {name}");
     }

@@ -21,6 +21,7 @@ use crate::Condition;
     namespaced,
     status = "SandboxAudienceStatus",
     shortname = "sbaudience",
+    printcolumn = r#"{"name":"Role","type":"string","jsonPath":".spec.role"}"#,
     printcolumn = r#"{"name":"Backend","type":"string","jsonPath":".spec.credential.backend"}"#,
     printcolumn = r#"{"name":"Placement","type":"string","jsonPath":".spec.credential.placement"}"#,
     printcolumn = r#"{"name":"Version","type":"integer","jsonPath":".status.bundleVersion"}"#,

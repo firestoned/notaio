@@ -1,7 +1,8 @@
 # ADR-0022: A registry audience, marked by `role` on the definition
 
-- **Status:** Proposed
-- **Date:** 2026-11-23
+- **Status:** Accepted
+- **Date:** 2026-11-28
+- **Proposed:** 2026-11-23
 - **Deciders:** Erick Bourgeois
 - **Amended:** 2026-11-26 (lint code `L037`, not `L030`, which ADR-0019 reserved first)
 - **Related:** Extends [ADR-0020](0020-sandbox-audience.md) (the `SandboxAudience` definition and
@@ -90,6 +91,8 @@ Two facts about the current code shape the decision:
    after the consumer moves: a registry audience published before the broker reads it is absent
    there, fail closed, and appears once the broker's pin moves. mediatore R-63's ordering (the
    broker first) is no longer a requirement, only the order in which registries start working.
+
+Implemented 2026-11-28 (threat model pass done the same day).
 
 The CALM step is deferred: notaio has no CALM model yet, so `docs/architecture.md` takes the change
 (ADD rule, step 2).

@@ -28,7 +28,7 @@ mod verify;
 pub use audience::{
     audience_envelope, audience_signing_input, sign_audience_bundle, verify_audience_bundle,
     AudienceBundleContent, AudienceBundlePayload, AudienceRef, AUDIENCE_PAYLOAD_TYPE,
-    AUDIENCE_SCHEMA,
+    AUDIENCE_SCHEMA, AUDIENCE_SCHEMA_V2,
 };
 pub use content::{
     BundleContent, BundleMeta, BundlePayload, PolicyRef, ProfileRef, SchemaVersion, SCHEMA,

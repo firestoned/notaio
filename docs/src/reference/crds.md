@@ -204,6 +204,7 @@ The definition of one audience (ADR-0020). In the platform audience namespace it
 | `credential.source.secretRef.usernameKey` | string |  | The key holding the username, for `format: basic`. |
 | `endpoints` | array of string | yes | Where the audience is reached, `host:port`, exact names only (L017). Every one must be in the ceiling of each policy that grants the audience (L014). |
 | `maxTtlSeconds` | integer | yes | The longest token lifetime any grant may have (L028), and no more than the ceiling's (L014). |
+| `role` | string: `api`, `registry` |  | What the audience is for: `api` (the default) or `registry` (ADR-0022). Serialised only when it is `registry`. |
 | `rules` | array of object |  | The widest any grant may be (L028). None means every method and path. |
 | `rules[].method` | string | yes | An HTTP method, or `*`. |
 | `rules[].path` | string | yes | A path glob starting with `/`. |
