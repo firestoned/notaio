@@ -2,6 +2,47 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-11-28 21:00] - Bundle schema v4 is the default (roadmap 05 phase 6, ADR-0026 release N+1)
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `crates/notaio/src/cli.rs`: `DEFAULT_BUNDLE_SCHEMA` is `V4`. An unset `NOTAIO_BUNDLE_SCHEMA`
+  signs v4: the policy's groups sorted, a composite's includes and the include behind each entry.
+  `v3` stays selectable, as the rollback for a consumer that cannot read v4; release N+2 removes it.
+  Test first: `the_bundle_schema_is_v4_unless_set_and_v3_rolls_back`.
+- `crates/notaio/src/reference.rs`: the environment reference's default comes from the constant.
+  `docs/src/reference/environment.md` regenerated.
+- `deploy/controller/20-deployment.yaml`: the comment names v4 the default and v3 the rollback.
+- `Makefile` `kind-e2e-schema-v4` and `crates/notaio/tests/e2e_schema_v4.rs`: run against the
+  controller as deployed (the default), roll back to v3 and forward; every other kind suite now
+  signs v4 too.
+- Docs: `concepts/bundle.md` (the v4 payload, its members, the verification order, the v4
+  vectors), the glossary, `guides/consume-a-bundle.md` (when to set `min_schema` V4), the install
+  guide's upgrade box for v0.10.0 (with ADR-0026 D6, running claims at the cutover) and a box for
+  ADR-0022's registry audience (mark one only once every consumer runs v0.9.1), `docs/architecture.md`.
+- ADR-0026's implementation note; roadmap 05 (phase 5's mediatore pin done, phase 6 in code and
+  docs), roadmap 04 phase 4's notaio half, `ROADMAPS.md` rows 04 and 05.
+
+### Threat model pass
+Full pass over `docs/threat-model-mapping.md`, stamp bumped (ADR-0001 to ADR-0024 and ADR-0026).
+Two rows added to "Implemented here": the groups that may claim a sandbox, signed and guarded; the
+include behind each grant of a composite, signed. One to "Supported, enforced elsewhere":
+mediatore's ADR-0066 eligibility check, in shadow. "Not covered yet": eligibility enforced (nothing
+refuses a claim yet; a v3 rollback signs no groups), and a consumer naming the include in its
+report. The old stamp's "v4 fields not built" corrected. `docs/air/mapping.yaml` mi-12 and
+`docs/framework-mapping.md` regenerated. Every other row checked and unchanged.
+
+### Why
+ADR-0026 decision 9: release N+1 makes v4 the default once consumers read it. mediatore took
+release N in #195.
+
+### Impact
+- [x] Breaking change (bundle schema: consumers older than v0.9.0 refuse every bundle by default)
+- [x] Requires cluster rollout (controller)
+- [ ] Config or examples change only
+- [ ] Documentation only
+
 ## [2026-11-28 18:00] - ADR-0022 accepted and implemented: a registry audience, marked by `role`
 
 **Author:** Erick Bourgeois

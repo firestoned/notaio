@@ -13,12 +13,12 @@ is the overview.
 
 ## What is in it
 
-A DSSE envelope (payload type `application/vnd.firestoned.sandboxpolicy.bundle.v3+json`) around a
+A DSSE envelope (payload type `application/vnd.firestoned.sandboxpolicy.bundle.v4+json`) around a
 JSON payload:
 
 ```json
 {
-  "schema": "sandbox.firestoned.io/bundle/v3",
+  "schema": "sandbox.firestoned.io/bundle/v4",
   "meta": { "version": 4, "issuedAt": "…", "notAfter": "…" },
   "content": {
     "policy":   { "namespace": "sandboxes", "name": "agent-default", "uid": "…" },
@@ -26,9 +26,11 @@ JSON payload:
     "knobs":    { "K1.1": "R0", "K1.2": "R1", "…": "every knob, grants applied" },
     "audiences": [ { "name": "internal-git", "access": "Read", "scopes": [ … ], "ttlSeconds": 300,
                      "endpoints": ["git.foo.io:443"], "rules": [ { "method": "GET", "path": "/repos/**" } ] } ],
-    "egress": [ { "endpoint": "host:port", "rules": [ … ] } ], "tools": [ … ],
+    "egress": [ { "endpoint": "host:port", "rules": [ … ], "from": "pypi" } ], "tools": [ … ],
     "lease":    { "maxDurationSeconds": 14400, "maxConcurrent": 1 },
-    "budgets":  { "maxToolCalls": 500, "maxWallClockSeconds": 14400, "maxEgressBytes": 10485760 }
+    "budgets":  { "maxToolCalls": 500, "maxWallClockSeconds": 14400, "maxEgressBytes": 10485760 },
+    "subjects": { "groups": ["firestoned:sandbox-users"] },
+    "includes": [ { "name": "pypi", "uid": "…", "contentDigest": "sha256:…" } ]
   },
   "contentDigest": "sha256:…"
 }
@@ -36,20 +38,39 @@ JSON payload:
 
 - **`content`** is everything that decides what a sandbox may do. Every knob is present, with
   grants applied, so a consumer never has to know the profile or the grants.
+- **`subjects.groups`** is who may claim a sandbox under the policy
+  ([ADR-0024](../adr/0024-subjects-in-the-signed-bundle.md)): identity provider groups, matched
+  exactly, sorted. `[]` means nobody. Always present in v4.
+- **`includes`** and **`from`** appear only in a composite
+  ([ADR-0023](../adr/0023-composed-policies.md)): the policies it includes, as its status records
+  them, and on each audience, egress rule or tool the include that supplied it. An entry the
+  composite wrote itself has no `from`.
+- **`resources`** and **`sources`** have places in v4 and are left out until ADR-0019 and ADR-0016
+  are built. A member with no value is omitted, never written as `null`.
 - **`contentDigest`** is SHA-256 over the RFC 8785 canonical form of `content`
   ([ADR-0005](../adr/0005-canonical-form-rfc-8785.md)), so a consumer in any language can recompute
   it.
-- **`meta.version`** moves only when the digest moves, and never goes backwards.
+- **`meta.version`** moves only when the digest moves, and never goes backwards. Switching the
+  schema moves it once, in either direction.
 - **`meta.notAfter`** is `issuedAt` plus the bundle lifetime (15 minutes by default), clamped to the
   earliest expiry of any grant in it.
+
+v4 is the default since release N+1 of
+[ADR-0026](../adr/0026-bundle-schema-v4-and-its-rollout.md). v3 is the same payload without
+`subjects`, `includes`, `from`, `resources` and `sources`, under
+`application/vnd.firestoned.sandboxpolicy.bundle.v3+json` and `sandbox.firestoned.io/bundle/v3`.
+An operator can still choose it with `NOTAIO_BUNDLE_SCHEMA=v3`, to roll back for a consumer that
+cannot read v4; the release after removes it.
 
 ## How a consumer decides to trust it
 
 `sandboxpolicy_bundle::verify_bundle` fails closed, in this order:
 
-1. The payload type is exactly the one above.
+1. The payload type is the v4 or the v3 one above.
 2. At least one signature verifies (ed25519) against a key the consumer trusts, by key id.
-3. The schema is exactly `sandbox.firestoned.io/bundle/v3`.
+3. The schema pairs with the payload type, v4 with v4 and v3 with v3, and is not below the
+   consumer's `VerifyOptions::min_schema`. A v3 payload carrying any v4 member is refused, and so
+   is a v4 payload without `subjects`.
 4. The recomputed content digest matches `contentDigest`.
 5. `notAfter` is at most one day after `issuedAt`, the longest lifetime notaio signs. A consumer
    may demand less (`VerifyOptions::max_lifetime`).
@@ -73,13 +94,15 @@ exactly what notaio refuses**.
 
 The conformance vectors are that test, as data. Each vector is a real, signed envelope plus
 everything needed to judge it: the consumer's clock, the floor it holds before, and the verdict it
-must reach, with the floor it must be left holding. Seventeen of them cover first sight, a newer
+must reach, with the floor it must be left holding. Seventeen v3 vectors cover first sight, a newer
 version, a recreated policy, and every way to be refused: a downgrade, a stale incarnation, a
 forged signature, an untrusted key, expiry, a bundle from the future, a digest mismatch, an old
 schema, an old payload type, a malformed payload, an audience bundle in place of a policy's,
-another policy's bundle, and a lifetime past the maximum. They are signed with a test-only key that is
-published with them, so anyone can run them, and generated from fixed seeds and clocks, so they
-never change unless the contract does.
+another policy's bundle, and a lifetime past the maximum. Seven v4 vectors add an accepted v4
+bundle and its refusals: a payload type and schema that do not pair either way, a v3 payload with a
+v4 member, a v4 payload without `subjects`, a `null` member, and a member v4 does not have. They
+are signed with a test-only key that is published with them, so anyone can run them, and
+generated from fixed seeds and clocks, so they never change unless the contract does.
 
 notaio runs every vector through its own verifier in CI. A consumer runs the same file through its
 own, in its CI. If both pass, they agree. The list is in

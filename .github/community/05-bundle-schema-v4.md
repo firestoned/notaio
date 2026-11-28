@@ -3,9 +3,11 @@
 
 # Roadmap 05: bundle schema v4, one migration, consumers first
 
-- **Status:** Phases 0 to 4 done, 2026-11-26: ADR-0026, `L034`, the bundle crate verifying v3 and
-  v4, the conformance kit, and the controller able to emit v4 behind `NOTAIO_BUNDLE_SCHEMA` (default
-  v3). Release N (v0.9.0) out 2026-11-28. Next: phase 5, mediatore takes v0.9.0. Opened 2026-11-26.
+- **Status:** Phases 0 to 4 done 2026-11-26: ADR-0026, `L034`, the bundle crate verifying v3 and
+  v4, the conformance kit, and the controller able to emit v4 behind `NOTAIO_BUNDLE_SCHEMA`.
+  Release N (v0.9.0) out 2026-11-28, and mediatore on it (#195). Phase 6 in code and docs: v4 the
+  default for N+1. Next: v4 on the test cluster once mediatore's broker with shadow eligibility
+  runs there, then release N+1, then N+2 (phase 7). Opened 2026-11-26.
 - **Milestone:** M4 in [`ROADMAPS.md`](../../ROADMAPS.md)
 - **Related:** ADR-0002 (the bundle contract, amended by this), ADR-0005 (canonical form),
   ADR-0008 (the consumer's floor), ADR-0013 (the last schema change, v2 to v3), ADR-0014 (how
@@ -203,21 +205,31 @@ N; phase 6 is N+1; phase 7 is N+2.
 
 ### Phase 5: consumers take release N
 
-- [ ] mediatore: the pin moves to N, its conformance tests pass on both schemas, and its broker
+- [x] mediatore: the pin moves to N, its conformance tests pass on both schemas, and its broker
       admits v3 and v4. Nothing enforced yet. Its production code needs no change; ten test sites
       need `.into()` (or `.grant`) where a shared `EgressRule` or `AudienceGrant` goes into a
-      bundle's content (`mediatore-api`, `mediatore-claims`, the gateway e2e).
+      bundle's content (`mediatore-api`, `mediatore-claims`, the gateway e2e). Done 2026-11-28
+      (mediatore #195): v3 17 of 17 and v4 7 of 7 vectors through the broker's own admission, and a
+      kind run with notaio v0.9.0 emitting v4, every bundle admitted, nothing refused.
 - [ ] mediatore: ADR-0066's eligibility check in shadow against v4 bundles on the test cluster.
+      Built and accepted 2026-11-28 (mediatore #195, `policy.eligibility: shadow`); not yet
+      released or deployed on the test cluster.
 
 ### Phase 6: notaio emits v4
 
 - [ ] On the test cluster: `NOTAIO_BUNDLE_SCHEMA=v4`, every bundle v4 within one lifetime, nothing
       refused by mediatore; then rolled back to `v3` and forward again, nothing refused.
 - [ ] **Release N+1**: the default is `v4`; the notes of D8, including D6.
-- [ ] Docs: `concepts/bundle.md`, the glossary, `guides/consume-a-bundle.md`, the install guide's
-      upgrade box, and `docs/architecture.md` (whose bundle row still says "schema v2, frozen").
-- [ ] Roadmap 04 phase 4 done (the notaio half); the threat model pass: the eligibility row and
-      the include-origin row leave "Not covered yet" as far as the code allows.
+- [x] The default is `v4` in code (`DEFAULT_BUNDLE_SCHEMA`), `v3` the rollback; the environment
+      reference, the deployment comment and `e2e_schema_v4`, which now runs under the default, with
+      every other kind suite. Done 2026-11-28, not released.
+- [x] Docs: `concepts/bundle.md`, the glossary, `guides/consume-a-bundle.md`, the install guide's
+      upgrade box (with D6, and a box for ADR-0022's registry audience), and `docs/architecture.md`.
+      Done 2026-11-28.
+- [x] Roadmap 04 phase 4 done (the notaio half); the threat model pass: the groups and the
+      include behind each entry are signed ("Implemented here"), mediatore's shadow check is
+      "Supported, enforced elsewhere", and enforcement stays "Not covered yet"; `docs/air/` mi-12.
+      Done 2026-11-28.
 
 ### Phase 7: drop v3
 

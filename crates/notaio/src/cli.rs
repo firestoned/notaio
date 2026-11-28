@@ -43,13 +43,13 @@ pub fn bundle_lifetime_seconds(raw: Option<&str>) -> anyhow::Result<i64> {
     }
     Ok(secs)
 }
-/// The bundle schema the controller emits, `v3` or `v4` (ADR-0026 decision 5). An operator turns
-/// `v4` on once every consumer reads it, and back off to roll back: the version keeps climbing
-/// either way.
+/// The bundle schema the controller emits, `v4` or `v3` (ADR-0026 decision 5). `v3` is the
+/// rollback, for a consumer that cannot read v4 yet: the version keeps climbing either way. Gone in
+/// the release that drops v3.
 pub const ENV_BUNDLE_SCHEMA: &str = "NOTAIO_BUNDLE_SCHEMA";
-/// What an unset [`ENV_BUNDLE_SCHEMA`] means in this release: v3, so no consumer sees v4 until
-/// someone chooses it (ADR-0026 decision 5).
-pub const DEFAULT_BUNDLE_SCHEMA: SchemaVersion = SchemaVersion::V3;
+/// What an unset [`ENV_BUNDLE_SCHEMA`] means in this release: v4, every consumer having taken the
+/// release that reads it (ADR-0026 decisions 5 and 9).
+pub const DEFAULT_BUNDLE_SCHEMA: SchemaVersion = SchemaVersion::V4;
 
 /// The bundle schema from the raw value of [`ENV_BUNDLE_SCHEMA`], or [`DEFAULT_BUNDLE_SCHEMA`]
 /// when unset.

@@ -201,12 +201,14 @@ mitigations:
   mi-12:
     status: partial
     knobs: [K7.2, K5.2, K5.3]
-    lint: [L005, L006, L010]
-    note: Subjects, eligibility and audience scoping.
+    lint: [L005, L006, L010, L033, L034]
+    note: >
+      Subjects, eligibility and audience scoping. The policy's groups are signed into every bundle
+      by default (schema v4, ADR-0024, ADR-0026) and guarded by `subjects-mismatch`.
     gap: >
       Scoping stops at the audience and token. Access control inside the downstream data store is
-      that system's. Subjects are linted but not signed into the bundle, and no consumer checks
-      them yet (K7.2, roadmap 00 item D3).
+      that system's. mediatore checks a claim's groups against the signed ones in shadow only, so
+      nothing refuses an ineligible claim yet (K7.2, roadmap 00 item D3).
   mi-13:
     status: out_of_scope
     note: Output citation.

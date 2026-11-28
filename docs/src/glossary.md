@@ -79,7 +79,7 @@ What notaio implements, supports or leaves: [Threat Model Mapping](security/thre
 | roadmap `00` | a detailed plan for a milestone | `.github/community/` in the repository |
 | `notaio:v1` | a signing key id: key name and version | [The Bundle](concepts/bundle.md#who-signs) |
 | `v1alpha2` | the API version of the five kinds | [CRD API](reference/crds.md) |
-| `bundle/v3` | the bundle schema | [The Bundle](concepts/bundle.md) |
+| `bundle/v4` | the bundle schema, the default; `bundle/v3` is the one before it, kept for a rollback until the next release | [The Bundle](concepts/bundle.md) |
 
 ## Terms
 
