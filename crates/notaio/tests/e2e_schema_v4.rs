@@ -1,12 +1,12 @@
 // Copyright (c) 2026 Erick Bourgeois, notaio
 // SPDX-License-Identifier: Apache-2.0
-//! e2e: bundle schema v4 from the deployed controller (ADR-0026, roadmap 05 phase 4).
+//! e2e: bundle schema v4 from the deployed controller (ADR-0026, roadmap 05 phases 4 and 6).
 //!
-//! Run with `make kind-e2e-schema-v4`, which starts the controller with
-//! `NOTAIO_BUNDLE_SCHEMA=v4` and always unsets it again. A composite is published as v4 with its
+//! Run with `make kind-e2e-schema-v4`, against the controller as deployed: `NOTAIO_BUNDLE_SCHEMA`
+//! unset, so v4 by default, and unset again afterwards. A composite is published as v4 with its
 //! includes and the include behind each entry; a plain policy signs its groups, sorted; and the
-//! operator's switch is turned to `v3` and back to `v4` while the bundle's version keeps climbing,
-//! which is what lets a consumer that reads both follow a switch either way and a rollback.
+//! operator rolls back to `v3` and forward to `v4` while the bundle's version keeps climbing,
+//! which is what lets a consumer that reads both follow a rollback either way.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -108,8 +108,8 @@ async fn the_controller_emits_v4_and_switches_back_and_forth() {
     let cms: Api<ConfigMap> = Api::namespaced(client.clone(), &ns);
     let deployments: Api<Deployment> = Api::namespaced(client.clone(), &controller_namespace());
 
-    // 1. A composite under v4: its includes as its status records them, and `from` on the entry
-    //    an include supplied only.
+    // 1. A composite under the default, v4: its includes as its status records them, and
+    //    `from` on the entry an include supplied only.
     let dev = unique_name("v4-composite");
     let tools = format!("{dev}-tools");
     create(
@@ -166,7 +166,7 @@ async fn the_controller_emits_v4_and_switches_back_and_forth() {
         [GROUP_A, GROUP_B]
     );
 
-    // 3. The operator turns v4 off: the next bundle is v3, signs no groups, and is a new version.
+    // 3. The operator rolls back to v3: the next bundle is v3, signs no groups, and is a new version.
     switch_schema(&deployments, "v3").await;
     let (env, v3) = published_after(&cms, &plain, v4.meta.version).await;
     assert_eq!(env.payload_type, PAYLOAD_TYPE_V3);

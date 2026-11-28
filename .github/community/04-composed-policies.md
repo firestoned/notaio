@@ -142,8 +142,9 @@ Each phase is shippable and leaves the system no looser than before.
 Built as part of [roadmap 05](05-bundle-schema-v4.md) (D2 and D4 there: `from` lives in the
 bundle crate, not on the CRD's types), which carries the migration.
 
-- [ ] `includes` and per-entry `from` in the v4 payload (D6); conformance vectors for both; the
-      JSON Schema regenerated.
+- [x] `includes` and per-entry `from` in the v4 payload (D6); conformance vectors for both; the
+      JSON Schema regenerated. Done 2026-11-26 in roadmap 05 phases 2 to 4 (signed under
+      `NOTAIO_BUNDLE_SCHEMA=v4`), and by default from release N+1 (roadmap 05 phase 6).
 - [ ] mediatore: `PolicyConformant` and the audit line name the include a finding is about (a
       display change; enforcement is unchanged).
 

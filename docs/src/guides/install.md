@@ -176,10 +176,19 @@ backwards across an upgrade: the controller takes the higher of the status and t
 ConfigMap's annotation.
 
 !!! warning "Upgrading to bundle v4 (ADR-0026)"
-    From v0.9.0, notaio can sign bundle schema v4, which adds who may use a policy (`subjects`) and
-    where a composite's entries came from. It still signs v3 unless `NOTAIO_BUNDLE_SCHEMA=v4` is
-    set on the controller, and a consumer older than v0.9.0 refuses every v4 bundle. So upgrade
-    notaio to v0.9.0 as usual, wait until every consumer (mediatore and anything else that
-    verifies bundles) runs v0.9.0 or later, and only then set `NOTAIO_BUNDLE_SCHEMA=v4`. To roll
-    back, set it to `v3` again: bundle versions keep climbing either way, so no consumer's floor
-    refuses the next bundle. A later release makes v4 the default, and the one after it removes v3.
+    From v0.10.0, notaio signs bundle schema v4 by default, which adds who may use a policy
+    (`subjects`) and where a composite's entries came from. A consumer older than v0.9.0 refuses
+    every v4 bundle. So before upgrading, check that every consumer (mediatore and anything else
+    that verifies bundles) runs v0.9.0 or later; if one does not, set `NOTAIO_BUNDLE_SCHEMA=v3` on
+    the controller for the upgrade and remove it once that consumer has moved. The same setting is
+    the rollback: bundle versions keep climbing either way, so no consumer's floor refuses the next
+    bundle. The cutover re-signs every policy once at a new version; a consumer that ties a running
+    claim to the version it started under (mediatore's `policy.follow`) may refuse that claim at
+    the cutover, so make the change while that check is in shadow or once such claims have
+    drained. The release after v0.10.0 removes v3 and the setting.
+
+!!! warning "A registry audience (ADR-0022)"
+    From v0.9.1 a `SandboxAudience` may say `role: registry`, which notaio signs as
+    `audience-bundle/v2`. A consumer older than v0.9.1 refuses that bundle, so mark an audience
+    `registry` only once every consumer runs v0.9.1 or later. An audience without `role` is `api`,
+    signed exactly as before.

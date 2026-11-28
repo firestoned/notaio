@@ -174,15 +174,17 @@ verifier must follow to agree with notaio's:
 
 ## Bundle schema v4
 
-notaio is moving from bundle schema v3 to v4 ([ADR-0026](../adr/0026-bundle-schema-v4-and-its-rollout.md)),
+notaio signs bundle schema v4 by default ([ADR-0026](../adr/0026-bundle-schema-v4-and-its-rollout.md)),
 which adds who may use the policy (`subjects`), a composite's includes and the include behind each
-entry (`includes`, `from`), and places for `resources` and `sources`. The crate reads both, so take
-the release that does before notaio emits v4: until then everything you receive is v3.
+entry (`includes`, `from`), and places for `resources` and `sources`. The crate reads v3 and v4
+from v0.9.0 on; a consumer older than that refuses every v4 bundle. An operator can still switch
+notaio back to v3 (`NOTAIO_BUNDLE_SCHEMA=v3`) for a consumer that cannot read v4 yet, so keep
+reading both until the release that removes v3.
 
 `payload.schema_version()` says which one you have. A v3 bundle does not state its subjects, which
 is not the same as stating none. If you enforce subjects, set `min_schema: SchemaVersion::V4` in
-your `VerifyOptions` once notaio emits v4, and v3 bundles are refused (`Schema`) rather than read as
-unknown.
+your `VerifyOptions`, and a v3 bundle is refused (`Schema`) rather than read as unknown. Do that
+only once the notaio you read from no longer has v3 turned on, or every bundle it signs is refused.
 
 Two API changes came with v0.9.0, the release that reads v4. A bundle's audiences, egress rules and
 tools are the bundle crate's own types (`BundleAudience`, `BundleEgress`, `BundleTool`), which add

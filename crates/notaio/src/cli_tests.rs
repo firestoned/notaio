@@ -62,8 +62,8 @@ fn a_platform_audience_namespace_is_a_namespace_name() {
 // NOTAIO_BUNDLE_SCHEMA (ADR-0026 decision 5).
 
 #[test]
-fn the_bundle_schema_is_v3_unless_set() {
-    assert_eq!(bundle_schema(None).unwrap(), SchemaVersion::V3);
+fn the_bundle_schema_is_v4_unless_set_and_v3_rolls_back() {
+    assert_eq!(bundle_schema(None).unwrap(), SchemaVersion::V4);
     assert_eq!(bundle_schema(Some("v3")).unwrap(), SchemaVersion::V3);
     assert_eq!(bundle_schema(Some(" v4 ")).unwrap(), SchemaVersion::V4);
 }

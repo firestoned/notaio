@@ -491,8 +491,12 @@ pub fn environment_variables() -> Vec<(&'static str, String, &'static str)> {
         ),
         (
             cli::ENV_BUNDLE_SCHEMA,
-            "v3".to_string(),
-            "The bundle schema the controller emits, `v3` or `v4` (anything else stops the controller). Turn `v4` on only once every consumer runs a release that reads it, and off again to roll back; the version keeps climbing either way (ADR-0026).",
+            match cli::DEFAULT_BUNDLE_SCHEMA {
+                sandboxpolicy_bundle::SchemaVersion::V3 => "v3",
+                sandboxpolicy_bundle::SchemaVersion::V4 => "v4",
+            }
+            .to_string(),
+            "The bundle schema the controller emits, `v4` or `v3` (anything else stops the controller). `v3` is the rollback, for a consumer that cannot read v4 yet; the version keeps climbing either way. Removed in the release that drops v3 (ADR-0026).",
         ),
         (
             cli::ENV_HTTP_ADDR,
