@@ -34,6 +34,10 @@ pub const PAYLOAD_SCHEMA_V4_JSON: &str = include_str!("../conformance/bundle-v4.
 /// The audience bundle vectors (ADR-0020), as generated: the [`AudienceSuite`] in JSON.
 pub const AUDIENCE_VECTORS_JSON: &str = include_str!("../conformance/audience-vectors.json");
 
+/// The JSON Schema of the registry audience bundle payload (`audience-bundle/v2`, ADR-0022).
+pub const AUDIENCE_PAYLOAD_SCHEMA_V2_JSON: &str =
+    include_str!("../conformance/audience-bundle-v2.schema.json");
+
 /// The JSON Schema of the audience bundle payload.
 pub const AUDIENCE_PAYLOAD_SCHEMA_JSON: &str =
     include_str!("../conformance/audience-bundle-v1.schema.json");

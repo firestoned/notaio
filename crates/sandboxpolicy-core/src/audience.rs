@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Erick Bourgeois, notaio
 // SPDX-License-Identifier: Apache-2.0
 //! Audience definitions (ADR-0020): the lint rules on a `SandboxAudience` (L017 on its endpoints
-//! and rules, L022 to L026, L029), on the policy grants that name one (L027, L028), and the
+//! and rules, L022 to L026, L029, L037), on the policy grants that name one (L027, L028), and the
 //! definition's half of the ceiling check (L014). Pure, like the rest of this crate.
 //!
 //! None of this applies until the platform audience namespace is configured: the caller passes no
@@ -12,7 +12,9 @@ use std::collections::BTreeSet;
 use jiff::{SignedDuration, Timestamp};
 use sandboxpolicy_api::{Condition, ExposureCeilingSpec, SandboxAudience, SandboxAudienceStatus};
 use sandboxpolicy_bundle::{AudienceBundleContent, AudienceBundlePayload, AudienceRef, BundleMeta};
-use sandboxpolicy_types::{AudienceGrant, Backend, CredentialSource, EndpointRule, Placement};
+use sandboxpolicy_types::{
+    AudienceGrant, AudienceRole, Backend, CredentialSource, EndpointRule, Placement,
+};
 
 use crate::evaluate::{condition, next_version, REASON_VERSION_EXHAUSTED, VERSION_EXHAUSTED};
 use crate::lint::{endpoint_problem, has_errors, rule_problem, summarize, Finding};
@@ -166,7 +168,7 @@ fn refused_in_collision(
         (Standing::Changed, Standing::New) => false,
         (Standing::Changed, Standing::Stable) => true,
         (Standing::Changed, Standing::Changed) => {
-            !(catalog.is_platform(me) && !catalog.is_platform(other))
+            !catalog.is_platform(me) || catalog.is_platform(other)
         }
     }
 }
@@ -209,6 +211,26 @@ fn header_value_problem(v: &str) -> Option<&'static str> {
     None
 }
 
+/// The method a registry rule may carry besides `GET`.
+const REGISTRY_METHOD_HEAD: &str = "HEAD";
+/// The method a registry rule may carry.
+const REGISTRY_METHOD_GET: &str = "GET";
+/// The registry API's path prefix: a registry rule stays under it (OCI distribution API).
+const REGISTRY_PATH_PREFIX: &str = "/v2/";
+
+/// Why `r` is not a rule a registry audience may hold (L037), if it is not.
+fn registry_rule_problem(r: &EndpointRule) -> Option<&'static str> {
+    let reads = r.method.eq_ignore_ascii_case(REGISTRY_METHOD_GET)
+        || r.method.eq_ignore_ascii_case(REGISTRY_METHOD_HEAD);
+    if !reads {
+        return Some("a registry audience's rules are GET or HEAD only");
+    }
+    if !r.path.starts_with(REGISTRY_PATH_PREFIX) {
+        return Some("a registry audience's rules stay under /v2/");
+    }
+    None
+}
+
 /// The rules on one `SandboxAudience`, given every audience in `catalog`: L017 on its endpoints
 /// and rules, L022 to L026, and the L029 warning.
 pub fn lint_audience(a: &SandboxAudience, catalog: &AudienceCatalog<'_>) -> Vec<Finding> {
@@ -224,6 +246,26 @@ pub fn lint_audience(a: &SandboxAudience, catalog: &AudienceCatalog<'_>) -> Vec<
     for (j, r) in d.rules.iter().enumerate() {
         if let Some(why) = rule_problem(r) {
             out.push(Finding::err("L017", format!("spec.rules[{j}]"), why));
+        }
+    }
+
+    // L037: a registry's ceiling is written out, and it only reads (ADR-0022, decision 2).
+    if d.role == AudienceRole::Registry {
+        if d.rules.is_empty() {
+            out.push(Finding::err(
+                "L037",
+                "spec.rules",
+                "a registry audience lists its rules: GET or HEAD under /v2/, never every method and path",
+            ));
+        }
+        for (j, r) in d.rules.iter().enumerate() {
+            // A malformed rule is L017's; one finding per defect.
+            if rule_problem(r).is_some() {
+                continue;
+            }
+            if let Some(why) = registry_rule_problem(r) {
+                out.push(Finding::err("L037", format!("spec.rules[{j}]"), why));
+            }
         }
     }
 

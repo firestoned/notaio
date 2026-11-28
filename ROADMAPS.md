@@ -162,6 +162,11 @@ notaio computes in the cluster.
   `SandboxAudience`, platform and team audiences by namespace, its own signed bundle, lint `L022`
   to `L029`, opt-in with `NOTAIO_AUDIENCE_PLATFORM_NAMESPACE`. mediatore's consumer side is its
   ADR-0055.
+- A registry audience, marked by `role` on the definition. Done 2026-11-28
+  ([ADR-0022](https://github.com/firestoned/notaio/blob/main/docs/adr/0022-a-registry-audience-marked-by-role.md)):
+  `role: api | registry`, lint `L037`, bundle schema `audience-bundle/v2` for a registry (an API
+  audience stays `v1`), conformance vectors. Open, in mediatore: its pin moves, it reads `role`,
+  and its R-63 closes (its ADR-0063 and ADR-0055).
 - Policies composed of others, signed as one bundle. In progress in
   [roadmap 04](https://github.com/firestoned/notaio/blob/main/.github/community/04-composed-policies.md):
   `spec.includes`, the composite under its own ceiling, so a sandbox that needs several

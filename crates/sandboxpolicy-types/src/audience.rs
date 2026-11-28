@@ -9,6 +9,27 @@ use serde::{Deserialize, Serialize};
 
 use crate::EndpointRule;
 
+/// What an audience is for (ADR-0022).
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AudienceRole {
+    /// Something the workload calls. Every audience before ADR-0022.
+    #[default]
+    Api,
+    /// An image registry the sandbox's image is pulled from. What that means at run time is the
+    /// consumer's; notaio signs the marker and lints the definition (L037).
+    Registry,
+}
+
+impl AudienceRole {
+    /// Is this the default role? Used to leave `role` out of the canonical bytes, so an `api`
+    /// definition's digest is what it was before ADR-0022.
+    pub fn is_api(&self) -> bool {
+        *self == AudienceRole::Api
+    }
+}
+
 /// How the consumer obtains the credential, the vocabulary mediatore implements.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -159,6 +180,10 @@ pub struct AudienceCredential {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AudienceDefinition {
+    /// What the audience is for: `api` (the default) or `registry` (ADR-0022). Serialised only
+    /// when it is `registry`.
+    #[serde(default, skip_serializing_if = "AudienceRole::is_api")]
+    pub role: AudienceRole,
     /// The credential.
     pub credential: AudienceCredential,
     /// Where the audience is reached, `host:port`, exact names only (L017). Every one must be in

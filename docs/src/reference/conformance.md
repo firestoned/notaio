@@ -39,10 +39,13 @@ Bundle schema `sandbox.firestoned.io/bundle/v3`, and `sandbox.firestoned.io/bund
 
 ## Audience bundles
 
-In `audience-vectors.json`, with `audience-bundle-v1.schema.json`, through `conformance::audience_suite` and `run_audience` ([ADR-0020](../adr/0020-sandbox-audience.md)). Bundle schema `sandbox.firestoned.io/audience-bundle/v1`, the same trusted key. Every vector concerns the audience `conformance/artifactory`, its floor kept under the name `audience/artifactory`. A vector with a minimum version is verified with it before the floor.
+In `audience-vectors.json`, with `audience-bundle-v1.schema.json` and `audience-bundle-v2.schema.json`, through `conformance::audience_suite` and `run_audience` ([ADR-0020](../adr/0020-sandbox-audience.md)). Bundle schema `sandbox.firestoned.io/audience-bundle/v1`, the same trusted key. Every vector concerns the audience `conformance/artifactory`, its floor kept under the name `audience/artifactory`. A vector with a minimum version is verified with it before the floor.
 
 | Vector | Floor before | Verdict | What it checks |
 | --- | --- | --- | --- |
+| `accepted-registry-v2` | none | accepted, v3 | A registry audience (role: registry) under audience-bundle/v2: accepted and becomes the floor. |
+| `refused-v1-with-role` | none | refused: `Schema` | Validly signed, a registry definition (role: registry) under the v1 schema: refused, the schema and the role disagree (ADR-0022, decision 3). |
+| `refused-v2-without-role` | none | refused: `Schema` | Validly signed, an API definition under the v2 schema: refused, the schema and the role disagree (ADR-0022, decision 3). |
 | `accepted-first-sight` | none | accepted, v3 | No floor yet: a valid audience bundle is accepted and becomes the floor. |
 | `accepted-same-version` | v3 of `0011` | accepted, v3 | The floor's own version again (a re-delivery): accepted, the floor unchanged. |
 | `accepted-newer-version` | v2 of `0011` | accepted, v3 | A higher version of the same incarnation: accepted, the floor moves up. |

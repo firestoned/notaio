@@ -132,6 +132,10 @@
           "format": "uint32",
           "minimum": 0
         },
+        "role": {
+          "description": "What the audience is for: `api` (the default) or `registry` (ADR-0022). Serialised only\nwhen it is `registry`.",
+          "$ref": "#/$defs/AudienceRole"
+        },
         "rules": {
           "description": "The widest any grant may be (L028). None means every method and path.",
           "type": "array",
@@ -166,6 +170,21 @@
         "namespace",
         "name",
         "uid"
+      ]
+    },
+    "AudienceRole": {
+      "description": "What an audience is for (ADR-0022).",
+      "oneOf": [
+        {
+          "description": "Something the workload calls. Every audience before ADR-0022.",
+          "type": "string",
+          "const": "api"
+        },
+        {
+          "description": "An image registry the sandbox's image is pulled from. What that means at run time is the\nconsumer's; notaio signs the marker and lints the definition (L037).",
+          "type": "string",
+          "const": "registry"
+        }
       ]
     },
     "Backend": {

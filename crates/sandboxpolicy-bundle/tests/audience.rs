@@ -12,12 +12,13 @@ use jiff::{SignedDuration, Timestamp};
 use sandboxpolicy_bundle::floor::{MemoryFloor, VersionFloor};
 use sandboxpolicy_bundle::*;
 use sandboxpolicy_types::{
-    AudienceCredential, AudienceDefinition, Backend, Budgets, CredentialFormat, CredentialSource,
-    EndpointRule, Lease, Placement, SecretRef,
+    AudienceCredential, AudienceDefinition, AudienceRole, Backend, Budgets, CredentialFormat,
+    CredentialSource, EndpointRule, Lease, Placement, SecretRef,
 };
 
 fn definition() -> AudienceDefinition {
     AudienceDefinition {
+        role: Default::default(),
         credential: AudienceCredential {
             backend: Backend::Secret,
             placement: Placement::Gateway,
@@ -205,6 +206,68 @@ fn a_wrong_schema_is_rejected() {
     let s = signer();
     let mut p = payload(1);
     p.schema = SCHEMA.to_string();
+    let env = sign_audience_bundle(&p, &s).unwrap();
+    let err = verify_audience_bundle(&env, &trusted(&s), &VerifyOptions::at(now())).unwrap_err();
+    assert!(matches!(err, BundleError::Schema(_)), "{err}");
+}
+
+fn registry_content() -> AudienceBundleContent {
+    let mut c = content();
+    c.definition.role = AudienceRole::Registry;
+    c.definition.rules = vec![EndpointRule {
+        method: "GET".into(),
+        path: "/v2/**".into(),
+    }];
+    c
+}
+
+/// ADR-0022 decision 1: `role` is left out for `api`, so no existing digest moves.
+#[test]
+fn an_api_definition_serialises_no_role() {
+    let bytes = String::from_utf8(content().canonical_bytes().unwrap()).unwrap();
+    assert!(!bytes.contains("role"), "{bytes}");
+    let back: AudienceDefinition = serde_json::from_str(r#"{"credential":{"backend":"none","placement":"gateway"},"endpoints":[],"maxTtlSeconds":1}"#).unwrap();
+    assert_eq!(back.role, AudienceRole::Api);
+}
+
+#[test]
+fn a_registry_definition_is_signed_as_v2_and_round_trips() {
+    let s = signer();
+    let p = AudienceBundlePayload::new(meta(2, now()), registry_content()).unwrap();
+    assert_eq!(p.schema, AUDIENCE_SCHEMA_V2);
+    assert_eq!(
+        AUDIENCE_SCHEMA_V2,
+        "sandbox.firestoned.io/audience-bundle/v2"
+    );
+    let env = sign_audience_bundle(&p, &s).unwrap();
+    let out = verify_audience_bundle(&env, &trusted(&s), &VerifyOptions::at(now())).unwrap();
+    assert_eq!(out.content.definition.role, AudienceRole::Registry);
+    assert!(String::from_utf8(out.content.canonical_bytes().unwrap())
+        .unwrap()
+        .contains(r#""role":"registry""#));
+}
+
+#[test]
+fn an_api_definition_stays_v1() {
+    assert_eq!(payload(1).schema, AUDIENCE_SCHEMA);
+}
+
+/// ADR-0022 decision 3: the schema and the role must agree, both ways.
+#[test]
+fn a_v1_payload_carrying_a_role_is_rejected() {
+    let s = signer();
+    let mut p = AudienceBundlePayload::new(meta(1, now()), registry_content()).unwrap();
+    p.schema = AUDIENCE_SCHEMA.to_string();
+    let env = sign_audience_bundle(&p, &s).unwrap();
+    let err = verify_audience_bundle(&env, &trusted(&s), &VerifyOptions::at(now())).unwrap_err();
+    assert!(matches!(err, BundleError::Schema(_)), "{err}");
+}
+
+#[test]
+fn a_v2_payload_that_is_not_a_registry_is_rejected() {
+    let s = signer();
+    let mut p = payload(1);
+    p.schema = AUDIENCE_SCHEMA_V2.to_string();
     let env = sign_audience_bundle(&p, &s).unwrap();
     let err = verify_audience_bundle(&env, &trusted(&s), &VerifyOptions::at(now())).unwrap_err();
     assert!(matches!(err, BundleError::Schema(_)), "{err}");

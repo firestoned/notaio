@@ -28,11 +28,11 @@ use sandboxpolicy_bundle::floor::FloorEntry;
 use sandboxpolicy_bundle::{
     sign_audience_bundle, sign_bundle, AudienceBundleContent, AudienceBundlePayload, AudienceRef,
     BundleContent, BundleMeta, BundlePayload, BundleTool, Ed25519Signer, Envelope, IncludeRef,
-    PolicyRef, ProfileRef, Signature, Signer as _, Subjects, AUDIENCE_SCHEMA,
+    PolicyRef, ProfileRef, Signature, Signer as _, Subjects, AUDIENCE_SCHEMA, AUDIENCE_SCHEMA_V2,
     MAX_BUNDLE_LIFETIME_SECONDS, PAYLOAD_TYPE_V3, PAYLOAD_TYPE_V4, SCHEMA, SCHEMA_V4,
 };
 use sandboxpolicy_types::{
-    Access, AudienceCredential, AudienceDefinition, AudienceGrant, Backend, Budgets,
+    Access, AudienceCredential, AudienceDefinition, AudienceGrant, AudienceRole, Backend, Budgets,
     CredentialFormat, CredentialSource, EndpointRule, KnobId, Lease, Placement, SecretRef, Step,
     ToolRef,
 };
@@ -425,6 +425,7 @@ fn audience_content(uid: &str) -> AudienceBundleContent {
             uid: uid.into(),
         },
         definition: AudienceDefinition {
+            role: Default::default(),
             credential: AudienceCredential {
                 backend: Backend::Secret,
                 placement: Placement::Gateway,
@@ -512,7 +513,24 @@ fn audience_suite() -> Result<AudienceSuite, String> {
     )
     .map_err(|e| e.to_string())?;
 
+    // ADR-0022: a registry definition is `v2`, and the schema and the role must agree.
+    let registry_good = {
+        let mut c = audience_content(uid);
+        c.definition.role = AudienceRole::Registry;
+        AudienceBundlePayload::new(good.meta.clone(), c).map_err(|e| e.to_string())?
+    };
+    let mut v1_with_role = registry_good.clone();
+    v1_with_role.schema = AUDIENCE_SCHEMA.into();
+    let mut v2_without_role = good.clone();
+    v2_without_role.schema = AUDIENCE_SCHEMA_V2.into();
+
     let vectors = vec![
+        accepted("accepted-registry-v2", "A registry audience (role: registry) under audience-bundle/v2: accepted and becomes the floor.",
+            None, &sign_audience(&registry_good, TRUSTED_SEED)?, entry(uid, 3, at(11, 0))),
+        refused("refused-v1-with-role", "Validly signed, a registry definition (role: registry) under the v1 schema: refused, the schema and the role disagree (ADR-0022, decision 3).",
+            at(12, 0), None, sign_audience(&v1_with_role, TRUSTED_SEED)?, "Schema"),
+        refused("refused-v2-without-role", "Validly signed, an API definition under the v2 schema: refused, the schema and the role disagree (ADR-0022, decision 3).",
+            at(12, 0), None, sign_audience(&v2_without_role, TRUSTED_SEED)?, "Schema"),
         accepted("accepted-first-sight", "No floor yet: a valid audience bundle is accepted and becomes the floor.",
             None, &env, entry(uid, 3, at(11, 0))),
         accepted("accepted-same-version", "The floor's own version again (a re-delivery): accepted, the floor unchanged.",
@@ -581,7 +599,14 @@ fn main() -> ExitCode {
             .map_err(|e| e.to_string())?;
         let schema = schemars::schema_for!(AudienceBundlePayload);
         let schema = serde_json::to_string_pretty(&schema).map_err(|e| e.to_string())?;
-        std::fs::write(dir.join("audience-bundle-v1.schema.json"), schema + "\n")
+        // One struct describes both schema strings; v2 differs by the `schema` value and by
+        // `role: registry`, so the two files carry the same shape (ADR-0022, decision 3).
+        std::fs::write(
+            dir.join("audience-bundle-v1.schema.json"),
+            format!("{schema}\n"),
+        )
+        .map_err(|e| e.to_string())?;
+        std::fs::write(dir.join("audience-bundle-v2.schema.json"), schema + "\n")
             .map_err(|e| e.to_string())
     };
     match write() {

@@ -40,6 +40,7 @@ namespace. notaio never reads the Secret; it signs the reference, and the consum
 | L024 | A team audience and a platform audience never share a name |
 | L025 | Within what one namespace can see, an endpoint belongs to one audience |
 | L026 | `header` and `extraHeaders` names are lowercase tokens and none of the reserved framing headers; `extraHeaders` values are printable ASCII with no line break |
+| L037 | A registry audience (`role: registry`) lists its rules, and every one is `GET` or `HEAD` on a path under `/v2/` |
 | L029 | A team audience in the proxy is a warning: its credential sits in the pool VM's memory |
 
 And on every policy that grants an audience:
@@ -69,11 +70,26 @@ sides.
 `extraHeaders` values are published in the bundle as written. Never put a credential in one: that
 is what `source` is for.
 
+## A registry audience
+
+An audience that is an image registry the sandbox's image is pulled from sets `role: registry`
+([ADR-0022](../adr/0022-a-registry-audience-marked-by-role.md)); the default is `role: api`. The
+marker is signed in the definition and the consumer serves the two apart: a registry is pulled
+from, never called as an API. notaio signs and lints it (L037) and enforces nothing at pull time.
+A team may define a registry audience. Granting one needs nothing new: L028 keeps the grant inside
+the definition and L014 keeps the registry's hosts inside the ceiling.
+
+```yaml
+role: registry
+rules:
+  - { method: GET, path: /v2/** }
+```
+
 ## The signed audience bundle
 
 Each valid `SandboxAudience` is compiled into its own DSSE envelope, payload type
 `application/vnd.firestoned.sandboxaudience.bundle.v1+json`, schema
-`sandbox.firestoned.io/audience-bundle/v1`, signed with the policy bundles' key. Because DSSE signs
+`sandbox.firestoned.io/audience-bundle/v1` (`v2` for a registry audience: the schema and the role must agree, so a consumer that predates `role` refuses it), signed with the policy bundles' key. Because DSSE signs
 the payload type, a policy bundle never verifies as an audience bundle, nor the reverse. It is
 published to the ConfigMap `<audience>-audience` in the audience's namespace, under
 `audience.dsse.json`, with the same version and digest annotations as a policy bundle, and owned by

@@ -503,7 +503,7 @@ fn rules_table_matches_the_documented_codes() {
             "{code} differs between RULES and the documented table"
         );
     }
-    assert_eq!(sandboxpolicy_core::lint::RULES.len(), 33);
+    assert_eq!(sandboxpolicy_core::lint::RULES.len(), 34);
 }
 
 fn ready_reason(o: &EvalOutput) -> Option<&str> {
@@ -890,6 +890,7 @@ fn definition_of(name: &str, ns: &str, endpoint: &str) -> SandboxAudience {
         name,
         SandboxAudienceSpec {
             definition: AudienceDefinition {
+                role: Default::default(),
                 credential: AudienceCredential {
                     backend: Backend::Secret,
                     placement: Placement::Gateway,
