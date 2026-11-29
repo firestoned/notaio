@@ -17,7 +17,7 @@ Pin a release tag ([ADR-0014](../adr/0014-consumer-distribution.md)):
 
 ```toml
 [dependencies]
-sandboxpolicy-bundle = { git = "https://github.com/firestoned/notaio", tag = "v0.9.0" }
+sandboxpolicy-bundle = { git = "https://github.com/firestoned/notaio", tag = "v0.9.2" }
 ```
 
 and allow the source in your `deny.toml`:
@@ -192,6 +192,14 @@ tools are the bundle crate's own types (`BundleAudience`, `BundleEgress`, `Bundl
 builds a payload, in a test, writes `.into()` where it put a shared `AudienceGrant`, `EgressRule` or
 `ToolRef`. And `envelope()` takes the `SigningInput`, so the payload type follows the schema being
 signed.
+
+v0.9.1 adds registry audiences ([ADR-0022](../adr/0022-a-registry-audience-marked-by-role.md)): a
+definition carries `role: api | registry`, and a registry definition is published under
+`sandbox.firestoned.io/audience-bundle/v2`. `verify_audience_bundle` accepts `v1` and `v2` and
+refuses a schema and role that disagree (`Schema`). A consumer on v0.9.0 or earlier refuses every
+`v2` bundle at the schema check: the registry audience is absent there, never served as an API, and
+every other audience is unchanged. Code that builds an `AudienceDefinition` writes `role` (or
+`Default::default()`) in the struct literal.
 
 ## What to enforce
 
