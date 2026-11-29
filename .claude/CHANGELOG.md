@@ -2,6 +2,30 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-11-29 09:00] - Release prep for v0.9.1 and v0.9.2: version on main, consumer guide
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `Cargo.toml` and `Cargo.lock` at 0.9.2 (`make release-version VERSION=0.9.2`). v0.9.1 and v0.9.2
+  were tagged on the feature commits (#131, #132) without a version bump, so the release pipeline
+  stamped the artifacts correctly and warned "Released without release prep"; `main` still said
+  0.9.0.
+- `docs/src/guides/consume-a-bundle.md` pins v0.9.2 and says what v0.9.1 changed for a consumer:
+  `v2` audience bundles for a registry, refused cleanly by v0.9.0 and earlier, and the new `role`
+  field in an `AudienceDefinition` literal.
+
+### Why
+`main` should say what was released, and the consumer guide's pin and upgrade notes should name the
+current release. Patch releases: no bundle schema moves for an existing audience (v0.9.1), and v4
+as the default (v0.9.2) is rolled back with `NOTAIO_BUNDLE_SCHEMA=v3`.
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [ ] Requires cluster rollout (CRDs, profiles or controller)
+- [ ] Config or examples change only
+- [x] Documentation only
+
 ## [2026-11-28 21:00] - Bundle schema v4 is the default (roadmap 05 phase 6, ADR-0026 release N+1)
 
 **Author:** Erick Bourgeois
