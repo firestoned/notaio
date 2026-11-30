@@ -3,11 +3,11 @@
 
 # Roadmap 05: bundle schema v4, one migration, consumers first
 
-- **Status:** Phases 0 to 4 done 2026-11-26: ADR-0026, `L034`, the bundle crate verifying v3 and
-  v4, the conformance kit, and the controller able to emit v4 behind `NOTAIO_BUNDLE_SCHEMA`.
-  Release N (v0.9.0) out 2026-11-28, and mediatore on it (#195). Phase 6 in code and docs: v4 the
-  default for N+1. Next: v4 on the test cluster once mediatore's broker with shadow eligibility
-  runs there, then release N+1, then N+2 (phase 7). Opened 2026-11-26.
+- **Status:** Phases 0 to 6 done, 2026-11-28: ADR-0026, `L034`, the dual verifier, the
+  conformance kit, the producer's switch; release N (v0.9.0) and N+1 (v0.9.2, v4 the default);
+  mediatore v0.5.1 reading v4 with eligibility in shadow; the test cluster on v4, rolled back and
+  forward. Next: phase 7, once mediatore pins v0.9.2 and runs it on the test cluster. Opened
+  2026-11-26.
 - **Milestone:** M4 in [`ROADMAPS.md`](../../ROADMAPS.md)
 - **Related:** ADR-0002 (the bundle contract, amended by this), ADR-0005 (canonical form),
   ADR-0008 (the consumer's floor), ADR-0013 (the last schema change, v2 to v3), ADR-0014 (how
@@ -211,15 +211,20 @@ N; phase 6 is N+1; phase 7 is N+2.
       bundle's content (`mediatore-api`, `mediatore-claims`, the gateway e2e). Done 2026-11-28
       (mediatore #195): v3 17 of 17 and v4 7 of 7 vectors through the broker's own admission, and a
       kind run with notaio v0.9.0 emitting v4, every bundle admitted, nothing refused.
-- [ ] mediatore: ADR-0066's eligibility check in shadow against v4 bundles on the test cluster.
-      Built and accepted 2026-11-28 (mediatore #195, `policy.eligibility: shadow`); not yet
-      released or deployed on the test cluster.
+- [x] mediatore: ADR-0066's eligibility check in shadow against v4 bundles on the test cluster.
+      Done 2026-11-28: mediatore v0.5.1 (#195, #199) on the test cluster with
+      `policy.eligibility: shadow`, admitting v4. No claim has been judged yet: the first
+      eligible or not-eligible line comes with the first claim through the front door.
 
 ### Phase 6: notaio emits v4
 
-- [ ] On the test cluster: `NOTAIO_BUNDLE_SCHEMA=v4`, every bundle v4 within one lifetime, nothing
-      refused by mediatore; then rolled back to `v3` and forward again, nothing refused.
-- [ ] **Release N+1**: the default is `v4`; the notes of D8, including D6.
+- [x] On the test cluster: `NOTAIO_BUNDLE_SCHEMA=v4`, every bundle v4 within one lifetime, nothing
+      refused by mediatore; then rolled back to `v3` and forward again, nothing refused. Done
+      2026-11-28 with v0.9.2 and mediatore v0.5.1: each switch re-signed all five policies one
+      version up within half a minute, mediatore admitted every bundle, and the signed groups
+      equal each policy's own. The test cluster now runs the default, v4.
+- [x] **Release N+1**: the default is `v4`; the notes of D8, including D6. Done 2026-11-28 as
+      v0.9.2 (#132; the workspace version and the consumer guide's pin caught up in #133).
 - [x] The default is `v4` in code (`DEFAULT_BUNDLE_SCHEMA`), `v3` the rollback; the environment
       reference, the deployment comment and `e2e_schema_v4`, which now runs under the default, with
       every other kind suite. Done 2026-11-28, not released.

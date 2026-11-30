@@ -18,9 +18,10 @@
 
 Partly implemented: the verifier and the types (decisions 1 to 4) and the conformance kit
 (decision 8), in `sandboxpolicy-bundle`; the producer (decisions 5 to 7): `NOTAIO_BUNDLE_SCHEMA`
-and the `subjects-mismatch` guard check (2026-11-26). Release N, v0.9.0, with its notes
-(2026-11-28); v4 the default for release N+1 (2026-11-28, not released). Not yet: release N+1 and
-its notes, and release N+2, which removes v3 (decision 9). Roadmap 05 carries the rest.
+and the `subjects-mismatch` guard check (2026-11-26). Release N, v0.9.0, and release N+1,
+v0.9.2, v4 the default, both with their notes (2026-11-28); v4 run on the test cluster, rolled
+back and forward. Not yet: release N+2, which removes v3 (decision 9). Roadmap 05 carries the
+rest.
 
 ## Context
 
