@@ -2,6 +2,29 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-11-30 09:00] - v4 on the test cluster, roadmap 05 phases 5 and 6 done
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `docs/src/guides/install.md`: the bundle v4 box names v0.9.2, the release that made v4 the
+  default (it said v0.10.0).
+- Roadmap 05: phase 5 done (mediatore v0.5.1 on the test cluster, eligibility in shadow), phase 6
+  done (release N+1 as v0.9.2, its version caught up in #133; v4 on the test cluster, rolled back
+  to v3 and forward, each switch re-signing every policy one version up within half a minute,
+  nothing refused by mediatore). ADR-0026's note, `ROADMAPS.md` row 05.
+- The v0.9.2 GitHub release gets the hand-written "For consumers" notes of ADR-0026 D8, with D6.
+
+### Why
+ADR-0026 decision 9 and roadmap 05: v4 runs on the test cluster against a consumer that reads it
+before the release that drops v3.
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [ ] Requires cluster rollout (CRDs, profiles or controller)
+- [ ] Config or examples change only
+- [x] Documentation only
+
 ## [2026-11-29 09:00] - Release prep for v0.9.1 and v0.9.2: version on main, consumer guide
 
 **Author:** Erick Bourgeois
