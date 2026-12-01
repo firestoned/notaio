@@ -194,6 +194,10 @@ release-binary: ## Release build of notaio for this host's architecture, with it
 # Grype and vexctl, pinned by version AND by the SHA-256 of the linux/amd64 download, installed
 # into $(TOOLS_BIN): no sudo, nothing unverified. Bump a version and its digest together.
 TOOLS_BIN ?= $(CURDIR)/.tools/bin
+# Every download of a pinned release asset. GitHub's release CDN fails transiently
+# (an HTTP 618 failed an e2e job on 2026-12-01), so retry before giving up; the
+# checksum each caller verifies still decides whether the bytes are used.
+CURL ?= curl -sSLf --retry 3 --retry-all-errors --retry-delay 2
 GRYPE_VERSION  ?= 0.118.0
 GRYPE_SHA256   ?= 1d444c5e7360471815f7158f71935fcecc68a3c417d85c7344f770854300bba2
 VEXCTL_VERSION ?= 0.4.1
@@ -206,7 +210,7 @@ IMAGE   ?=
 grype-install: ## Install Grype GRYPE_VERSION into TOOLS_BIN, checked against GRYPE_SHA256 (linux/amd64)
 	@[ "$$($(TOOLS_BIN)/grype version 2>/dev/null | awk '/^Version:/{print $$2}')" = "$(GRYPE_VERSION)" ] || { \
 	  tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
-	  curl -fsSLo "$$tmp/grype.tgz" "https://github.com/anchore/grype/releases/download/v$(GRYPE_VERSION)/grype_$(GRYPE_VERSION)_linux_amd64.tar.gz" && \
+	  $(CURL) -o "$$tmp/grype.tgz" "https://github.com/anchore/grype/releases/download/v$(GRYPE_VERSION)/grype_$(GRYPE_VERSION)_linux_amd64.tar.gz" && \
 	  echo "$(GRYPE_SHA256)  $$tmp/grype.tgz" | sha256sum -c --quiet - && \
 	  tar -xzf "$$tmp/grype.tgz" -C "$$tmp" grype && mkdir -p $(TOOLS_BIN) && install -m 0755 "$$tmp/grype" $(TOOLS_BIN)/grype; }
 	@$(TOOLS_BIN)/grype version | awk '/^Version:/{print "grype " $$2}'
@@ -214,7 +218,7 @@ grype-install: ## Install Grype GRYPE_VERSION into TOOLS_BIN, checked against GR
 vexctl-install: ## Install vexctl VEXCTL_VERSION into TOOLS_BIN, checked against VEXCTL_SHA256 (linux/amd64)
 	@[ -x $(TOOLS_BIN)/vexctl ] && echo "$(VEXCTL_SHA256)  $(TOOLS_BIN)/vexctl" | sha256sum -c --quiet - 2>/dev/null || { \
 	  tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
-	  curl -fsSLo "$$tmp/vexctl" "https://github.com/openvex/vexctl/releases/download/v$(VEXCTL_VERSION)/vexctl-linux-amd64" && \
+	  $(CURL) -o "$$tmp/vexctl" "https://github.com/openvex/vexctl/releases/download/v$(VEXCTL_VERSION)/vexctl-linux-amd64" && \
 	  echo "$(VEXCTL_SHA256)  $$tmp/vexctl" | sha256sum -c --quiet - && \
 	  mkdir -p $(TOOLS_BIN) && install -m 0755 "$$tmp/vexctl" $(TOOLS_BIN)/vexctl; }
 	@echo "vexctl $(VEXCTL_VERSION)"
@@ -387,8 +391,8 @@ kind-install: ## Install the kind CLI if missing (checksum verified)
 		BIN="kind-$${OS}-$${ARCH}"; \
 		BASE_URL="https://github.com/kubernetes-sigs/kind/releases/download/v$(KIND_VERSION)"; \
 		TMP=$$(mktemp -d); \
-		curl -sSLf -o $$TMP/$$BIN "$$BASE_URL/$$BIN"; \
-		curl -sSLf -o $$TMP/$$BIN.sha256sum "$$BASE_URL/$$BIN.sha256sum"; \
+		$(CURL) -o $$TMP/$$BIN "$$BASE_URL/$$BIN"; \
+		$(CURL) -o $$TMP/$$BIN.sha256sum "$$BASE_URL/$$BIN.sha256sum"; \
 		EXPECTED=$$(awk '{print $$1}' $$TMP/$$BIN.sha256sum); \
 		if command -v sha256sum >/dev/null 2>&1; then \
 			ACTUAL=$$(sha256sum $$TMP/$$BIN | awk '{print $$1}'); \
@@ -600,7 +604,8 @@ KIND_OPENBAO_STATE    = $(CURDIR)/.kind-openbao-$(KIND_CLUSTER_NAME)
 
 kind-cert-manager: kind-create ## Install cert-manager $(CERT_MANAGER_VERSION) into kind (checksum verified)
 	@TMP=$$(mktemp -d); \
-	curl -sSLf -o $$TMP/cert-manager.yaml https://github.com/cert-manager/cert-manager/releases/download/$(CERT_MANAGER_VERSION)/cert-manager.yaml; \
+	$(CURL) -o $$TMP/cert-manager.yaml https://github.com/cert-manager/cert-manager/releases/download/$(CERT_MANAGER_VERSION)/cert-manager.yaml \
+		|| { echo "ERROR: could not download cert-manager $(CERT_MANAGER_VERSION)"; rm -rf $$TMP; exit 1; }; \
 	if command -v sha256sum >/dev/null 2>&1; then GOT=$$(sha256sum $$TMP/cert-manager.yaml | cut -d' ' -f1); \
 	else GOT=$$(shasum -a 256 $$TMP/cert-manager.yaml | cut -d' ' -f1); fi; \
 	if [ "$$GOT" != "$(CERT_MANAGER_SHA256)" ]; then echo "ERROR: cert-manager checksum mismatch"; rm -rf $$TMP; exit 1; fi; \
