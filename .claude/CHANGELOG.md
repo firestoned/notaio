@@ -2,6 +2,36 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-01 19:00] - Lint warnings in the Valid condition
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `crates/sandboxpolicy-core/src/lint.rs`: `valid_message(kind, findings)`, the `Valid=True`
+  message. Without warnings it is `<kind> passes every lint rule`, unchanged; with warnings it is
+  `<kind> has no lint error, with warnings: <code> <path>: <message>; ...`, in the shape
+  `summarize` gives errors.
+- `crates/sandboxpolicy-core/src/evaluate.rs`, `audience.rs`, `crates/notaio/src/reconcile.rs`:
+  policies, audiences and profiles use it. Status and reason stay `True` and `Valid`.
+- Tests: three in `lint_tests.rs`, two in `tests/evaluate.rs` (L010), two audience tests now
+  assert the message (L029, L038).
+- `docs/src/guides/troubleshooting.md`, `docs/src/guides/install.md`: where a warning shows.
+
+### Why
+The controller logged findings at debug level only, and `Valid` read "passes every lint rule"
+when every finding was a warning, so a warning reached nobody on the cluster. Rolling v0.10.0
+out to the test cluster showed it: an audience with a `caRef` and no `caSha256` was published
+with its `L038` warning visible only from `notaio lint` (ADR-0027, decision 3).
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [x] Requires cluster rollout (CRDs, profiles or controller)
+- [ ] Config or examples change only
+- [ ] Documentation only
+
+After the upgrade, an object with a warning gets one status write for the new message, and a
+policy or audience is re-signed at the same version; its content, digest and version do not move.
+
 ## [2026-12-01 18:00] - Retry release-asset downloads in the Makefile
 
 **Author:** Erick Bourgeois

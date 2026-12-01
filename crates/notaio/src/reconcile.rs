@@ -24,7 +24,7 @@ use sandboxpolicy_api::{
 };
 use sandboxpolicy_core::ceilings::Ceilings;
 use sandboxpolicy_core::evaluate::{condition, profile_digest};
-use sandboxpolicy_core::lint::{has_errors, lint_knobs, summarize};
+use sandboxpolicy_core::lint::{has_errors, lint_knobs, summarize, valid_message};
 use sandboxpolicy_core::{evaluate, AudienceCatalog, EvalInput};
 use serde_json::json;
 
@@ -477,7 +477,7 @@ pub async fn reconcile_profile(
         ok,
         if ok { "Valid" } else { "Invalid" },
         &if ok {
-            "profile passes every lint rule".to_string()
+            valid_message("profile", &findings)
         } else {
             summarize(&findings)
         },

@@ -1290,3 +1290,42 @@ fn reordering_includes_keeps_the_v4_digest() {
     assert!(a.status.bundle_digest.is_some());
     assert_eq!(a.status.bundle_digest, b.status.bundle_digest);
 }
+
+/// A warning publishes, and says so in `Valid`, so the author sees it on the object (L010).
+#[test]
+fn a_policy_warning_publishes_and_shows_in_valid() {
+    let pr = profile("hardened");
+    let mut po = policy("hardened", vec![audience("internal-git", Access::Read)]);
+    po.spec.subjects.groups.clear();
+    let o = run(&po, Some(&pr), &[], None);
+    assert!(ready(&o), "{:?}", o.status.conditions);
+    let valid = o
+        .status
+        .conditions
+        .iter()
+        .find(|c| c.type_ == "Valid")
+        .unwrap();
+    assert_eq!(
+        (valid.status.as_str(), valid.reason.as_str()),
+        ("True", "Valid")
+    );
+    assert!(
+        valid.message.contains("L010 subjects.groups"),
+        "{}",
+        valid.message
+    );
+}
+
+#[test]
+fn a_policy_without_warnings_keeps_its_valid_message() {
+    let pr = profile("hardened");
+    let po = policy("hardened", vec![audience("internal-git", Access::Read)]);
+    let o = run(&po, Some(&pr), &[], None);
+    let valid = o
+        .status
+        .conditions
+        .iter()
+        .find(|c| c.type_ == "Valid")
+        .unwrap();
+    assert_eq!(valid.message, "policy passes every lint rule");
+}

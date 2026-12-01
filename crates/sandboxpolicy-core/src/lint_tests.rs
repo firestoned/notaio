@@ -286,3 +286,37 @@ fn l034_an_empty_list_is_l010_not_l034() {
 fn l034_is_in_the_rule_table() {
     assert!(RULES.iter().any(|(c, _)| *c == "L034"));
 }
+
+// The Valid=True message: an author sees a warning in status, not only from `notaio lint`.
+
+#[test]
+fn valid_message_without_warnings_is_unchanged() {
+    assert_eq!(
+        valid_message("policy", &[]),
+        "policy passes every lint rule"
+    );
+}
+
+#[test]
+fn valid_message_names_each_warning_with_its_code_and_path() {
+    let f = [
+        Finding::warn("L010", "subjects.groups", "no groups bound"),
+        Finding::warn("L019", "egress[0]", "not served"),
+    ];
+    assert_eq!(
+        valid_message("policy", &f),
+        "policy has no lint error, with warnings: L010 subjects.groups: no groups bound; L019 egress[0]: not served"
+    );
+}
+
+#[test]
+fn valid_message_names_warnings_only() {
+    // Errors make Valid=False with `summarize`; they never reach this message.
+    let f = [
+        Finding::err("L007", "egress[0]", "an error"),
+        Finding::warn("L019", "egress[0]", "a warning"),
+    ];
+    let msg = valid_message("audience", &f);
+    assert!(msg.contains("L019"), "{msg}");
+    assert!(!msg.contains("L007"), "{msg}");
+}

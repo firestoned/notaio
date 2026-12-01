@@ -204,4 +204,5 @@ ConfigMap's annotation.
     happen before the upgrade: every audience is signed exactly as before until its author adds
     the digest, which moves that audience's version once. A `caRef` without it gets an `L038`
     warning and keeps being published, but a consumer that serves CAs (mediatore's ADR-0084)
-    routes it only once the digest is there.
+    routes it only once the digest is there. From the release after v0.10.0 the warning is in the audience's
+    `Valid` condition message; before that, only `notaio lint` shows it.

@@ -221,10 +221,29 @@ pub fn has_errors(findings: &[Finding]) -> bool {
     findings.iter().any(|f| f.severity == Severity::Error)
 }
 
+/// The errors among `findings`, each as `code path: message`, for a `Valid=False` condition.
 pub fn summarize(findings: &[Finding]) -> String {
+    join_severity(findings, Severity::Error)
+}
+
+/// The message of a `Valid=True` condition for a `kind` ("policy", "audience", "profile").
+///
+/// Without warnings it is `<kind> passes every lint rule`, as before. With warnings it names
+/// each, as `summarize` names errors, so an author sees a warning (an unpinned CA, `L038`; no
+/// groups bound, `L010`) on the object itself and not only from `notaio lint`. The status and
+/// reason stay `True` and `Valid`: a warning publishes.
+pub fn valid_message(kind: &str, findings: &[Finding]) -> String {
+    let warnings = join_severity(findings, Severity::Warning);
+    if warnings.is_empty() {
+        return format!("{kind} passes every lint rule");
+    }
+    format!("{kind} has no lint error, with warnings: {warnings}")
+}
+
+fn join_severity(findings: &[Finding], severity: Severity) -> String {
     findings
         .iter()
-        .filter(|f| f.severity == Severity::Error)
+        .filter(|f| f.severity == severity)
         .map(|f| format!("{} {}: {}", f.code, f.path, f.message))
         .collect::<Vec<_>>()
         .join("; ")

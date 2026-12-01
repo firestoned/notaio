@@ -515,6 +515,9 @@ pub fn evaluate(input: &EvalInput<'_>) -> EvalOutput {
         };
     }
 
+    // No error past this point: `Valid` is true, and names the warnings, if any.
+    let valid_msg = lint::valid_message("policy", &findings);
+
     // 5. Compile. The version moves only when the content moves.
     let content = compile_content(
         input.policy,
@@ -540,7 +543,7 @@ pub fn evaluate(input: &EvalInput<'_>) -> EvalOutput {
         status.max_exposure = Some(exposed);
         status.conditions = vec![
             cond("ProfileResolved", true, "Resolved", "profile is valid"),
-            cond("Valid", true, "Valid", "policy passes every lint rule"),
+            cond("Valid", true, "Valid", &valid_msg),
             cond(
                 "Ready",
                 true,
@@ -582,7 +585,7 @@ pub fn evaluate(input: &EvalInput<'_>) -> EvalOutput {
         status.max_exposure = Some(exposed);
         status.conditions = vec![
             cond("ProfileResolved", true, "Resolved", "profile is valid"),
-            cond("Valid", true, "Valid", "policy passes every lint rule"),
+            cond("Valid", true, "Valid", &valid_msg),
             cond("Ready", false, reason, &msg),
         ];
         findings.extend(gate);
@@ -598,7 +601,7 @@ pub fn evaluate(input: &EvalInput<'_>) -> EvalOutput {
     let refused = |e: &BundleError| {
         vec![
             cond("ProfileResolved", true, "Resolved", "profile is valid"),
-            cond("Valid", true, "Valid", "policy passes every lint rule"),
+            cond("Valid", true, "Valid", &valid_msg),
             cond("Ready", false, "NotCanonical", &e.to_string()),
         ]
     };
@@ -616,7 +619,7 @@ pub fn evaluate(input: &EvalInput<'_>) -> EvalOutput {
                 status.max_exposure = Some(exposed);
                 status.conditions = vec![
                     cond("ProfileResolved", true, "Resolved", "profile is valid"),
-                    cond("Valid", true, "Valid", "policy passes every lint rule"),
+                    cond("Valid", true, "Valid", &valid_msg),
                     cond("Ready", false, REASON_VERSION_EXHAUSTED, VERSION_EXHAUSTED),
                 ];
                 return EvalOutput {
@@ -639,7 +642,7 @@ pub fn evaluate(input: &EvalInput<'_>) -> EvalOutput {
     status.max_exposure = Some(exposed);
     status.conditions = vec![
         cond("ProfileResolved", true, "Resolved", "profile is valid"),
-        cond("Valid", true, "Valid", "policy passes every lint rule"),
+        cond("Valid", true, "Valid", &valid_msg),
         cond(
             "Ready",
             true,
