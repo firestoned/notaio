@@ -24,7 +24,7 @@ fn good() -> Evaluated<'static> {
         has_ceiling: true,
         findings: &[],
         active_grant_expiries: &[],
-        signed_groups: None,
+        signed_groups: &[],
         policy_groups: &[],
     }
 }
@@ -97,7 +97,7 @@ fn every_check_name_is_a_metric_label() {
         has_ceiling: false,
         findings: &errors,
         active_grant_expiries: &lapsed,
-        signed_groups: Some(&signed),
+        signed_groups: &signed,
         policy_groups: &[],
     };
     assert_eq!(
@@ -113,10 +113,10 @@ fn groups(g: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn v4_groups_equal_to_the_policys_sorted_pass() {
+fn groups_equal_to_the_policys_sorted_pass() {
     let (policy, signed) = (groups(&["sre", "algo-devs"]), groups(&["algo-devs", "sre"]));
     let e = Evaluated {
-        signed_groups: Some(&signed),
+        signed_groups: &signed,
         policy_groups: &policy,
         ..good()
     };
@@ -133,7 +133,7 @@ fn signed_groups_wider_narrower_or_unsorted_are_refused() {
         groups(&[]),
     ] {
         let e = Evaluated {
-            signed_groups: Some(&signed),
+            signed_groups: &signed,
             policy_groups: &policy,
             ..good()
         };
@@ -142,12 +142,24 @@ fn signed_groups_wider_narrower_or_unsorted_are_refused() {
 }
 
 #[test]
-fn a_v3_bundle_signs_no_groups_and_is_not_checked_for_them() {
-    let policy = groups(&["algo-devs"]);
+fn a_policy_with_no_groups_signs_none_and_passes() {
+    // `[]` means nobody (ADR-0024), and is what an audience bundle passes too.
     let e = Evaluated {
-        signed_groups: None,
-        policy_groups: &policy,
+        signed_groups: &[],
+        policy_groups: &[],
         ..good()
     };
     assert!(check(&e, now()).is_empty());
+}
+
+#[test]
+fn groups_on_the_policy_but_none_signed_are_refused() {
+    // Since v3 is gone every bundle signs its groups, so an empty signed list is checked too.
+    let policy = groups(&["algo-devs"]);
+    let e = Evaluated {
+        signed_groups: &[],
+        policy_groups: &policy,
+        ..good()
+    };
+    assert_eq!(check(&e, now()), ["subjects-mismatch"]);
 }

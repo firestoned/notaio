@@ -6,8 +6,9 @@
 //! (`NOTAIO_AUDIENCE_PLATFORM_NAMESPACE`) for the run and off again after it. Proves what an offline
 //! test cannot: the API server accepts the CRD and the objects, the controller publishes
 //! `<audience>-audience` signed by OpenBao, a consumer verifies it with the audience verifier only,
-//! a finding keeps the last valid bundle, deleting the audience deletes its bundle, and a policy
-//! that grants an undefined audience publishes nothing (L027).
+//! a finding keeps the last valid bundle, deleting the audience deletes its bundle, a policy that
+//! grants an undefined audience publishes nothing (L027), and a CA digest is signed beside the
+//! content, re-signing at a new version when it is added or rotated (ADR-0027).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -20,7 +21,7 @@ use kube::{Api, ResourceExt};
 use sandboxpolicy_api::{SandboxAudience, SandboxPolicy};
 use sandboxpolicy_bundle::{
     verify_audience_bundle, verify_bundle, AudienceBundlePayload, BundleError, Envelope,
-    VerifyOptions, AUDIENCE_PAYLOAD_TYPE,
+    VerifyOptions, AUDIENCE_PAYLOAD_TYPE, AUDIENCE_SCHEMA,
 };
 use serde_json::{json, Value};
 
@@ -29,6 +30,11 @@ use common::*;
 /// The published audience contract, restated on purpose: these live in
 /// `crates/notaio/src/audience.rs` and a consumer depends on them.
 const AUDIENCE_BUNDLE_KEY: &str = "audience.dsse.json";
+const ANN_CA_SHA256: &str = "sandbox.firestoned.io/ca-sha256";
+
+/// A CA digest, 64 lowercase hexadecimal characters. The controller never reads the ConfigMap
+/// (ADR-0027, decision 1), so none needs to exist for the audience to publish.
+const CA_SHA256: &str = "3b7e72edbcf8ec2b7b3c2f1c4a0f4e3c1a1e6f2d9c8b7a6f5e4d3c2b1a0f9e8d";
 
 fn audience_object_name(audience: &str) -> String {
     format!("{audience}-audience")
@@ -226,4 +232,91 @@ async fn a_policy_granting_an_undefined_audience_publishes_nothing() {
         .await
         .unwrap()
         .is_none());
+}
+
+#[tokio::test]
+#[ignore = "needs a kind cluster: make kind-e2e-audience"]
+async fn a_ca_digest_is_signed_beside_the_content_and_moves_the_version() {
+    let client = client().await;
+    let ns = policy_namespace();
+    let keys = trusted_keys();
+    let audiences: Api<SandboxAudience> = Api::namespaced(client.clone(), &ns);
+    let cms: Api<ConfigMap> = Api::namespaced(client.clone(), &ns);
+    let name = unique_name("ca");
+    let with_ca = |sha256: Option<&str>| -> SandboxAudience {
+        let mut v = team_audience(&name, &ns, "secret");
+        v["spec"]["caRef"] = json!({ "name": "internal-ca", "key": "ca.pem" });
+        if let Some(d) = sha256 {
+            v["spec"]["caSha256"] = json!(d);
+        }
+        serde_json::from_value(v).expect("a SandboxAudience")
+    };
+    let verify = |env: &Envelope| {
+        verify_audience_bundle(env, &keys, &VerifyOptions::at(Timestamp::now()))
+            .expect("the audience bundle verifies")
+    };
+    let ca_annotation =
+        |cm: Option<ConfigMap>| cm.and_then(|c| c.annotations().get(ANN_CA_SHA256).cloned());
+
+    // 1. The API server refuses a malformed digest: the CRD carries the pattern.
+    let err = audiences
+        .create(
+            &PostParams::default(),
+            &with_ca(Some(&CA_SHA256.to_uppercase())),
+        )
+        .await
+        .expect_err("an uppercase digest is refused at admission");
+    assert!(err.to_string().contains("caSha256"), "{err}");
+
+    // 2. Without a digest it publishes as before: v1, no caSha256, an L038 warning only.
+    audiences
+        .create(&PostParams::default(), &with_ca(None))
+        .await
+        .expect("create SandboxAudience without a digest");
+    let a = wait_ready(&audiences, &name, 0).await;
+    let v1 = a.status.as_ref().unwrap().bundle_version.unwrap();
+    let unpinned = verify(&published_envelope(&cms, &name, v1).await);
+    assert_eq!(unpinned.schema, AUDIENCE_SCHEMA);
+    assert_eq!(unpinned.ca_sha256, None);
+    assert!(unpinned.content.definition.ca_ref.is_some());
+    assert_eq!(
+        ca_annotation(cms.get_opt(&audience_object_name(&name)).await.unwrap()),
+        None
+    );
+
+    // 3. Adding the digest re-signs at a new version, the content and its digest unchanged.
+    let patch = json!({ "spec": { "caSha256": CA_SHA256 } });
+    audiences
+        .patch(&name, &PatchParams::default(), &Patch::Merge(&patch))
+        .await
+        .expect("patch in the digest");
+    let a = wait_ready(&audiences, &name, v1).await;
+    let status = a.status.as_ref().unwrap();
+    let v2 = status.bundle_version.unwrap();
+    assert_eq!(status.bundle_ca_sha256.as_deref(), Some(CA_SHA256));
+    let pinned = verify(&published_envelope(&cms, &name, v2).await);
+    assert_eq!(pinned.ca_sha256.as_deref(), Some(CA_SHA256));
+    assert_eq!(pinned.content_digest, unpinned.content_digest);
+    assert_eq!(pinned.schema, AUDIENCE_SCHEMA);
+    assert_eq!(
+        ca_annotation(cms.get_opt(&audience_object_name(&name)).await.unwrap()).as_deref(),
+        Some(CA_SHA256)
+    );
+
+    // 4. Rotating the CA re-signs again.
+    let rotated = "0".repeat(64);
+    let patch = json!({ "spec": { "caSha256": rotated } });
+    audiences
+        .patch(&name, &PatchParams::default(), &Patch::Merge(&patch))
+        .await
+        .expect("rotate the digest");
+    let a = wait_ready(&audiences, &name, v2).await;
+    let v3 = a.status.as_ref().unwrap().bundle_version.unwrap();
+    let rotated_payload = verify(&published_envelope(&cms, &name, v3).await);
+    assert_eq!(rotated_payload.ca_sha256.as_deref(), Some(rotated.as_str()));
+
+    audiences
+        .delete(&name, &DeleteParams::default())
+        .await
+        .expect("delete SandboxAudience");
 }

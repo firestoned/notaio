@@ -44,7 +44,9 @@ fn content() -> BundleContent {
             max_wall_clock_seconds: 14_400,
             max_egress_bytes: 10 * 1024 * 1024,
         },
-        subjects: None,
+        subjects: Subjects {
+            groups: vec!["algo-devs".into()],
+        },
         includes: vec![],
         resources: None,
         sources: None,
@@ -282,9 +284,9 @@ fn bad_seed_is_rejected() {
 /// implementation rather than this crate: Python's `json.dumps(sort_keys=True,
 /// separators=(",", ":"), ensure_ascii=False)`, which equals RFC 8785 for integer-only content
 /// with BMP keys (ADR-0005).
-const FIXTURE_CANONICAL: &str = r#"{"audiences":[{"access":"Read","endpoints":["git.internal.example:443"],"name":"internal-git","rules":[],"scopes":["repo:read"],"ttlSeconds":300}],"budgets":{"maxEgressBytes":10485760,"maxToolCalls":500,"maxWallClockSeconds":14400},"egress":[],"knobs":{"K4.1":"R0","K5.1":"R1"},"lease":{"maxConcurrent":1,"maxDurationSeconds":14400},"policy":{"name":"agent-default","namespace":"sandboxes","uid":"uid-1"},"profile":{"digest":"sha256:abc","name":"hardened"},"tools":[]}"#;
+const FIXTURE_CANONICAL: &str = r#"{"audiences":[{"access":"Read","endpoints":["git.internal.example:443"],"name":"internal-git","rules":[],"scopes":["repo:read"],"ttlSeconds":300}],"budgets":{"maxEgressBytes":10485760,"maxToolCalls":500,"maxWallClockSeconds":14400},"egress":[],"knobs":{"K4.1":"R0","K5.1":"R1"},"lease":{"maxConcurrent":1,"maxDurationSeconds":14400},"policy":{"name":"agent-default","namespace":"sandboxes","uid":"uid-1"},"profile":{"digest":"sha256:abc","name":"hardened"},"subjects":{"groups":["algo-devs"]},"tools":[]}"#;
 const FIXTURE_DIGEST: &str =
-    "sha256:da6f13e7b39db1b73092a5fce9ef06cc2cfe37c9665936ea01195b5e6841509b";
+    "sha256:f05075e5ac46763ce120af5511ec52f866744423970e444704d49b0d0683fb16";
 
 #[test]
 fn canonical_bytes_are_rfc_8785() {
@@ -294,12 +296,13 @@ fn canonical_bytes_are_rfc_8785() {
 }
 
 #[test]
-fn schema_is_v3() {
-    // ADR-0013 added endpoints and rules to the content, which is a schema change (CLAUDE.md).
-    assert_eq!(SCHEMA, "sandbox.firestoned.io/bundle/v3");
+fn schema_is_v4() {
+    // ADR-0026 added subjects, includes and `from`, which is a schema change (CLAUDE.md); v4 is
+    // the only schema since release N+2 (decision 9).
+    assert_eq!(SCHEMA, "sandbox.firestoned.io/bundle/v4");
     assert_eq!(
         PAYLOAD_TYPE,
-        "application/vnd.firestoned.sandboxpolicy.bundle.v3+json"
+        "application/vnd.firestoned.sandboxpolicy.bundle.v4+json"
     );
 }
 
@@ -348,13 +351,46 @@ fn split_signing_produces_the_same_envelope() {
 }
 
 /// A bundle signed by notaio v0.5.2, its timestamps carrying the fractional seconds that release
-/// wrote (`issuedAt` to the nanosecond, `notAfter` to the millisecond), keeps verifying: the
-/// signature covers the payload bytes as they are, and the parser accepts what the earlier
-/// serializer produced. Generated once with that release's signer under the test key.
+/// wrote. It is schema v3, so since release N+2 it is refused by its payload type, validly signed
+/// as it is (ADR-0026 decision 9). Generated once with that release's signer under the test key.
 #[test]
-fn a_bundle_signed_by_an_earlier_release_still_verifies() {
+fn a_v3_bundle_signed_by_an_earlier_release_is_refused_by_its_payload_type() {
     let env: Envelope = serde_json::from_str(include_str!("fixtures/bundle-v0.5.2.json")).unwrap();
     let s = signer();
+    let at = now() + SignedDuration::from_mins(1);
+    assert_eq!(
+        verify_bundle(&env, &trusted(&s), &VerifyOptions::at(at)),
+        Err(BundleError::PayloadType(
+            "application/vnd.firestoned.sandboxpolicy.bundle.v3+json".into()
+        ))
+    );
+}
+
+/// The timestamps an earlier release wrote (`issuedAt` to the nanosecond, `notAfter` to the
+/// millisecond, as v0.5.2 did) still parse in a v4 payload: the signature covers the payload bytes
+/// as they are, and the parser accepts what an earlier serializer produced.
+#[test]
+fn fractional_second_timestamps_as_an_earlier_release_wrote_them_verify() {
+    let s = signer();
+    let mut v = serde_json::to_value(payload(3)).unwrap();
+    v["meta"]["issuedAt"] = "2026-09-30T12:00:00.123456789Z".into();
+    v["meta"]["notAfter"] = "2026-09-30T13:00:00.500Z".into();
+    let bytes = serde_json::to_vec(&v).unwrap();
+    let mut message = format!(
+        "DSSEv1 {} {PAYLOAD_TYPE} {} ",
+        PAYLOAD_TYPE.len(),
+        bytes.len()
+    )
+    .into_bytes();
+    message.extend_from_slice(&bytes);
+    let env = Envelope {
+        payload_type: PAYLOAD_TYPE.into(),
+        payload: STANDARD.encode(&bytes),
+        signatures: vec![Signature {
+            keyid: s.key_id().into(),
+            sig: STANDARD.encode(s.sign(&message).unwrap()),
+        }],
+    };
     let at = now() + SignedDuration::from_mins(1);
     let out = verify_bundle(&env, &trusted(&s), &VerifyOptions::at(at)).unwrap();
     assert_eq!(out.meta.version, 3);

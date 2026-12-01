@@ -41,6 +41,7 @@ namespace. notaio never reads the Secret; it signs the reference, and the consum
 | L025 | Within what one namespace can see, an endpoint belongs to one audience |
 | L026 | `header` and `extraHeaders` names are lowercase tokens and none of the reserved framing headers; `extraHeaders` values are printable ASCII with no line break |
 | L037 | A registry audience (`role: registry`) lists its rules, and every one is `GET` or `HEAD` on a path under `/v2/` |
+| L038 | `caSha256` is 64 lowercase hexadecimal characters and comes with a `caRef`; a `caRef` without it is a warning (it publishes, but no consumer routes it) |
 | L029 | A team audience in the proxy is a warning: its credential sits in the pool VM's memory |
 
 And on every policy that grants an audience:
@@ -85,11 +86,37 @@ rules:
   - { method: GET, path: /v2/** }
 ```
 
+## A CA for a private PKI
+
+An upstream whose certificate no public root vouches for names its CA with `caRef`: a key of a
+ConfigMap in the audience's own namespace holding the PEM bundle. The reference is pinned by
+`caSha256`, the SHA-256 of the exact bytes of that key's value
+([ADR-0027](../adr/0027-a-signed-digest-for-the-ca-reference.md)), so whoever may edit the
+ConfigMap cannot choose the CA the credential is sent under. notaio never reads the ConfigMap: the
+author computes the digest, notaio signs it beside the definition, and the consumer serves the CA
+only when the bytes it reads match. Rotating the CA is an edit of the `SandboxAudience`, which
+re-signs it at a new version. A `caRef` without `caSha256` is still published, with an L038
+warning, but no consumer routes it: it is not attested. A malformed `caSha256`, or one without a
+`caRef`, is an L038 error and is not published.
+
+```sh
+kubectl -n team-a get configmap internal-ca -o jsonpath='{.data.ca\.pem}' | sha256sum
+```
+
+```yaml
+caRef:
+  name: internal-ca
+  key: ca.pem
+caSha256: 3b7e72edbcf8ec2b7b3c2f1c4a0f4e3c1a1e6f2d9c8b7a6f5e4d3c2b1a0f9e8d
+```
+
 ## The signed audience bundle
 
 Each valid `SandboxAudience` is compiled into its own DSSE envelope, payload type
 `application/vnd.firestoned.sandboxaudience.bundle.v1+json`, schema
-`sandbox.firestoned.io/audience-bundle/v1` (`v2` for a registry audience: the schema and the role must agree, so a consumer that predates `role` refuses it), signed with the policy bundles' key. Because DSSE signs
+`sandbox.firestoned.io/audience-bundle/v1` (`v2` for a registry audience: the schema and the role must agree, so a consumer that predates `role` refuses it), signed with the policy bundles' key. A
+`caSha256` is signed at the payload's top level, outside the content digest, so a consumer that
+does not know it still verifies the bundle. Because DSSE signs
 the payload type, a policy bundle never verifies as an audience bundle, nor the reverse. It is
 published to the ConfigMap `<audience>-audience` in the audience's namespace, under
 `audience.dsse.json`, with the same version and digest annotations as a policy bundle, and owned by

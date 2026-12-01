@@ -112,7 +112,7 @@
           "type": "array"
         },
         "includes": {
-          "description": "v4 only: a composite's includes, sorted by name (ADR-0023 decision 7).",
+          "description": "A composite's includes, sorted by name (ADR-0023 decision 7); omitted when there are none.",
           "items": {
             "$ref": "#/$defs/IncludeRef"
           },
@@ -143,7 +143,7 @@
               "type": "null"
             }
           ],
-          "description": "v4 only, once ADR-0019 is built."
+          "description": "Omitted until ADR-0019 is built."
         },
         "sources": {
           "anyOf": [
@@ -154,18 +154,11 @@
               "type": "null"
             }
           ],
-          "description": "v4 only, once ADR-0016 is built."
+          "description": "Omitted until ADR-0016 is built."
         },
         "subjects": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Subjects"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "v4 only, and always there in v4 (ADR-0024)."
+          "$ref": "#/$defs/Subjects",
+          "description": "Who may claim a sandbox under the policy (ADR-0024). Required: a payload without it does not\nparse and is `Malformed` (ADR-0026 decision 9)."
         },
         "tools": {
           "items": {

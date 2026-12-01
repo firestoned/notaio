@@ -6,8 +6,8 @@
 - **Status:** Phases 0 to 6 done, 2026-11-28: ADR-0026, `L034`, the dual verifier, the
   conformance kit, the producer's switch; release N (v0.9.0) and N+1 (v0.9.2, v4 the default);
   mediatore v0.5.1 reading v4 with eligibility in shadow; the test cluster on v4, rolled back and
-  forward. Next: phase 7, once mediatore pins v0.9.2 and runs it on the test cluster. Opened
-  2026-11-26.
+  forward. Phase 7's code done, 2026-11-30, and mediatore v0.5.3 (pinned to v0.9.2) running on
+  the test cluster with eligibility in shadow; next: release N+2. Opened 2026-11-26.
 - **Milestone:** M4 in [`ROADMAPS.md`](../../ROADMAPS.md)
 - **Related:** ADR-0002 (the bundle contract, amended by this), ADR-0005 (canonical form),
   ADR-0008 (the consumer's floor), ADR-0013 (the last schema change, v2 to v3), ADR-0014 (how
@@ -238,8 +238,29 @@ N; phase 6 is N+1; phase 7 is N+2.
 
 ### Phase 7: drop v3
 
-- [ ] **Release N+2**: the v3 types, constants and vectors removed, `subjects` required in the
-      type, `NOTAIO_BUNDLE_SCHEMA` removed; ADR-0002 amended again. Only after mediatore runs N+1.
+- [x] The code of N+2: `SCHEMA_V3`, `PAYLOAD_TYPE_V3`, `SchemaVersion::V3`, `new_v3`,
+      `has_v4_members` and `VerifyOptions::min_schema` removed; `SCHEMA`, `PAYLOAD_TYPE` and
+      `BundlePayload::new` are v4; `BundleContent.subjects` required, a payload without it
+      `Malformed`; any payload type but v4's is `PayloadType`, and under it the schema is read
+      before the payload is parsed (`Schema`). `EvalInput.bundle_schema` removed, every bundle
+      signs its groups, includes and `from`; the guard checks the signed groups of every bundle.
+      Done 2026-11-30, not released.
+- [x] The vectors all v4 (23): the seventeen semantic vectors regenerated under the same names,
+      `v4-refused-under-v3-type` and `v4-refused-v3-with-v4-member` dropped, `v3-refused` added
+      (`PayloadType`); `bundle-v3.schema.json` deleted, `PAYLOAD_SCHEMA_JSON` the v4 schema. Done
+      2026-11-30.
+- [x] `NOTAIO_BUNDLE_SCHEMA` removed: unset or `v4` starts (`v4` with a warning to delete it), any
+      other value, `v3` included, stops the controller (ADR-0026, amended 2026-11-30). The
+      deployment comment is gone and the environment reference documents the removal.
+      `e2e_schema_v4` keeps the composite and the sorted groups, asserts the v4 payload type, and
+      no longer switches the controller. Done 2026-11-30.
+- [x] Docs: ADR-0002 and ADR-0026 amended, `concepts/bundle.md`, `guides/consume-a-bundle.md`
+      ("API changes in N+2"), the install guide's upgrade box, the glossary,
+      `docs/architecture.md`, and the threat model pass (ADR-0026 implemented in full). Done
+      2026-11-30.
+- [x] The gate: mediatore runs v0.9.2 (N+1) on the test cluster, so no consumer there still
+      relies on reading v3. Met 2026-11-30 (mediatore v0.5.3, every bundle admitted as v4).
+- [ ] **Release N+2** and its notes.
 
 ## 5. Done when
 

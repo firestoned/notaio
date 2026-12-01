@@ -69,10 +69,6 @@ pub struct VerifyOptions {
     /// by a compromised or misconfigured signer, would otherwise stay valid for as long as it says.
     /// A consumer may lower it, never usefully raise it past what notaio signs.
     pub max_lifetime: SignedDuration,
-    /// The oldest schema accepted. `V3` by default, so a reader takes both during the migration
-    /// (ADR-0026 decision 4); a consumer that enforces `subjects` sets `V4`, so a bundle that does
-    /// not state them is refused rather than read as unknown.
-    pub min_schema: SchemaVersion,
 }
 
 impl VerifyOptions {
@@ -82,20 +78,21 @@ impl VerifyOptions {
             min_version: None,
             max_clock_skew: SignedDuration::from_secs(DEFAULT_MAX_CLOCK_SKEW_SECONDS),
             max_lifetime: SignedDuration::from_secs(MAX_BUNDLE_LIFETIME_SECONDS),
-            min_schema: SchemaVersion::V3,
         }
     }
 }
 
 /// Verify an envelope and return the payload. Fails closed on every check.
 ///
+/// Only bundle schema v4 is read (ADR-0026 decision 9): any other payload type, the v3 one
+/// included, is `PayloadType`, before the signature is checked.
+///
 /// # Errors
 /// `BundleError` for a wrong payload type, no signature from a trusted key, a wrong schema, a
 /// digest that does not match the content, a lifetime over `opts.max_lifetime`, a bundle not yet
-/// valid or expired, or a version below `opts.min_version` (ADR-0002, decision 5; T5.4). Of v3 and
-/// v4 (ADR-0026 decision 4): `Schema` for a payload type and schema that do not pair, a v3 payload
-/// carrying a v4 member, or a schema older than `opts.min_schema`; `Malformed` for a v4 payload
-/// without `subjects`.
+/// valid or expired, or a version below `opts.min_version` (ADR-0002, decision 5; T5.4).
+/// `Schema` for a payload whose schema is not the one its payload type pairs with (ADR-0026
+/// decision 3); `Malformed` for a payload without `subjects`, which v4 always carries.
 pub fn verify_bundle(
     env: &Envelope,
     keys: &TrustedKeys,
@@ -111,9 +108,9 @@ pub fn verify_bundle(
 
     let raw: serde_json::Value =
         serde_json::from_slice(&bytes).map_err(|e| BundleError::Malformed(e.to_string()))?;
+    check_schema(&raw, by_type)?;
     let payload: BundlePayload =
         serde_json::from_value(raw.clone()).map_err(|e| BundleError::Malformed(e.to_string()))?;
-    check_schema(&payload, by_type, opts.min_schema)?;
     check_digest(&raw, &payload)?;
     check_window(&payload.meta, opts)?;
     Ok(payload)
@@ -138,27 +135,19 @@ fn check_digest(raw: &serde_json::Value, payload: &BundlePayload) -> Result<(), 
     Ok(())
 }
 
-/// The schema pairs with the payload type, the content holds what that schema allows, and the
-/// schema is not older than the consumer accepts (ADR-0026 decisions 3 and 4).
-fn check_schema(
-    payload: &BundlePayload,
-    by_type: SchemaVersion,
-    min_schema: SchemaVersion,
-) -> Result<(), BundleError> {
-    let refuse = || Err(BundleError::Schema(payload.schema.clone()));
-    let Some(version) = payload.schema_version() else {
-        return refuse();
+/// The payload's schema is the one its payload type pairs with (ADR-0026 decision 3). Read from the
+/// payload as signed, before it is parsed into the v4 types, so a payload of another schema is
+/// `Schema` whatever members it lacks; a payload with no `schema` string is `Malformed`.
+fn check_schema(raw: &serde_json::Value, by_type: SchemaVersion) -> Result<(), BundleError> {
+    let Some(schema) = raw.get("schema").and_then(serde_json::Value::as_str) else {
+        return Err(BundleError::Malformed(
+            "payload has no schema string".to_string(),
+        ));
     };
-    if version != by_type || version < min_schema {
-        return refuse();
+    if SchemaVersion::from_schema(schema) != Some(by_type) {
+        return Err(BundleError::Schema(schema.to_string()));
     }
-    match version {
-        SchemaVersion::V3 if payload.content.has_v4_members() => refuse(),
-        SchemaVersion::V4 if payload.content.subjects.is_none() => Err(BundleError::Malformed(
-            "a v4 bundle without subjects".to_string(),
-        )),
-        _ => Ok(()),
-    }
+    Ok(())
 }
 
 /// At least one signature over the DSSE encoding of `bytes`, under the envelope's payload type,

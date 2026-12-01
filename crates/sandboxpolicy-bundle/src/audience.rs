@@ -26,6 +26,23 @@ pub const AUDIENCE_SCHEMA_V2: &str = "sandbox.firestoned.io/audience-bundle/v2";
 /// The DSSE payload type of an audience bundle.
 pub const AUDIENCE_PAYLOAD_TYPE: &str = "application/vnd.firestoned.sandboxaudience.bundle.v1+json";
 
+/// The length of a SHA-256 digest written as hexadecimal: the form of `caSha256` (ADR-0027).
+pub const SHA256_HEX_LEN: usize = 64;
+
+/// Why `digest` is not a `caSha256` a consumer can compare, if it is not: exactly
+/// [`SHA256_HEX_LEN`] characters of `0-9a-f` (ADR-0027, decisions 3 and 4). Shared by the lint
+/// (`L038`) and the verifier, so both refuse the same values.
+pub fn ca_sha256_problem(digest: &str) -> Option<&'static str> {
+    let well_formed = digest.len() == SHA256_HEX_LEN
+        && digest
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    if well_formed {
+        return None;
+    }
+    Some("caSha256 is 64 lowercase hexadecimal characters")
+}
+
 /// Which `SandboxAudience` the bundle defines. The namespace decides whether it is a platform or a
 /// team audience, and the consumer derives that from its own configuration, never from a field
 /// here (ADR-0020, decision 2).
@@ -79,7 +96,11 @@ impl AudienceBundleContent {
 }
 
 /// The payload of an audience bundle: the same meta as a policy bundle (version, `issuedAt`,
-/// `notAfter`), its own schema and content.
+/// `notAfter`), its own schema and content, and signed facts outside the content.
+///
+/// A field at this level is signed (DSSE covers the whole payload) but outside `contentDigest`, so
+/// a consumer that does not know it ignores it and still verifies the bundle. notaio adds one only
+/// when a consumer that ignores it fails closed (ADR-0027, decision 7).
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -88,6 +109,13 @@ pub struct AudienceBundlePayload {
     pub meta: BundleMeta,
     pub content: AudienceBundleContent,
     pub content_digest: String,
+    /// The SHA-256 of the exact bytes of the CA that `content.definition.caRef` names, as 64
+    /// lowercase hexadecimal characters (ADR-0027). Present only with a `caRef`. A consumer serves
+    /// the CA only when this is present and the bytes it reads match; a `caRef` without it is not
+    /// attested.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = r"^[0-9a-f]{64}$")))]
+    pub ca_sha256: Option<String>,
 }
 
 impl AudienceBundlePayload {
@@ -103,7 +131,16 @@ impl AudienceBundlePayload {
             meta,
             content,
             content_digest,
+            ca_sha256: None,
         })
+    }
+
+    /// The same payload signing `ca_sha256`, the digest of the CA its `caRef` names (ADR-0027,
+    /// decision 2). The content and its digest do not change.
+    #[must_use]
+    pub fn with_ca_sha256(mut self, ca_sha256: Option<String>) -> Self {
+        self.ca_sha256 = ca_sha256;
+        self
     }
 }
 
@@ -144,14 +181,18 @@ pub fn sign_audience_bundle(
 
 /// Verify an audience envelope and return the payload. Fails closed on every check, in the same
 /// order as [`crate::verify_bundle`]: payload type, signature, schema (and that the schema matches
-/// the definition's role), digest, validity window, minimum version.
+/// the definition's role), digest, the CA digest's form, validity window, minimum version.
+///
+/// Unknown top-level payload fields are ignored: they are signed, outside the content digest, and
+/// notaio adds one only when ignoring it fails closed (ADR-0027, decision 7).
 ///
 /// # Errors
 /// `BundleError::PayloadType` for anything but [`AUDIENCE_PAYLOAD_TYPE`] (a policy bundle
 /// included), `BundleError::Schema` for a schema that is neither [`AUDIENCE_SCHEMA`] nor
 /// [`AUDIENCE_SCHEMA_V2`] or that does not match the definition's role (a `v1` payload carrying
-/// `role`, a `v2` payload that is not `role: registry`), and otherwise as
-/// [`crate::verify_bundle`].
+/// `role`, a `v2` payload that is not `role: registry`), `BundleError::Malformed` for a
+/// `caSha256` that is not 64 lowercase hexadecimal characters or that comes without a `caRef`
+/// (ADR-0027, decision 4), and otherwise as [`crate::verify_bundle`].
 pub fn verify_audience_bundle(
     env: &Envelope,
     keys: &TrustedKeys,
@@ -171,6 +212,16 @@ pub fn verify_audience_bundle(
     }
     if payload.content.digest()? != payload.content_digest {
         return Err(BundleError::DigestMismatch);
+    }
+    if let Some(ca) = payload.ca_sha256.as_deref() {
+        if let Some(why) = ca_sha256_problem(ca) {
+            return Err(BundleError::Malformed(why.to_string()));
+        }
+        if payload.content.definition.ca_ref.is_none() {
+            return Err(BundleError::Malformed(
+                "caSha256 without a caRef pins nothing".to_string(),
+            ));
+        }
     }
     check_window(&payload.meta, opts)?;
     Ok(payload)

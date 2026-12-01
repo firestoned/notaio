@@ -34,6 +34,7 @@
 //! | L028 | A grant's endpoints, rules or token lifetime wider than its audience's definition |
 //! | L029 | A team audience placed in the proxy (a warning, it publishes) |
 //! | L037 | A registry audience (`role: registry`) with no rules, or a rule that is not `GET` or `HEAD` on a path under `/v2/` |
+//! | L038 | An audience `caSha256` that is not 64 lowercase hexadecimal characters, or one without `caRef` (a `caRef` without `caSha256` is a warning, it publishes) |
 //! | L031 | Two included policies supply the same audience, egress endpoint or tool, and the including policy does not declare it |
 //! | L032 | An include that has includes of its own, more than four includes, one named twice, or includes on a policy with `publish: false` |
 //! | L033 | The including policy's groups are not all in an included policy's groups |
@@ -42,7 +43,7 @@
 //! L022 to L029 and the definition half of L014 are ADR-0020's, and apply only once the platform
 //! audience namespace is configured (`crate::audience`). L031 to L033 are ADR-0023's and are found
 //! by `crate::compose`. L034 is ADR-0024's. Reserved by proposed ADRs, not implemented: L030
-//! (ADR-0019), L035 and L036 (ADR-0025). L037 is ADR-0022's and applies with the audience rules. The next free code is L038.
+//! (ADR-0019), L035 and L036 (ADR-0025). L037 is ADR-0022's and L038 is ADR-0027's; both apply with the audience rules. The next free code is L039.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -154,6 +155,10 @@ pub const RULES: &[(&str, &str)] = &[
     (
         "L037",
         "A registry audience (`role: registry`) with no rules, or a rule that is not `GET` or `HEAD` on a path under `/v2/`",
+    ),
+    (
+        "L038",
+        "An audience `caSha256` that is not 64 lowercase hexadecimal characters, or one without `caRef` (a `caRef` without `caSha256` is a warning, it publishes)",
     ),
     (
         "L031",

@@ -10,9 +10,11 @@ use std::collections::BTreeSet;
 
 use sandboxpolicy_bundle::conformance::{
     audience_suite, run, run_audience, suite, Expect, AUDIENCE_PAYLOAD_SCHEMA_JSON,
-    PAYLOAD_SCHEMA_JSON, PAYLOAD_SCHEMA_V4_JSON,
+    AUDIENCE_PAYLOAD_SCHEMA_V2_JSON, PAYLOAD_SCHEMA_JSON, PAYLOAD_SCHEMA_V4_JSON,
 };
-use sandboxpolicy_bundle::{AUDIENCE_PAYLOAD_TYPE, AUDIENCE_SCHEMA, SCHEMA, SCHEMA_V4};
+use sandboxpolicy_bundle::{
+    AUDIENCE_PAYLOAD_TYPE, AUDIENCE_SCHEMA, PAYLOAD_TYPE, SCHEMA, SCHEMA_V4,
+};
 
 #[test]
 fn every_vector_gets_its_verdict() {
@@ -64,13 +66,23 @@ fn the_suite_and_its_schema_are_for_this_bundle_schema() {
     assert_eq!(s.bundle_schema, SCHEMA);
     let schema: serde_json::Value = serde_json::from_str(PAYLOAD_SCHEMA_JSON).unwrap();
     assert_eq!(schema["title"], "BundlePayload");
-    // The v3 shape is in the schema: an audience's endpoints and rules.
+    // The shape v3 had is still in the schema: an audience's endpoints and rules.
     let text = PAYLOAD_SCHEMA_JSON;
     assert!(text.contains("\"endpoints\"") && text.contains("\"rules\""));
+    // Every vector but `v3-refused` and the ones about payload types is under the v4 type.
+    for v in &s.vectors {
+        if v.name == "v3-refused"
+            || v.name.ends_with("-envelope")
+            || v.name == "refused-payload-type"
+        {
+            continue;
+        }
+        assert_eq!(v.envelope.payload_type, PAYLOAD_TYPE, "{}", v.name);
+    }
 }
 
 #[test]
-fn the_v4_vectors_cover_adr_0026_decision_8() {
+fn the_v4_vectors_cover_adr_0026_decisions_8_and_9() {
     let s = suite().unwrap();
     let verdict = |name: &str| {
         s.vectors
@@ -81,9 +93,8 @@ fn the_v4_vectors_cover_adr_0026_decision_8() {
     };
     assert!(matches!(verdict("v4-accepted"), Expect::Accepted { .. }));
     for (name, error) in [
-        ("v4-refused-under-v3-type", "Schema"),
+        ("v3-refused", "PayloadType"),
         ("v4-refused-v3-under-v4-type", "Schema"),
-        ("v4-refused-v3-with-v4-member", "Schema"),
         ("v4-refused-without-subjects", "Malformed"),
         ("v4-refused-null-member", "DigestMismatch"),
         ("v4-refused-unmodelled-member", "Malformed"),
@@ -96,19 +107,22 @@ fn the_v4_vectors_cover_adr_0026_decision_8() {
             "{name}"
         );
     }
+    // The vectors that only made sense while v3 and v4 were both read are gone.
+    for gone in ["v4-refused-under-v3-type", "v4-refused-v3-with-v4-member"] {
+        assert!(s.vectors.iter().all(|v| v.name != gone), "{gone}");
+    }
 }
 
 #[test]
 fn the_v4_schema_requires_subjects_and_pins_the_schema() {
-    let schema: serde_json::Value = serde_json::from_str(PAYLOAD_SCHEMA_V4_JSON).unwrap();
+    assert_eq!(PAYLOAD_SCHEMA_V4_JSON, PAYLOAD_SCHEMA_JSON);
+    let schema: serde_json::Value = serde_json::from_str(PAYLOAD_SCHEMA_JSON).unwrap();
     assert_eq!(schema["title"], "BundlePayload");
     assert_eq!(schema["properties"]["schema"]["const"], SCHEMA_V4);
     let required = schema["$defs"]["BundleContent"]["required"]
         .as_array()
         .unwrap();
     assert!(required.iter().any(|r| r == "subjects"));
-    // The frozen v3 schema knows nothing of v4.
-    assert!(!PAYLOAD_SCHEMA_JSON.contains("\"subjects\""));
 }
 
 // The audience bundle vectors (ADR-0020).
@@ -153,12 +167,35 @@ fn the_audience_suite_covers_every_case_a_consumer_can_see() {
         "accepted-registry-v2",
         "refused-v1-with-role",
         "refused-v2-without-role",
+        "accepted-ca-pinned",
+        "accepted-ca-unpinned",
+        "refused-ca-sha256-malformed",
+        "refused-ca-sha256-without-ca-ref",
+        "accepted-unknown-top-level-field",
     ] {
         assert!(names.contains(name), "no audience vector {name}");
     }
     assert_eq!(s.bundle_schema, AUDIENCE_SCHEMA);
     let schema: serde_json::Value = serde_json::from_str(AUDIENCE_PAYLOAD_SCHEMA_JSON).unwrap();
     assert_eq!(schema["title"], "AudienceBundlePayload");
+}
+
+/// ADR-0027, decision 2: the schemas carry `caSha256` as an optional top-level field, with its
+/// form, and no new audience schema is published for it.
+#[test]
+fn the_audience_schemas_carry_an_optional_ca_digest() {
+    for raw in [
+        AUDIENCE_PAYLOAD_SCHEMA_JSON,
+        AUDIENCE_PAYLOAD_SCHEMA_V2_JSON,
+    ] {
+        let schema: serde_json::Value = serde_json::from_str(raw).unwrap();
+        assert_eq!(
+            schema["properties"]["caSha256"]["pattern"],
+            "^[0-9a-f]{64}$"
+        );
+        let required = schema["required"].as_array().unwrap();
+        assert!(!required.iter().any(|r| r == "caSha256"));
+    }
 }
 
 /// The audience envelope down the policy path is refused by its payload type: the other half of

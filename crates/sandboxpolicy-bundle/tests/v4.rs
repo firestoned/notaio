@@ -1,8 +1,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 // Copyright (c) 2026 Erick Bourgeois, notaio
 // SPDX-License-Identifier: Apache-2.0
-//! Bundle schema v4 beside v3 (ADR-0026): the v4 members, the pairing of payload type and schema,
-//! the refusals a reader of both makes, and the payload type carried through out-of-band signing.
+//! Bundle schema v4 (ADR-0026), the only schema since release N+2 (decision 9): the v4 members,
+//! the pairing of payload type and schema, v3 refused, and the payload type carried through
+//! out-of-band signing.
 
 use std::collections::BTreeMap;
 
@@ -24,8 +25,8 @@ fn meta(version: u64) -> BundleMeta {
     }
 }
 
-/// The same content as `tests/bundle.rs`, in v3 form: no v4 member.
-fn content_v3() -> BundleContent {
+/// The same content as `tests/bundle.rs`, a policy of its own: groups, no include.
+fn content() -> BundleContent {
     let mut knobs = BTreeMap::new();
     knobs.insert(KnobId::new("K4.1"), Step::R0);
     knobs.insert(KnobId::new("K5.1"), Step::R1);
@@ -60,19 +61,18 @@ fn content_v3() -> BundleContent {
             max_wall_clock_seconds: 14_400,
             max_egress_bytes: 10 * 1024 * 1024,
         },
-        subjects: None,
+        subjects: Subjects {
+            groups: vec!["algo-devs".into(), "sre".into()],
+        },
         includes: vec![],
         resources: None,
         sources: None,
     }
 }
 
-/// A composite's v4 content: its groups, one include, and a tool that include supplied.
+/// A composite's content: its groups, one include, and a tool that include supplied.
 fn content_v4() -> BundleContent {
-    let mut c = content_v3();
-    c.subjects = Some(Subjects {
-        groups: vec!["algo-devs".into(), "sre".into()],
-    });
+    let mut c = content();
     c.includes = vec![IncludeRef {
         name: "agent-tools".into(),
         uid: "uid-2".into(),
@@ -135,43 +135,55 @@ fn forge_json(payload_type: &str, v: &Value) -> Envelope {
     forge(payload_type, &serde_json::to_vec(v).unwrap())
 }
 
+/// Schema v3's payload type and schema (ADR-0013), which the crate no longer exports.
+const PAYLOAD_TYPE_V3: &str = "application/vnd.firestoned.sandboxpolicy.bundle.v3+json";
+const SCHEMA_V3: &str = "sandbox.firestoned.io/bundle/v3";
+
+/// A v3 payload as a producer still on v3 signed it: no `subjects`, the v3 schema, its own digest.
+fn v3_json() -> Value {
+    let mut p = payload_json(&BundlePayload::new(meta(3), content()).unwrap());
+    p["content"].as_object_mut().unwrap().remove("subjects");
+    p["schema"] = json!(SCHEMA_V3);
+    let bytes = jcs::canonicalize(&p["content"]).unwrap();
+    p["contentDigest"] = json!(format!("sha256:{}", sha256_hex(&bytes)));
+    p
+}
+
 #[test]
 fn the_v4_names_are_the_ones_adr_0026_fixes() {
-    assert_eq!(SCHEMA_V3, "sandbox.firestoned.io/bundle/v3");
     assert_eq!(SCHEMA_V4, "sandbox.firestoned.io/bundle/v4");
-    assert_eq!(
-        PAYLOAD_TYPE_V3,
-        "application/vnd.firestoned.sandboxpolicy.bundle.v3+json"
-    );
     assert_eq!(
         PAYLOAD_TYPE_V4,
         "application/vnd.firestoned.sandboxpolicy.bundle.v4+json"
     );
-    // Until release N+2, what `BundlePayload::new` writes is still v3.
-    assert_eq!(SCHEMA, SCHEMA_V3);
-    assert_eq!(PAYLOAD_TYPE, PAYLOAD_TYPE_V3);
-    for v in [SchemaVersion::V3, SchemaVersion::V4] {
-        assert_eq!(SchemaVersion::from_schema(v.schema()), Some(v));
-        assert_eq!(SchemaVersion::from_payload_type(v.payload_type()), Some(v));
+    // Since release N+2, what `BundlePayload::new` writes is v4, the only schema.
+    assert_eq!(SCHEMA, SCHEMA_V4);
+    assert_eq!(PAYLOAD_TYPE, PAYLOAD_TYPE_V4);
+    let v = SchemaVersion::V4;
+    assert_eq!(SchemaVersion::from_schema(v.schema()), Some(v));
+    assert_eq!(SchemaVersion::from_payload_type(v.payload_type()), Some(v));
+    for gone in [SCHEMA_V3, "sandbox.firestoned.io/bundle/v2"] {
+        assert_eq!(SchemaVersion::from_schema(gone), None, "{gone}");
     }
-    assert_eq!(
-        SchemaVersion::from_schema("sandbox.firestoned.io/bundle/v2"),
-        None
-    );
+    assert_eq!(SchemaVersion::from_payload_type(PAYLOAD_TYPE_V3), None);
+}
+
+#[test]
+fn new_and_new_v4_write_the_same_v4_payload() {
+    let p = BundlePayload::new(meta(4), content_v4()).unwrap();
+    assert_eq!(p.schema, SCHEMA_V4);
+    assert_eq!(p, BundlePayload::new_v4(meta(4), content_v4()).unwrap());
 }
 
 #[test]
 fn a_v4_bundle_round_trips_and_says_it_is_v4() {
-    let p = BundlePayload::new_v4(meta(4), content_v4()).unwrap();
+    let p = BundlePayload::new(meta(4), content_v4()).unwrap();
     assert_eq!(p.schema, SCHEMA_V4);
     let env = sign_bundle(&p, &signer()).unwrap();
     assert_eq!(env.payload_type, PAYLOAD_TYPE_V4);
     let out = verify(&env).unwrap();
     assert_eq!(out.schema_version(), Some(SchemaVersion::V4));
-    assert_eq!(
-        out.content.subjects.as_ref().unwrap().groups,
-        ["algo-devs", "sre"]
-    );
+    assert_eq!(out.content.subjects.groups, ["algo-devs", "sre"]);
     assert_eq!(out.content.includes[0].name, "agent-tools");
     assert_eq!(out.content.tools[0].from.as_deref(), Some("agent-tools"));
     // The entry still reads as the shared type.
@@ -180,13 +192,19 @@ fn a_v4_bundle_round_trips_and_says_it_is_v4() {
 }
 
 #[test]
-fn a_v3_bundle_still_round_trips_and_says_it_is_v3() {
-    let p = BundlePayload::new(meta(3), content_v3()).unwrap();
-    let env = sign_bundle(&p, &signer()).unwrap();
-    assert_eq!(env.payload_type, PAYLOAD_TYPE_V3);
-    let out = verify(&env).unwrap();
-    assert_eq!(out.schema_version(), Some(SchemaVersion::V3));
-    assert!(out.content.subjects.is_none());
+fn nobody_is_a_signed_empty_group_list_not_an_absent_member() {
+    // ADR-0024: `[]` means nobody, and it is written, never left out.
+    let c = BundleContent {
+        subjects: Subjects { groups: vec![] },
+        ..content()
+    };
+    let p = BundlePayload::new(meta(4), c).unwrap();
+    assert_eq!(
+        payload_json(&p)["content"]["subjects"],
+        json!({ "groups": [] })
+    );
+    let out = verify(&sign_bundle(&p, &signer()).unwrap()).unwrap();
+    assert!(out.content.subjects.groups.is_empty());
 }
 
 #[test]
@@ -194,7 +212,7 @@ fn the_payload_type_travels_with_the_payload_through_out_of_band_signing() {
     // ADR-0026 decision 3: OpenBao transit signs `message` and the envelope is assembled after. A
     // v4 payload must come out under the v4 type, or no reader would verify it.
     let s = signer();
-    let p = BundlePayload::new_v4(meta(4), content_v4()).unwrap();
+    let p = BundlePayload::new(meta(4), content_v4()).unwrap();
     let input = signing_input(&p).unwrap();
     assert_eq!(input.payload_type, PAYLOAD_TYPE_V4);
     let sig = s.sign(&input.message).unwrap();
@@ -207,104 +225,51 @@ fn the_payload_type_travels_with_the_payload_through_out_of_band_signing() {
 }
 
 #[test]
-fn new_v3_refuses_content_with_a_v4_member() {
-    for c in [
-        BundleContent {
-            subjects: Some(Subjects { groups: vec![] }),
-            ..content_v3()
-        },
-        BundleContent {
-            includes: content_v4().includes,
-            ..content_v3()
-        },
-        BundleContent {
-            tools: content_v4().tools,
-            ..content_v3()
-        },
-        BundleContent {
-            resources: Some(Resources {
-                vcpus: 2,
-                memory_mib: 4096,
-                disk_gib: 20,
-            }),
-            ..content_v3()
-        },
-        BundleContent {
-            sources: Some(Sources {
-                policy: Some("policies@0123abc".into()),
-                ceiling: None,
-                grants: BTreeMap::new(),
-            }),
-            ..content_v3()
-        },
-    ] {
-        assert!(matches!(
-            BundlePayload::new_v3(meta(3), c),
-            Err(BundleError::Malformed(_))
-        ));
-    }
+fn signing_input_refuses_a_schema_this_crate_does_not_write() {
+    let mut p = BundlePayload::new(meta(3), content()).unwrap();
+    p.schema = SCHEMA_V3.into();
+    assert!(matches!(signing_input(&p), Err(BundleError::Schema(_))));
 }
 
 #[test]
-fn new_v4_refuses_content_without_subjects() {
+fn a_validly_signed_v3_bundle_is_refused_by_its_payload_type() {
+    // ADR-0026 decision 9: release N+2 reads v4 only. A v3 bundle, validly signed by a trusted
+    // key, is refused before its payload is read.
+    assert_eq!(
+        verify(&forge_json(PAYLOAD_TYPE_V3, &v3_json())),
+        Err(BundleError::PayloadType(PAYLOAD_TYPE_V3.into()))
+    );
+    // A v4 payload relabelled as v3 is refused the same way.
+    let v4 = payload_json(&BundlePayload::new(meta(4), content_v4()).unwrap());
     assert!(matches!(
-        BundlePayload::new_v4(meta(4), content_v3()),
+        verify(&forge_json(PAYLOAD_TYPE_V3, &v4)),
+        Err(BundleError::PayloadType(_))
+    ));
+}
+
+#[test]
+fn a_v3_payload_under_the_v4_type_is_refused_by_its_schema() {
+    // The pair does not match (ADR-0026 decision 3): `Schema`, not the `Malformed` its missing
+    // `subjects` would give, because the schema is read before the payload is parsed.
+    assert_eq!(
+        verify(&forge_json(PAYLOAD_TYPE_V4, &v3_json())),
+        Err(BundleError::Schema(SCHEMA_V3.into()))
+    );
+}
+
+#[test]
+fn a_payload_without_a_schema_string_is_malformed() {
+    let mut p = payload_json(&BundlePayload::new(meta(4), content_v4()).unwrap());
+    p.as_object_mut().unwrap().remove("schema");
+    assert!(matches!(
+        verify(&forge_json(PAYLOAD_TYPE_V4, &p)),
         Err(BundleError::Malformed(_))
     ));
 }
 
 #[test]
-fn a_payload_type_and_a_schema_that_do_not_pair_are_refused() {
-    let v4 = payload_json(&BundlePayload::new_v4(meta(4), content_v4()).unwrap());
-    let v3 = payload_json(&BundlePayload::new(meta(3), content_v3()).unwrap());
-    assert!(matches!(
-        verify(&forge_json(PAYLOAD_TYPE_V3, &v4)),
-        Err(BundleError::Schema(_))
-    ));
-    assert!(matches!(
-        verify(&forge_json(PAYLOAD_TYPE_V4, &v3)),
-        Err(BundleError::Schema(_))
-    ));
-}
-
-#[test]
-fn a_v3_payload_carrying_any_v4_member_is_refused() {
-    // ADR-0026 decision 4: v3 is never read as v4, whatever it carries.
-    let v3 = payload_json(&BundlePayload::new(meta(3), content_v3()).unwrap());
-    let members = [
-        ("subjects", json!({ "groups": ["algo-devs"] })),
-        (
-            "includes",
-            json!([{ "name": "a", "uid": "u", "contentDigest": "sha256:d" }]),
-        ),
-        (
-            "resources",
-            json!({ "vcpus": 1, "memoryMiB": 2048, "diskGiB": 10 }),
-        ),
-        ("sources", json!({ "policy": "policies@0123abc" })),
-    ];
-    for (k, v) in members {
-        let mut p = v3.clone();
-        p["content"][k] = v;
-        assert!(
-            matches!(
-                verify(&forge_json(PAYLOAD_TYPE_V3, &p)),
-                Err(BundleError::Schema(_))
-            ),
-            "{k}"
-        );
-    }
-    let mut p = v3;
-    p["content"]["audiences"][0]["from"] = json!("an-include");
-    assert!(matches!(
-        verify(&forge_json(PAYLOAD_TYPE_V3, &p)),
-        Err(BundleError::Schema(_))
-    ));
-}
-
-#[test]
 fn a_v4_payload_without_subjects_is_malformed() {
-    let mut p = payload_json(&BundlePayload::new_v4(meta(4), content_v4()).unwrap());
+    let mut p = payload_json(&BundlePayload::new(meta(4), content_v4()).unwrap());
     p["content"].as_object_mut().unwrap().remove("subjects");
     assert!(matches!(
         verify(&forge_json(PAYLOAD_TYPE_V4, &p)),
@@ -315,7 +280,7 @@ fn a_v4_payload_without_subjects_is_malformed() {
 #[test]
 fn an_optional_member_written_null_fails_the_digest() {
     // Absent and null must not both verify: only absent is the canonical form (ADR-0026 decision 1).
-    let mut p = payload_json(&BundlePayload::new_v4(meta(4), content_v4()).unwrap());
+    let mut p = payload_json(&BundlePayload::new(meta(4), content_v4()).unwrap());
     p["content"]["resources"] = Value::Null;
     assert!(matches!(
         verify(&forge_json(PAYLOAD_TYPE_V4, &p)),
@@ -325,37 +290,12 @@ fn an_optional_member_written_null_fails_the_digest() {
 
 #[test]
 fn an_unknown_schema_under_a_known_type_is_refused() {
-    let mut p = payload_json(&BundlePayload::new_v4(meta(4), content_v4()).unwrap());
+    let mut p = payload_json(&BundlePayload::new(meta(4), content_v4()).unwrap());
     p["schema"] = json!("sandbox.firestoned.io/bundle/v5");
     assert!(matches!(
         verify(&forge_json(PAYLOAD_TYPE_V4, &p)),
         Err(BundleError::Schema(_))
     ));
-}
-
-#[test]
-fn a_consumer_that_enforces_subjects_can_refuse_v3() {
-    let opts = VerifyOptions {
-        min_schema: SchemaVersion::V4,
-        ..VerifyOptions::at(now())
-    };
-    let v3 = sign_bundle(
-        &BundlePayload::new(meta(3), content_v3()).unwrap(),
-        &signer(),
-    )
-    .unwrap();
-    let v4 = sign_bundle(
-        &BundlePayload::new_v4(meta(4), content_v4()).unwrap(),
-        &signer(),
-    )
-    .unwrap();
-    assert!(matches!(
-        verify_bundle(&v3, &trusted(), &opts),
-        Err(BundleError::Schema(_))
-    ));
-    verify_bundle(&v4, &trusted(), &opts).unwrap();
-    // The default reads both.
-    assert_eq!(VerifyOptions::at(now()).min_schema, SchemaVersion::V3);
 }
 
 /// `content_v4()`'s canonical bytes and digest, from Python's `json.dumps(sort_keys=True,
@@ -378,7 +318,7 @@ fn v4_canonical_bytes_are_rfc_8785() {
 fn a_member_the_schema_does_not_model_is_refused_even_under_its_own_digest() {
     // A trusted but misbehaving signer adds a member and digests it too. A verifier hashing the
     // content as signed would accept it; the types would drop it. Refused, not read without it.
-    let mut p = payload_json(&BundlePayload::new_v4(meta(4), content_v4()).unwrap());
+    let mut p = payload_json(&BundlePayload::new(meta(4), content_v4()).unwrap());
     p["content"]["extra"] = json!(1);
     let bytes = jcs::canonicalize(&p["content"]).unwrap();
     p["contentDigest"] = json!(format!("sha256:{}", sha256_hex(&bytes)));

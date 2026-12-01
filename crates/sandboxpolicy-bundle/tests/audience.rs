@@ -105,7 +105,7 @@ fn policy_payload() -> BundlePayload {
                 max_wall_clock_seconds: 1,
                 max_egress_bytes: 1,
             },
-            subjects: None,
+            subjects: Subjects { groups: vec![] },
             includes: vec![],
             resources: None,
             sources: None,
@@ -377,4 +377,117 @@ fn an_audience_bundle_signed_to_outlive_the_maximum_lifetime_is_rejected() {
         matches!(err, BundleError::LifetimeTooLong { .. }),
         "{err:?}"
     );
+}
+
+// ADR-0027: the CA digest is signed beside the content, outside its digest and its schema.
+
+const CA_SHA256: &str = "3b7e72edbcf8ec2b7b3c2f1c4a0f4e3c1a1e6f2d9c8b7a6f5e4d3c2b1a0f9e8d";
+
+fn ca_content() -> AudienceBundleContent {
+    let mut c = content();
+    c.definition.ca_ref = Some(sandboxpolicy_types::ConfigMapKeyRef {
+        name: "artifactory-ca".into(),
+        key: "ca.pem".into(),
+    });
+    c
+}
+
+fn sign_and_verify(p: &AudienceBundlePayload) -> Result<AudienceBundlePayload, BundleError> {
+    let s = signer();
+    let env = sign_audience_bundle(p, &s).unwrap();
+    verify_audience_bundle(&env, &trusted(&s), &VerifyOptions::at(now()))
+}
+
+/// DSSE pre-authentication encoding, written out so a test can sign bytes no payload type
+/// serialises to.
+fn pae(payload_type: &str, body: &[u8]) -> Vec<u8> {
+    let mut m = format!(
+        "DSSEv1 {} {} {} ",
+        payload_type.len(),
+        payload_type,
+        body.len()
+    )
+    .into_bytes();
+    m.extend_from_slice(body);
+    m
+}
+
+#[test]
+fn a_pinned_ca_is_signed_and_verified_under_the_same_schema() {
+    let p = AudienceBundlePayload::new(meta(2, now()), ca_content())
+        .unwrap()
+        .with_ca_sha256(Some(CA_SHA256.into()));
+    let out = sign_and_verify(&p).unwrap();
+    assert_eq!(out.ca_sha256.as_deref(), Some(CA_SHA256));
+    assert_eq!(out.schema, AUDIENCE_SCHEMA, "no new schema for a pinned CA");
+}
+
+#[test]
+fn the_ca_digest_does_not_move_the_content_digest() {
+    let unpinned = AudienceBundlePayload::new(meta(2, now()), ca_content()).unwrap();
+    let pinned = unpinned.clone().with_ca_sha256(Some(CA_SHA256.into()));
+    assert_eq!(unpinned.content_digest, pinned.content_digest);
+    assert_eq!(unpinned.schema, pinned.schema);
+}
+
+#[test]
+fn an_unpinned_ca_is_accepted_as_not_attested() {
+    let p = AudienceBundlePayload::new(meta(2, now()), ca_content()).unwrap();
+    let out = sign_and_verify(&p).unwrap();
+    assert!(out.content.definition.ca_ref.is_some());
+    assert_eq!(out.ca_sha256, None);
+}
+
+#[test]
+fn an_unpinned_payload_serialises_without_the_field() {
+    let p = AudienceBundlePayload::new(meta(2, now()), ca_content()).unwrap();
+    let json = serde_json::to_value(&p).unwrap();
+    assert!(
+        json.get("caSha256").is_none(),
+        "byte for byte as before ADR-0027"
+    );
+}
+
+#[test]
+fn a_malformed_ca_digest_is_refused() {
+    for bad in [
+        CA_SHA256.to_uppercase(),
+        CA_SHA256[1..].to_string(),
+        format!("{CA_SHA256}0"),
+        format!("sha256:{CA_SHA256}"),
+        String::new(),
+    ] {
+        let p = AudienceBundlePayload::new(meta(2, now()), ca_content())
+            .unwrap()
+            .with_ca_sha256(Some(bad.clone()));
+        assert!(
+            matches!(sign_and_verify(&p), Err(BundleError::Malformed(_))),
+            "{bad:?} must be refused"
+        );
+        assert!(ca_sha256_problem(&bad).is_some());
+    }
+    assert_eq!(ca_sha256_problem(CA_SHA256), None);
+}
+
+#[test]
+fn a_ca_digest_without_a_ca_reference_is_refused() {
+    let p = payload(2).with_ca_sha256(Some(CA_SHA256.into()));
+    assert!(matches!(
+        sign_and_verify(&p),
+        Err(BundleError::Malformed(_))
+    ));
+}
+
+/// The forward rule (ADR-0027, decision 7): a signed top-level field this crate does not know is
+/// ignored, and the content digest still verifies.
+#[test]
+fn an_unknown_top_level_field_is_ignored() {
+    let s = signer();
+    let mut json = serde_json::to_value(payload(2)).unwrap();
+    json["futureFact"] = serde_json::json!("anything");
+    let body = serde_json::to_vec(&json).unwrap();
+    let sig = s.sign(&pae(AUDIENCE_PAYLOAD_TYPE, &body)).unwrap();
+    let env = audience_envelope(&body, s.key_id(), &sig);
+    let out = verify_audience_bundle(&env, &trusted(&s), &VerifyOptions::at(now())).unwrap();
+    assert_eq!(out.content, content());
 }

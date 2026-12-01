@@ -9,13 +9,13 @@ publish.workspace = true
 
 [dependencies]
 base64 = "0.23.1"
-jiff = { version = "0.2.39", default-features = false, features = ["std", "serde"] }
+jiff = { version = "0.2.46", default-features = false, features = ["std", "serde"] }
 ed25519-dalek = "3.0.0"
 schemars = { version = "1.2.3", features = ["jiff02"], optional = true }
 sandboxpolicy-types = { path = "../sandboxpolicy-types" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
-sha2 = "0.11.1"
+sha2 = "0.11.3"
 thiserror = "2.0.21"
 
 [features]

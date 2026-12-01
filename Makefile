@@ -516,13 +516,12 @@ kind-deploy: kind-load kind-openbao ## Install CRDs, profiles and the controller
 #   kind-e2e-audience   audiences turned on (ADR-0020): a SandboxAudience is
 #                       published, verified, kept on a finding and deleted with
 #                       its object; an undefined grant publishes nothing (L027)
-#   kind-e2e-schema-v4  the controller emits bundle schema v4 by default
-#                       (ADR-0026): a composite's includes and origins, a
-#                       policy's groups sorted, and the rollback to v3 and
-#                       forward with the version still climbing
+#   kind-e2e-schema-v4  the controller emits bundle schema v4 only (ADR-0026):
+#                       a composite's includes and origins, a policy's groups
+#                       sorted, every bundle under the v4 payload type
 
-# Keep in sync with the matrix in .github/workflows/e2e.yaml. schema-v4, audience
-# and openbao run last in `make kind-e2e`: each changes the controller's
+# Keep in sync with the matrix in .github/workflows/e2e.yaml. audience and
+# openbao run last in `make kind-e2e`: each changes the controller's
 # configuration and restores it afterwards.
 E2E_SUITES = install bundle rbac admission leader compose schema-v4 audience openbao
 
@@ -560,15 +559,8 @@ kind-e2e-leader: kind-deploy ## e2e: one leader by Lease; a follower takes over 
 kind-e2e-compose: kind-deploy ## e2e: a composite of two policies, one bundle under its own ceiling; include widened or deleted
 	$(call run-e2e-suite,e2e_compose)
 
-kind-e2e-schema-v4: kind-deploy ## e2e: the controller emits bundle schema v4 by default, and rolls back to v3 and forward with the version climbing
-	@# The controller as deployed, NOTAIO_BUNDLE_SCHEMA unset: v4 is the default (ADR-0026).
-	@# Always back to the default, pass or fail: the test sets v3 and v4 explicitly.
-	@$(E2E_ENV) \
-	 cargo test -p notaio --test e2e_schema_v4 -- --ignored --nocapture --test-threads=1; \
-	 rc=$$?; \
-	 $(KIND_KUBECTL) -n $(NAMESPACE) set env deployment/notaio NOTAIO_BUNDLE_SCHEMA-; \
-	 $(KIND_KUBECTL) -n $(NAMESPACE) rollout status deployment/notaio --timeout=180s; \
-	 exit $$rc
+kind-e2e-schema-v4: kind-deploy ## e2e: the controller emits bundle schema v4 only: a composite's includes and origins, groups sorted
+	$(call run-e2e-suite,e2e_schema_v4)
 
 kind-e2e-audience: kind-deploy ## e2e: SandboxAudience published, verified, kept on a finding, deleted with its object
 	@$(KIND_KUBECTL) create namespace $(E2E_PLATFORM_NAMESPACE) --dry-run=client -o yaml | $(KIND_KUBECTL) apply -f -

@@ -1,0 +1,1 @@
+--8<-- "adr/0027-a-signed-digest-for-the-ca-reference.md"

@@ -6,7 +6,6 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use jiff::Timestamp;
-use sandboxpolicy_bundle::SchemaVersion;
 
 /// How long a bundle stays valid, in seconds. A consumer refuses a bundle past `notAfter`, so this
 /// bounds how long a policy that turns invalid stays honoured, and how long the signer may be down
@@ -43,29 +42,32 @@ pub fn bundle_lifetime_seconds(raw: Option<&str>) -> anyhow::Result<i64> {
     }
     Ok(secs)
 }
-/// The bundle schema the controller emits, `v4` or `v3` (ADR-0026 decision 5). `v3` is the
-/// rollback, for a consumer that cannot read v4 yet: the version keeps climbing either way. Gone in
-/// the release that drops v3.
+/// The setting that chose the bundle schema, `v3` or `v4`, in the releases that read both (ADR-0026
+/// decision 5). Removed with v3 in release N+2 (decision 9): notaio signs v4 only. Read only to
+/// refuse a value that asks for anything else.
 pub const ENV_BUNDLE_SCHEMA: &str = "NOTAIO_BUNDLE_SCHEMA";
-/// What an unset [`ENV_BUNDLE_SCHEMA`] means in this release: v4, every consumer having taken the
-/// release that reads it (ADR-0026 decisions 5 and 9).
-pub const DEFAULT_BUNDLE_SCHEMA: SchemaVersion = SchemaVersion::V4;
+/// The one value of [`ENV_BUNDLE_SCHEMA`] that still starts the controller: what it does anyway.
+const REMOVED_BUNDLE_SCHEMA_HARMLESS: &str = "v4";
 
-/// The bundle schema from the raw value of [`ENV_BUNDLE_SCHEMA`], or [`DEFAULT_BUNDLE_SCHEMA`]
-/// when unset.
+/// Checks the removed [`ENV_BUNDLE_SCHEMA`]. `Ok(false)` when it is unset; `Ok(true)` when it is
+/// `v4` (surrounding whitespace ignored), which changes nothing and which the caller logs as a
+/// setting to delete.
 ///
 /// # Errors
-/// Anything but `v3` or `v4`, an empty value included: the controller refuses to start rather than
-/// emit a schema nobody chose, which every consumer would refuse.
-pub fn bundle_schema(raw: Option<&str>) -> anyhow::Result<SchemaVersion> {
+/// Any other value, `v3` above all: an operator still relying on the v3 rollback must not silently
+/// get v4, so the controller refuses to start and says why (ADR-0026 decision 9).
+pub fn removed_bundle_schema(raw: Option<&str>) -> anyhow::Result<bool> {
     let Some(raw) = raw else {
-        return Ok(DEFAULT_BUNDLE_SCHEMA);
+        return Ok(false);
     };
-    match raw.trim() {
-        "v3" => Ok(SchemaVersion::V3),
-        "v4" => Ok(SchemaVersion::V4),
-        _ => anyhow::bail!("{ENV_BUNDLE_SCHEMA}={raw:?} is neither v3 nor v4"),
+    if raw.trim() == REMOVED_BUNDLE_SCHEMA_HARMLESS {
+        return Ok(true);
     }
+    anyhow::bail!(
+        "{ENV_BUNDLE_SCHEMA}={raw:?}: the variable was removed in this release and v3 is no \
+         longer signed; notaio signs bundle schema v4 only (ADR-0026). Every consumer must run \
+         v0.9.0 or later; then delete {ENV_BUNDLE_SCHEMA}"
+    )
 }
 
 /// The platform audience namespace (ADR-0020, decision 2). Unset, `SandboxAudience` is not

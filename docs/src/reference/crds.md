@@ -181,6 +181,7 @@ The definition of one audience (ADR-0020). In the platform audience namespace it
 | `caRef` | object |  | A CA bundle for an upstream on a private PKI. |
 | `caRef.key` | string | yes | The key holding the PEM bundle. |
 | `caRef.name` | string | yes | The ConfigMap's name. |
+| `caSha256` | string |  | The SHA-256 of the exact bytes of the CA that `caRef` names (the ConfigMap's `data[key]` value, not normalised), as 64 lowercase hexadecimal characters, for example the output of `kubectl get configmap <name> -o jsonpath='{.data.<key>}' \| sha256sum`. Signed beside the definition; a consumer serves the CA only when the bytes it reads match. A `caRef` without it is published but not attested, so no consumer routes it (L038, a warning); one without a `caRef` is an error (ADR-0027). |
 | `credential` | object | yes | The credential. |
 | `credential.backend` | string: `sts`, `secret`, `delegated`, `entra-obo`, `none` | yes | How the credential is obtained. |
 | `credential.extraHeaders` | array of object |  | Further headers set with fixed values. |
@@ -213,6 +214,7 @@ The definition of one audience (ADR-0020). In the platform audience namespace it
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
+| `bundleCaSha256` | string |  | The `caSha256` the published bundle signs, if any. With the version and the content digest, it decides whether the next bundle needs a new version (ADR-0027, decision 6). |
 | `bundleDigest` | string |  | `sha256:<hex>` of the canonical bundle content. |
 | `bundleNotAfter` | string |  | When the published bundle stops being valid. |
 | `bundleVersion` | integer |  | Monotonic version of the definition. Bumps only when the content changes. |

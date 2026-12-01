@@ -203,6 +203,7 @@ nav:
       - "ADR-0024: Subjects in the signed bundle": adr/0024-subjects-in-the-signed-bundle.md
       - "ADR-0025: A shared ceiling (proposed)": adr/0025-a-ceiling-shared-by-several-policies.md
       - "ADR-0026: Bundle schema v4 and its rollout": adr/0026-bundle-schema-v4-and-its-rollout.md
+      - "ADR-0027: A signed digest for the CA reference": adr/0027-a-signed-digest-for-the-ca-reference.md
   - Reference:
       - Glossary: glossary.md
       - CRD API: reference/crds.md

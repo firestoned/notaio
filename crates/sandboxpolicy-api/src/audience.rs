@@ -32,6 +32,15 @@ pub struct SandboxAudienceSpec {
     /// The definition, signed as it is.
     #[serde(flatten)]
     pub definition: AudienceDefinition,
+    /// The SHA-256 of the exact bytes of the CA that `caRef` names (the ConfigMap's `data[key]`
+    /// value, not normalised), as 64 lowercase hexadecimal characters, for example the output of
+    /// `kubectl get configmap <name> -o jsonpath='{.data.<key>}' | sha256sum`. Signed beside the
+    /// definition; a consumer serves the CA only when the bytes it reads match. A `caRef` without
+    /// it is published but not attested, so no consumer routes it (L038, a warning); one without a
+    /// `caRef` is an error (ADR-0027).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(regex(pattern = r"^[0-9a-f]{64}$"))]
+    pub ca_sha256: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -49,6 +58,10 @@ pub struct SandboxAudienceStatus {
     /// `sha256:<hex>` of the canonical bundle content.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bundle_digest: Option<String>,
+    /// The `caSha256` the published bundle signs, if any. With the version and the content
+    /// digest, it decides whether the next bundle needs a new version (ADR-0027, decision 6).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bundle_ca_sha256: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     /// When the published bundle stops being valid.
     pub bundle_not_after: Option<Timestamp>,

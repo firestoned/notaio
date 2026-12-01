@@ -178,17 +178,30 @@ ConfigMap's annotation.
 !!! warning "Upgrading to bundle v4 (ADR-0026)"
     From v0.9.2, notaio signs bundle schema v4 by default, which adds who may use a policy
     (`subjects`) and where a composite's entries came from. A consumer older than v0.9.0 refuses
-    every v4 bundle. So before upgrading, check that every consumer (mediatore and anything else
-    that verifies bundles) runs v0.9.0 or later; if one does not, set `NOTAIO_BUNDLE_SCHEMA=v3` on
-    the controller for the upgrade and remove it once that consumer has moved. The same setting is
-    the rollback: bundle versions keep climbing either way, so no consumer's floor refuses the next
-    bundle. The cutover re-signs every policy once at a new version; a consumer that ties a running
-    claim to the version it started under (mediatore's `policy.follow`) may refuse that claim at
-    the cutover, so make the change while that check is in shadow or once such claims have
-    drained. The release after v0.9.2 removes v3 and the setting.
+    every v4 bundle, so every consumer (mediatore and anything else that verifies bundles) must run
+    v0.9.0 or later, v0.9.2 recommended, before the controller is upgraded. The cutover re-signs
+    every policy once at a new version; a consumer that ties a running claim to the version it
+    started under (mediatore's `policy.follow`) may refuse that claim at the cutover, so make the
+    change while that check is in shadow or once such claims have drained.
+
+    v0.10.0, the release after v0.9.2, removes v3 entirely: notaio no longer signs it, the bundle crate no
+    longer reads it, and `NOTAIO_BUNDLE_SCHEMA` is gone. There is no rollback to v3 any more. If
+    `NOTAIO_BUNDLE_SCHEMA=v3` (or any value but `v4`) is still set on the controller, it refuses to
+    start and says why, so an installation that relied on the rollback never silently gets v4;
+    move the consumer forward, then delete the variable. `NOTAIO_BUNDLE_SCHEMA=v4` still starts,
+    with a warning to delete it.
 
 !!! warning "A registry audience (ADR-0022)"
     From v0.9.1 a `SandboxAudience` may say `role: registry`, which notaio signs as
     `audience-bundle/v2`. A consumer older than v0.9.1 refuses that bundle, so mark an audience
     `registry` only once every consumer runs v0.9.1 or later. An audience without `role` is `api`,
     signed exactly as before.
+
+!!! note "A CA reference pinned by its digest (ADR-0027)"
+    From v0.10.0 a `SandboxAudience` with a `caRef` takes `caSha256`, the SHA-256 of the exact
+    bytes of the ConfigMap's `data[key]`
+    (`kubectl get configmap <name> -o jsonpath='{.data.<key>}' | sha256sum`). Nothing has to
+    happen before the upgrade: every audience is signed exactly as before until its author adds
+    the digest, which moves that audience's version once. A `caRef` without it gets an `L038`
+    warning and keeps being published, but a consumer that serves CAs (mediatore's ADR-0084)
+    routes it only once the digest is there.

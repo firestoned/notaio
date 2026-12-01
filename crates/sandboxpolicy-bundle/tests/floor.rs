@@ -71,7 +71,7 @@ fn bundle(uid: &str, version: u64, issued: Timestamp) -> Envelope {
             max_wall_clock_seconds: 14_400,
             max_egress_bytes: 10 * 1024 * 1024,
         },
-        subjects: None,
+        subjects: Subjects { groups: vec![] },
         includes: vec![],
         resources: None,
         sources: None,
