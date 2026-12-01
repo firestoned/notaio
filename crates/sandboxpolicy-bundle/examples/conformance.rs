@@ -25,15 +25,16 @@ use sandboxpolicy_bundle::conformance::{
 };
 use sandboxpolicy_bundle::floor::FloorEntry;
 use sandboxpolicy_bundle::{
-    sign_audience_bundle, sign_bundle, AudienceBundleContent, AudienceBundlePayload, AudienceRef,
-    BundleContent, BundleMeta, BundlePayload, BundleTool, Ed25519Signer, Envelope, IncludeRef,
-    PolicyRef, ProfileRef, Signature, Signer as _, Subjects, AUDIENCE_SCHEMA, AUDIENCE_SCHEMA_V2,
-    MAX_BUNDLE_LIFETIME_SECONDS, PAYLOAD_TYPE, SCHEMA,
+    audience_envelope, sign_audience_bundle, sign_bundle, AudienceBundleContent,
+    AudienceBundlePayload, AudienceRef, BundleContent, BundleMeta, BundlePayload, BundleTool,
+    Ed25519Signer, Envelope, IncludeRef, PolicyRef, ProfileRef, Signature, Signer as _, Subjects,
+    AUDIENCE_PAYLOAD_TYPE, AUDIENCE_SCHEMA, AUDIENCE_SCHEMA_V2, MAX_BUNDLE_LIFETIME_SECONDS,
+    PAYLOAD_TYPE, SCHEMA,
 };
 use sandboxpolicy_types::{
     Access, AudienceCredential, AudienceDefinition, AudienceGrant, AudienceRole, Backend, Budgets,
-    CredentialFormat, CredentialSource, EndpointRule, KnobId, Lease, Placement, SecretRef, Step,
-    ToolRef,
+    ConfigMapKeyRef, CredentialFormat, CredentialSource, EndpointRule, KnobId, Lease, Placement,
+    SecretRef, Step, ToolRef,
 };
 use serde_json::{json, Value};
 
@@ -425,6 +426,8 @@ fn suite() -> Result<Suite, String> {
 const AUDIENCE_NAMESPACE: &str = "conformance";
 const AUDIENCE_NAME: &str = "artifactory";
 const AUDIENCE_UID: &str = "00000000-0000-4000-8000-000000000011";
+/// The CA digest the ADR-0027 vectors sign: 64 lowercase hexadecimal characters.
+const CA_SHA256: &str = "3b7e72edbcf8ec2b7b3c2f1c4a0f4e3c1a1e6f2d9c8b7a6f5e4d3c2b1a0f9e8d";
 
 fn audience_content(uid: &str) -> AudienceBundleContent {
     AudienceBundleContent {
@@ -477,6 +480,32 @@ fn audience_payload(
 
 fn sign_audience(p: &AudienceBundlePayload, seed: [u8; 32]) -> Result<Envelope, String> {
     sign_audience_bundle(p, &Ed25519Signer::from_seed(KEY_ID, seed)).map_err(|e| e.to_string())
+}
+
+/// DSSE pre-authentication encoding, written out because the crate's is private.
+fn pae(payload_type: &str, body: &[u8]) -> Vec<u8> {
+    let mut m = format!(
+        "DSSEv1 {} {} {} ",
+        payload_type.len(),
+        payload_type,
+        body.len()
+    )
+    .into_bytes();
+    m.extend_from_slice(body);
+    m
+}
+
+/// `p` signed with one extra top-level field, `futureFact`, that no payload type defines: the
+/// forward rule's vector (ADR-0027, decision 7).
+fn sign_audience_with_extra(p: &AudienceBundlePayload, seed: [u8; 32]) -> Result<Envelope, String> {
+    let mut json = serde_json::to_value(p).map_err(|e| e.to_string())?;
+    json["futureFact"] = json!("ignored by every consumer that does not know it");
+    let body = serde_json::to_vec(&json).map_err(|e| e.to_string())?;
+    let signer = Ed25519Signer::from_seed(KEY_ID, seed);
+    let sig = signer
+        .sign(&pae(AUDIENCE_PAYLOAD_TYPE, &body))
+        .map_err(|e| e.to_string())?;
+    Ok(audience_envelope(&body, KEY_ID, &sig))
 }
 
 fn audience_suite() -> Result<AudienceSuite, String> {
@@ -533,6 +562,22 @@ fn audience_suite() -> Result<AudienceSuite, String> {
     let mut v2_without_role = good.clone();
     v2_without_role.schema = AUDIENCE_SCHEMA_V2.into();
 
+    // ADR-0027: a CA digest signed beside the content. The schema and the content digest do not
+    // change; a digest that cannot be compared, or that pins nothing, is refused.
+    let ca_unpinned = {
+        let mut c = audience_content(uid);
+        c.definition.ca_ref = Some(ConfigMapKeyRef {
+            name: "artifactory-ca".into(),
+            key: "ca.pem".into(),
+        });
+        AudienceBundlePayload::new(good.meta.clone(), c).map_err(|e| e.to_string())?
+    };
+    let ca_pinned = ca_unpinned.clone().with_ca_sha256(Some(CA_SHA256.into()));
+    let ca_malformed = ca_unpinned
+        .clone()
+        .with_ca_sha256(Some(CA_SHA256.to_uppercase()));
+    let ca_without_ref = good.clone().with_ca_sha256(Some(CA_SHA256.into()));
+
     let vectors = vec![
         accepted("accepted-registry-v2", "A registry audience (role: registry) under audience-bundle/v2: accepted and becomes the floor.",
             None, &sign_audience(&registry_good, TRUSTED_SEED)?, entry(uid, 3, at(11, 0))),
@@ -540,6 +585,16 @@ fn audience_suite() -> Result<AudienceSuite, String> {
             at(12, 0), None, sign_audience(&v1_with_role, TRUSTED_SEED)?, "Schema"),
         refused("refused-v2-without-role", "Validly signed, an API definition under the v2 schema: refused, the schema and the role disagree (ADR-0022, decision 3).",
             at(12, 0), None, sign_audience(&v2_without_role, TRUSTED_SEED)?, "Schema"),
+        accepted("accepted-ca-pinned", "A CA reference with caSha256 beside the content, under audience-bundle/v1: accepted and becomes the floor (ADR-0027).",
+            None, &sign_audience(&ca_pinned, TRUSTED_SEED)?, entry(uid, 3, at(11, 0))),
+        accepted("accepted-ca-unpinned", "A CA reference without caSha256, as signed before ADR-0027: accepted; the consumer treats the CA as not attested and serves no route for it.",
+            None, &sign_audience(&ca_unpinned, TRUSTED_SEED)?, entry(uid, 3, at(11, 0))),
+        refused("refused-ca-sha256-malformed", "Validly signed, a caSha256 in uppercase hexadecimal: refused, it is 64 lowercase hexadecimal characters (ADR-0027, decision 4).",
+            at(12, 0), None, sign_audience(&ca_malformed, TRUSTED_SEED)?, "Malformed"),
+        refused("refused-ca-sha256-without-ca-ref", "Validly signed, a caSha256 on a definition without caRef: refused, it pins nothing (ADR-0027, decision 4).",
+            at(12, 0), None, sign_audience(&ca_without_ref, TRUSTED_SEED)?, "Malformed"),
+        accepted("accepted-unknown-top-level-field", "A signed payload with a top-level field this suite does not define: accepted, unknown top-level fields are ignored (ADR-0027, decision 7).",
+            None, &sign_audience_with_extra(&good, TRUSTED_SEED)?, entry(uid, 3, at(11, 0))),
         accepted("accepted-first-sight", "No floor yet: a valid audience bundle is accepted and becomes the floor.",
             None, &env, entry(uid, 3, at(11, 0))),
         accepted("accepted-same-version", "The floor's own version again (a re-delivery): accepted, the floor unchanged.",
@@ -609,7 +664,8 @@ fn main() -> ExitCode {
         let schema = schemars::schema_for!(AudienceBundlePayload);
         let schema = serde_json::to_string_pretty(&schema).map_err(|e| e.to_string())?;
         // One struct describes both schema strings; v2 differs by the `schema` value and by
-        // `role: registry`, so the two files carry the same shape (ADR-0022, decision 3).
+        // `role: registry`, so the two files carry the same shape (ADR-0022, decision 3). Both
+        // carry the optional `caSha256` (ADR-0027, decision 2).
         std::fs::write(
             dir.join("audience-bundle-v1.schema.json"),
             format!("{schema}\n"),

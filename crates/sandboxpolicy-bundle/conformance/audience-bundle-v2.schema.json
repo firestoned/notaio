@@ -1,9 +1,17 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "AudienceBundlePayload",
-  "description": "The payload of an audience bundle: the same meta as a policy bundle (version, `issuedAt`,\n`notAfter`), its own schema and content.",
+  "description": "The payload of an audience bundle: the same meta as a policy bundle (version, `issuedAt`,\n`notAfter`), its own schema and content, and signed facts outside the content.\n\nA field at this level is signed (DSSE covers the whole payload) but outside `contentDigest`, so\na consumer that does not know it ignores it and still verifies the bundle. notaio adds one only\nwhen a consumer that ignores it fails closed (ADR-0027, decision 7).",
   "type": "object",
   "properties": {
+    "caSha256": {
+      "description": "The SHA-256 of the exact bytes of the CA that `content.definition.caRef` names, as 64\nlowercase hexadecimal characters (ADR-0027). Present only with a `caRef`. A consumer serves\nthe CA only when this is present and the bytes it reads match; a `caRef` without it is not\nattested.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[0-9a-f]{64}$"
+    },
     "content": {
       "$ref": "#/$defs/AudienceBundleContent"
     },

@@ -482,7 +482,7 @@ fn rules_table_matches_the_documented_codes() {
             "{code} differs between RULES and the documented table"
         );
     }
-    assert_eq!(sandboxpolicy_core::lint::RULES.len(), 34);
+    assert_eq!(sandboxpolicy_core::lint::RULES.len(), 35);
 }
 
 fn ready_reason(o: &EvalOutput) -> Option<&str> {
@@ -888,6 +888,7 @@ fn definition_of(name: &str, ns: &str, endpoint: &str) -> SandboxAudience {
                 max_ttl_seconds: 900,
                 ca_ref: None,
             },
+            ca_sha256: None,
         },
     );
     a.metadata.namespace = Some(ns.into());

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Erick Bourgeois, notaio
 // SPDX-License-Identifier: Apache-2.0
 //! Audience definitions (ADR-0020): the lint rules on a `SandboxAudience` (L017 on its endpoints
-//! and rules, L022 to L026, L029, L037), on the policy grants that name one (L027, L028), and the
+//! and rules, L022 to L026, L029, L037, L038), on the policy grants that name one (L027, L028), and the
 //! definition's half of the ceiling check (L014). Pure, like the rest of this crate.
 //!
 //! None of this applies until the platform audience namespace is configured: the caller passes no
@@ -11,7 +11,9 @@ use std::collections::BTreeSet;
 
 use jiff::{SignedDuration, Timestamp};
 use sandboxpolicy_api::{Condition, ExposureCeilingSpec, SandboxAudience, SandboxAudienceStatus};
-use sandboxpolicy_bundle::{AudienceBundleContent, AudienceBundlePayload, AudienceRef, BundleMeta};
+use sandboxpolicy_bundle::{
+    ca_sha256_problem, AudienceBundleContent, AudienceBundlePayload, AudienceRef, BundleMeta,
+};
 use sandboxpolicy_types::{
     AudienceGrant, AudienceRole, Backend, CredentialSource, EndpointRule, Placement,
 };
@@ -232,7 +234,7 @@ fn registry_rule_problem(r: &EndpointRule) -> Option<&'static str> {
 }
 
 /// The rules on one `SandboxAudience`, given every audience in `catalog`: L017 on its endpoints
-/// and rules, L022 to L026, and the L029 warning.
+/// and rules, L022 to L026, L037, L038, and the L029 warning.
 pub fn lint_audience(a: &SandboxAudience, catalog: &AudienceCatalog<'_>) -> Vec<Finding> {
     let mut out = Vec::new();
     let d = &a.spec.definition;
@@ -267,6 +269,28 @@ pub fn lint_audience(a: &SandboxAudience, catalog: &AudienceCatalog<'_>) -> Vec<
                 out.push(Finding::err("L037", format!("spec.rules[{j}]"), why));
             }
         }
+    }
+
+    // L038: the CA is pinned by a signed digest, so the ConfigMap alone cannot choose it
+    // (ADR-0027, decision 3). A missing digest only warns: the audience is signed as before, and
+    // no consumer routes a CA it cannot check.
+    match (&d.ca_ref, a.spec.ca_sha256.as_deref()) {
+        (Some(_), None) => out.push(Finding::warn(
+            "L038",
+            "spec.caSha256",
+            "caRef without caSha256: published, but no consumer routes a CA it cannot check",
+        )),
+        (None, Some(_)) => out.push(Finding::err(
+            "L038",
+            "spec.caSha256",
+            "caSha256 without caRef pins nothing",
+        )),
+        (Some(_), Some(ca)) => {
+            if let Some(why) = ca_sha256_problem(ca) {
+                out.push(Finding::err("L038", "spec.caSha256", why));
+            }
+        }
+        (None, None) => {}
     }
 
     // L022: minting, refreshing or exchanging uses the consumer's own material.
@@ -514,6 +538,8 @@ pub struct AudienceEvalInput<'a> {
     /// Highest version ever published for this audience (status, or the published object).
     pub prev_version: Option<u64>,
     pub prev_digest: Option<&'a str>,
+    /// The `caSha256` the last published bundle signs, if any (ADR-0027, decision 6).
+    pub prev_ca_sha256: Option<&'a str>,
     pub prev_conditions: &'a [Condition],
     /// How long a bundle stays valid: the policy bundle's lifetime (ADR-0018).
     pub bundle_lifetime: SignedDuration,
@@ -530,7 +556,7 @@ pub struct AudienceEvalOutput {
 
 /// The whole decision for one `SandboxAudience` (ADR-0020, decisions 9 and 11): its findings, its
 /// status, and, when it has no error, the payload to sign. The version moves only with the
-/// content digest. A finding publishes nothing new and keeps the last version and digest in
+/// content digest or the signed CA digest (ADR-0027, decision 6). A finding publishes nothing new and keeps the last version and digest in
 /// status, because the last valid bundle is what consumers still hold until it expires.
 pub fn evaluate_audience(input: &AudienceEvalInput<'_>) -> AudienceEvalOutput {
     let now = input.now;
@@ -542,6 +568,7 @@ pub fn evaluate_audience(input: &AudienceEvalInput<'_>) -> AudienceEvalOutput {
         observed_generation: generation,
         bundle_version: input.prev_version,
         bundle_digest: input.prev_digest.map(str::to_string),
+        bundle_ca_sha256: input.prev_ca_sha256.map(str::to_string),
         ..Default::default()
     };
     let requeue = (input.bundle_lifetime / 2).max(SignedDuration::from_secs(MIN_REQUEUE_SECONDS));
@@ -571,8 +598,10 @@ pub fn evaluate_audience(input: &AudienceEvalInput<'_>) -> AudienceEvalOutput {
         Ok(d) => d,
         Err(e) => return not_canonical(status, findings, requeue, &e.to_string(), cond),
     };
+    let ca_sha256 = input.audience.spec.ca_sha256.clone();
+    let same_ca = input.prev_ca_sha256 == ca_sha256.as_deref();
     let version = match (input.prev_digest, input.prev_version) {
-        (Some(d), Some(v)) if d == digest => v,
+        (Some(d), Some(v)) if d == digest && same_ca => v,
         (_, v) => match next_version(v) {
             Some(next) => next,
             None => {
@@ -599,11 +628,12 @@ pub fn evaluate_audience(input: &AudienceEvalInput<'_>) -> AudienceEvalOutput {
         },
         content,
     ) {
-        Ok(b) => b,
+        Ok(b) => b.with_ca_sha256(ca_sha256.clone()),
         Err(e) => return not_canonical(status, findings, requeue, &e.to_string(), cond),
     };
     status.bundle_version = Some(version);
     status.bundle_digest = Some(digest);
+    status.bundle_ca_sha256 = ca_sha256;
     status.bundle_not_after = Some(not_after);
     status.conditions = vec![
         cond("Valid", true, "Valid", "audience passes every lint rule"),

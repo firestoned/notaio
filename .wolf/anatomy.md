@@ -1,7 +1,7 @@
 # anatomy.md
 
-> Auto-maintained by OpenWolf. Last scanned: 2026-11-27T12:54:10.028Z
-> Files: 105 tracked | Anatomy hits: 0 | Misses: 0
+> Auto-maintained by OpenWolf. Last scanned: 2026-12-01T16:00:28.100Z
+> Files: 106 tracked | Anatomy hits: 0 | Misses: 0
 
 > Project structure index. Auto-maintained by OpenWolf hooks and daemon.
 > Run `openwolf scan` to generate, or wait for the first Claude Code session.
@@ -189,6 +189,7 @@
 - `0022-composed-policies.md` — ADR-0022: A policy composed of others, signed as one bundle (~2712 tok)
 - `0023-composed-policies.md` — ADR-0023: A policy composed of others, signed as one bundle (~2850 tok)
 - `0026-bundle-schema-v4-and-its-rollout.md` — ADR-0026: Bundle schema v4 and its rollout (~2412 tok)
+- `0027-a-signed-digest-for-the-ca-reference.md` — ADR-0027: A signed digest for an audience's CA reference (~2876 tok)
 
 ## docs/air/
 

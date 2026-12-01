@@ -10,7 +10,7 @@ What `notaio controller` reads from its environment, with the default when it is
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `NOTAIO_AUDIENCE_PLATFORM_NAMESPACE` | unset | The platform audience namespace (ADR-0020). Unset, SandboxAudience is not reconciled and policies are checked as before; set, audience bundles are published and every audience rule (L022 to L029, L037, the definition half of L014) applies. Must match the consumer's own setting. A value that is not a namespace name stops the controller. |
+| `NOTAIO_AUDIENCE_PLATFORM_NAMESPACE` | unset | The platform audience namespace (ADR-0020). Unset, SandboxAudience is not reconciled and policies are checked as before; set, audience bundles are published and every audience rule (L022 to L029, L037, L038, the definition half of L014) applies. Must match the consumer's own setting. A value that is not a namespace name stops the controller. |
 | `NOTAIO_BUNDLE_LIFETIME_SECONDS` | `900` | How long a bundle is valid, in seconds, 300 to 86400 (anything else stops the controller). Bounds how long a policy that turns invalid stays honoured, and how long the signer may be down before bundles expire (ADR-0018). |
 | `NOTAIO_BUNDLE_SCHEMA` | unset | Removed with bundle schema v3 (ADR-0026): the controller signs v4 only. Leave it unset. `v4` still starts, with a warning to delete it; any other value, `v3` included, stops the controller, so an operator relying on the v3 rollback never silently gets v4. |
 | `NOTAIO_HTTP_ADDR` | `0.0.0.0:8080` | The health and metrics listener's address. |

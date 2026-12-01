@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 
 use sandboxpolicy_bundle::conformance::{
     audience_suite, run, run_audience, suite, Expect, AUDIENCE_PAYLOAD_SCHEMA_JSON,
-    PAYLOAD_SCHEMA_JSON, PAYLOAD_SCHEMA_V4_JSON,
+    AUDIENCE_PAYLOAD_SCHEMA_V2_JSON, PAYLOAD_SCHEMA_JSON, PAYLOAD_SCHEMA_V4_JSON,
 };
 use sandboxpolicy_bundle::{
     AUDIENCE_PAYLOAD_TYPE, AUDIENCE_SCHEMA, PAYLOAD_TYPE, SCHEMA, SCHEMA_V4,
@@ -167,12 +167,35 @@ fn the_audience_suite_covers_every_case_a_consumer_can_see() {
         "accepted-registry-v2",
         "refused-v1-with-role",
         "refused-v2-without-role",
+        "accepted-ca-pinned",
+        "accepted-ca-unpinned",
+        "refused-ca-sha256-malformed",
+        "refused-ca-sha256-without-ca-ref",
+        "accepted-unknown-top-level-field",
     ] {
         assert!(names.contains(name), "no audience vector {name}");
     }
     assert_eq!(s.bundle_schema, AUDIENCE_SCHEMA);
     let schema: serde_json::Value = serde_json::from_str(AUDIENCE_PAYLOAD_SCHEMA_JSON).unwrap();
     assert_eq!(schema["title"], "AudienceBundlePayload");
+}
+
+/// ADR-0027, decision 2: the schemas carry `caSha256` as an optional top-level field, with its
+/// form, and no new audience schema is published for it.
+#[test]
+fn the_audience_schemas_carry_an_optional_ca_digest() {
+    for raw in [
+        AUDIENCE_PAYLOAD_SCHEMA_JSON,
+        AUDIENCE_PAYLOAD_SCHEMA_V2_JSON,
+    ] {
+        let schema: serde_json::Value = serde_json::from_str(raw).unwrap();
+        assert_eq!(
+            schema["properties"]["caSha256"]["pattern"],
+            "^[0-9a-f]{64}$"
+        );
+        let required = schema["required"].as_array().unwrap();
+        assert!(!required.iter().any(|r| r == "caSha256"));
+    }
 }
 
 /// The audience envelope down the policy path is refused by its payload type: the other half of

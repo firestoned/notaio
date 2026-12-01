@@ -167,6 +167,12 @@ notaio computes in the cluster.
   `role: api | registry`, lint `L037`, bundle schema `audience-bundle/v2` for a registry (an API
   audience stays `v1`), conformance vectors. Open, in mediatore: its pin moves, it reads `role`,
   and its R-63 closes (its ADR-0063 and ADR-0055).
+- An audience's CA pinned by a signed digest. Done 2026-12-01
+  ([ADR-0027](https://github.com/firestoned/notaio/blob/main/docs/adr/0027-a-signed-digest-for-the-ca-reference.md)):
+  `spec.caSha256` over the exact bytes of the ConfigMap's key, signed beside the content as the
+  payload's `caSha256` (no new schema, backward and forward compatible), lint `L038`, a new version
+  on every change of digest, conformance vectors. Open, in mediatore: the broker serves the CA only
+  when its bytes match (its ADR-0084).
 - Policies composed of others, signed as one bundle. In progress in
   [roadmap 04](https://github.com/firestoned/notaio/blob/main/.github/community/04-composed-policies.md):
   `spec.includes`, the composite under its own ceiling, so a sandbox that needs several

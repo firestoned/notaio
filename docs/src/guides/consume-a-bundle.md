@@ -17,7 +17,7 @@ Pin a release tag ([ADR-0014](../adr/0014-consumer-distribution.md)):
 
 ```toml
 [dependencies]
-sandboxpolicy-bundle = { git = "https://github.com/firestoned/notaio", tag = "v0.9.2" }
+sandboxpolicy-bundle = { git = "https://github.com/firestoned/notaio", tag = "v0.10.0" }
 ```
 
 and allow the source in your `deny.toml`:
@@ -176,13 +176,14 @@ verifier must follow to agree with notaio's:
 
 notaio signs bundle schema v4 ([ADR-0026](../adr/0026-bundle-schema-v4-and-its-rollout.md)),
 which adds who may use the policy (`subjects`), a composite's includes and the include behind each
-entry (`includes`, `from`), and places for `resources` and `sources`. Since release N+2, the
-release after v0.9.2, v4 is the only schema: v3 is gone from the verifier, the types and the
+entry (`includes`, `from`), and places for `resources` and `sources`. Since v0.10.0 (release N+2),
+v4 is the only schema: v3 is gone from the verifier, the types and the
 conformance vectors, notaio no longer signs it, and a v3 bundle is refused by its payload type
 (`PayloadType`). There is nothing to turn on: every bundle you accept states its subjects, and
 `[]` means nobody.
 
-**API changes in N+2.** Code that pins the release that removes v3 changes where it named v3:
+**API changes in v0.10.0 (N+2).** Code that pins the release that removes v3 changes where it
+named v3:
 
 - Removed: `SCHEMA_V3`, `PAYLOAD_TYPE_V3`, `SchemaVersion::V3`, `BundlePayload::new_v3`,
   `BundleContent::has_v4_members` and `VerifyOptions::min_schema`. Drop `min_schema` from a
@@ -212,6 +213,22 @@ refuses a schema and role that disagree (`Schema`). A consumer on v0.9.0 or earl
 `v2` bundle at the schema check: the registry audience is absent there, never served as an API, and
 every other audience is unchanged. Code that builds an `AudienceDefinition` writes `role` (or
 `Default::default()`) in the struct literal.
+
+v0.10.0 also pins an audience's CA
+([ADR-0027](../adr/0027-a-signed-digest-for-the-ca-reference.md)), compatibly in both directions.
+`AudienceBundlePayload` gains `ca_sha256: Option<String>` (`caSha256` in JSON), the SHA-256 of the
+exact bytes of the ConfigMap's `data[key]` that the definition's `caRef` names. It sits at the
+payload's top level: signed, but outside the content and its digest, so the schemas stay `v1` and
+`v2` and an older consumer verifies the bundle and ignores it. `verify_audience_bundle` refuses a
+`caSha256` that is not 64 lowercase hexadecimal characters, or one without a `caRef`
+(`Malformed`), and accepts a `caRef` without one. A consumer that serves the CA does so only when
+`caSha256` is present: it reads `data[key]`, hashes those bytes before parsing them, and routes the
+audience only when they match. A `caRef` without `caSha256`, a mismatch, a missing ConfigMap or a
+missing key gets no route, and never the public roots in the CA's place. Adding or rotating the
+digest moves the bundle's version but not its content digest, so key on the version. Ignore any
+top-level payload field you do not know: notaio adds one only when ignoring it fails closed. Code
+that builds an `AudienceBundlePayload` in a struct literal writes `ca_sha256`;
+`AudienceBundlePayload::new` leaves it out and `with_ca_sha256` sets it.
 
 ## What to enforce
 

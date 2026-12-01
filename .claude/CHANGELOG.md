@@ -2,6 +2,81 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-01 11:00] - Release prep for v0.10.0
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `Cargo.toml`, `Cargo.lock`: the workspace at 0.10.0 (`make set-version`).
+- `docs/src/guides/consume-a-bundle.md`: the pin is `v0.10.0`; the v3 removal and the CA digest
+  are named as v0.10.0's.
+- `docs/src/guides/install.md`, `docs/src/concepts/bundle.md`: release N+2 named v0.10.0.
+
+### Why
+v0.10.0 carries release N+2 of ADR-0026 (bundle schema v3 removed) and ADR-0027 (an audience's CA
+pinned by a signed digest). Both change the crate's public API, hence a minor version.
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [ ] Requires cluster rollout (CRDs, profiles or controller)
+- [ ] Config or examples change only
+- [x] Documentation only
+
+## [2026-12-01 10:00] - An audience's CA pinned by a signed digest (ADR-0027)
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `docs/adr/0027-a-signed-digest-for-the-ca-reference.md`: new ADR, Accepted and implemented. Its
+  stub, the ADR index and the docs nav.
+- `crates/sandboxpolicy-api/src/audience.rs`: `SandboxAudienceSpec` gains `caSha256` (CRD
+  `pattern` `^[0-9a-f]{64}$`), the SHA-256 of the exact bytes of the CA that `caRef` names;
+  `SandboxAudienceStatus` gains `bundleCaSha256`. `sandboxpolicy-types` is unchanged.
+- `crates/sandboxpolicy-bundle/src/audience.rs`: `AudienceBundlePayload` gains an optional
+  top-level `caSha256`, signed but outside the content and its digest, so the schemas stay `v1`
+  and `v2`; `with_ca_sha256`, `ca_sha256_problem`, `SHA256_HEX_LEN`. `verify_audience_bundle`
+  refuses a malformed `caSha256` or one without a `caRef` (`Malformed`) and accepts a `caRef`
+  without one. Unknown top-level payload fields are ignored, as before, now stated as a rule.
+- `crates/sandboxpolicy-core/src/audience.rs`, `lint.rs`: `L038`, an error for a malformed
+  `caSha256` or one without a `caRef`, a warning for a `caRef` without one (it publishes).
+  `evaluate_audience` moves the version when the content digest or `caSha256` changes
+  (`AudienceEvalInput::prev_ca_sha256`). `RULES` is 35.
+- `crates/notaio/src/audience.rs`: the previous `caSha256` is read from status or, when its
+  version is higher, from the `sandbox.firestoned.io/ca-sha256` annotation the controller now
+  writes on the audience's ConfigMap.
+- Conformance kit: five audience vectors, `accepted-ca-pinned`, `accepted-ca-unpinned`,
+  `refused-ca-sha256-malformed`, `refused-ca-sha256-without-ca-ref` and
+  `accepted-unknown-top-level-field`. The v1 and v2 JSON schemas gain the optional `caSha256`.
+- `crates/notaio/tests/e2e_audience.rs`: the API server refuses a malformed digest, a `caRef`
+  without one publishes as before, and adding or rotating the digest re-signs at a new version
+  with the content digest unchanged.
+- `deploy/crds/`, `docs/src/reference/` regenerated.
+- Docs: `concepts/audiences.md` (a CA for a private PKI), `guides/consume-a-bundle.md`,
+  `guides/install.md` (an upgrade note), `docs/architecture.md`, `ROADMAPS.md` (M4).
+
+### Why
+mediatore's ADR-0084 pins an audience's proxy route to the CA its `caRef` names. With only the
+ConfigMap's name and key signed, whoever may write ConfigMaps in the audience's namespace chose the
+trust anchor the credential is sent under. The digest makes the CA part of what is signed (T5.3,
+K5.3). notaio still never reads the ConfigMap. A first design put the digest inside `caRef` under a
+new `audience-bundle/v3`; it was replaced the same day, before release, because it was compatible
+in neither direction (ADR-0027, alternatives rejected).
+
+### Threat model pass
+Full pass, stamp bumped to 2026-12-01 and ADR-0027. New "Implemented here" row for the pinned CA;
+the status row names the CA digest read back and what a forged annotation can and cannot do;
+mediatore's comparison added to "Supported, enforced elsewhere"; the "credential behind an
+audience" gap now says the CA is no longer part of it. Every other row walked, unchanged. No AIR
+control moved (the audience lint codes are not in `docs/air/`).
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API): additive only. A struct literal of
+      `AudienceBundlePayload` adds `ca_sha256`; no schema changes, no bundle is refused
+- [x] Requires cluster rollout (CRDs, profiles or controller): the CRD gains `caSha256` and
+      `bundleCaSha256`; nothing has to happen in order
+- [ ] Config or examples change only
+- [ ] Documentation only
+
 ## [2026-11-30 12:00] - Bundle schema v3 removed (roadmap 05 phase 7, ADR-0026 release N+2)
 
 **Author:** Erick Bourgeois

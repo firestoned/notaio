@@ -59,7 +59,13 @@ fn def(endpoint: &str) -> AudienceDefinition {
 }
 
 fn audience(ns: &str, name: &str, d: AudienceDefinition) -> SandboxAudience {
-    let mut a = SandboxAudience::new(name, SandboxAudienceSpec { definition: d });
+    let mut a = SandboxAudience::new(
+        name,
+        SandboxAudienceSpec {
+            definition: d,
+            ca_sha256: None,
+        },
+    );
     a.metadata.namespace = Some(ns.into());
     a
 }
@@ -801,6 +807,16 @@ fn eval<'a>(
     prev_version: Option<u64>,
     prev_digest: Option<&'a str>,
 ) -> AudienceEvalOutput {
+    eval_ca(a, all, prev_version, prev_digest, None)
+}
+
+fn eval_ca<'a>(
+    a: &'a SandboxAudience,
+    all: &'a [SandboxAudience],
+    prev_version: Option<u64>,
+    prev_digest: Option<&'a str>,
+    prev_ca_sha256: Option<&'a str>,
+) -> AudienceEvalOutput {
     let cat = AudienceCatalog::new(PLATFORM, all);
     evaluate_audience(&AudienceEvalInput {
         now: now(),
@@ -808,6 +824,7 @@ fn eval<'a>(
         catalog: &cat,
         prev_version,
         prev_digest,
+        prev_ca_sha256,
         prev_conditions: &[],
         bundle_lifetime: jiff::SignedDuration::from_mins(15),
     })
@@ -924,4 +941,168 @@ fn a_version_at_the_safe_integer_limit_issues_nothing_and_keeps_status() {
         Some("sha256:other"),
     );
     assert_eq!(o.bundle.unwrap().meta.version, (1 << 53) - 1);
+}
+
+// ADR-0027: a CA reference pinned by a signed digest, beside the content.
+
+const CA_SHA256: &str = "3b7e72edbcf8ec2b7b3c2f1c4a0f4e3c1a1e6f2d9c8b7a6f5e4d3c2b1a0f9e8d";
+
+fn with_ca(mut a: SandboxAudience, sha256: Option<&str>) -> SandboxAudience {
+    a.spec.definition.ca_ref = Some(sandboxpolicy_types::ConfigMapKeyRef {
+        name: "af-ca".into(),
+        key: "ca.pem".into(),
+    });
+    a.spec.ca_sha256 = sha256.map(str::to_string);
+    a
+}
+
+fn l038(a: &SandboxAudience) -> Vec<Finding> {
+    lint_audience(a, &AudienceCatalog::new(PLATFORM, std::slice::from_ref(a)))
+        .into_iter()
+        .filter(|f| f.code == "L038")
+        .collect()
+}
+
+#[test]
+fn a_pinned_ca_passes_l038() {
+    assert!(l038(&with_ca(team("af", "af.example.com:443"), Some(CA_SHA256))).is_empty());
+}
+
+#[test]
+fn an_unpinned_ca_is_an_l038_warning_and_still_publishes() {
+    let a = with_ca(team("af", "af.example.com:443"), None);
+    let f = l038(&a);
+    assert_eq!(f.len(), 1);
+    assert_eq!(f[0].severity, Severity::Warning);
+    let o = eval(&a, std::slice::from_ref(&a), None, None);
+    let b = o.bundle.expect("a warning publishes");
+    assert_eq!(b.ca_sha256, None);
+    assert_eq!(o.status.bundle_ca_sha256, None);
+}
+
+#[test]
+fn a_malformed_ca_digest_is_an_l038_error() {
+    for bad in [
+        CA_SHA256.to_uppercase(),
+        CA_SHA256[1..].to_string(),
+        format!("sha256:{CA_SHA256}"),
+    ] {
+        let a = with_ca(team("af", "af.example.com:443"), Some(&bad));
+        let f = l038(&a);
+        assert_eq!(f.len(), 1, "{bad}");
+        assert_eq!(f[0].severity, Severity::Error, "{bad}");
+        assert!(eval(&a, std::slice::from_ref(&a), None, None)
+            .bundle
+            .is_none());
+    }
+}
+
+#[test]
+fn a_ca_digest_without_a_ca_reference_is_an_l038_error() {
+    let mut a = team("af", "af.example.com:443");
+    a.spec.ca_sha256 = Some(CA_SHA256.into());
+    let f = l038(&a);
+    assert_eq!(f.len(), 1);
+    assert_eq!(f[0].severity, Severity::Error);
+    assert!(eval(&a, std::slice::from_ref(&a), None, None)
+        .bundle
+        .is_none());
+}
+
+#[test]
+fn the_ca_digest_is_signed_beside_the_content() {
+    let unpinned = with_ca(team("af", "af.example.com:443"), None);
+    let pinned = with_ca(team("af", "af.example.com:443"), Some(CA_SHA256));
+    let u = eval(&unpinned, std::slice::from_ref(&unpinned), None, None)
+        .bundle
+        .unwrap();
+    let p = eval(&pinned, std::slice::from_ref(&pinned), None, None)
+        .bundle
+        .unwrap();
+    assert_eq!(p.ca_sha256.as_deref(), Some(CA_SHA256));
+    assert_eq!(
+        u.content_digest, p.content_digest,
+        "the content is unchanged"
+    );
+    assert_eq!(u.schema, p.schema, "no new schema");
+}
+
+#[test]
+fn pinning_or_rotating_the_ca_bumps_the_version() {
+    let unpinned = with_ca(team("af", "af.example.com:443"), None);
+    let first = eval(&unpinned, std::slice::from_ref(&unpinned), None, None);
+    let digest = first.status.bundle_digest.clone().unwrap();
+    assert_eq!(first.status.bundle_version, Some(1));
+
+    let pinned = with_ca(team("af", "af.example.com:443"), Some(CA_SHA256));
+    let o = eval_ca(
+        &pinned,
+        std::slice::from_ref(&pinned),
+        Some(1),
+        Some(&digest),
+        None,
+    );
+    assert_eq!(o.status.bundle_version, Some(2), "adding the digest");
+    assert_eq!(o.status.bundle_digest.as_deref(), Some(digest.as_str()));
+    assert_eq!(o.status.bundle_ca_sha256.as_deref(), Some(CA_SHA256));
+
+    let same = eval_ca(
+        &pinned,
+        std::slice::from_ref(&pinned),
+        Some(2),
+        Some(&digest),
+        Some(CA_SHA256),
+    );
+    assert_eq!(same.status.bundle_version, Some(2), "nothing changed");
+
+    let rotated_sha = "0".repeat(64);
+    let rotated = with_ca(team("af", "af.example.com:443"), Some(&rotated_sha));
+    let o = eval_ca(
+        &rotated,
+        std::slice::from_ref(&rotated),
+        Some(2),
+        Some(&digest),
+        Some(CA_SHA256),
+    );
+    assert_eq!(o.status.bundle_version, Some(3), "rotating the CA");
+
+    let o = eval_ca(
+        &unpinned,
+        std::slice::from_ref(&unpinned),
+        Some(3),
+        Some(&digest),
+        Some(&rotated_sha),
+    );
+    assert_eq!(o.status.bundle_version, Some(4), "removing the digest");
+}
+
+#[test]
+fn an_unpinned_ca_keeps_its_version_across_the_upgrade() {
+    let a = with_ca(team("af", "af.example.com:443"), None);
+    let digest = eval(&a, std::slice::from_ref(&a), None, None)
+        .status
+        .bundle_digest
+        .unwrap();
+    let o = eval_ca(&a, std::slice::from_ref(&a), Some(7), Some(&digest), None);
+    assert_eq!(o.status.bundle_version, Some(7));
+}
+
+#[test]
+fn a_finding_keeps_the_last_signed_ca_digest_in_status() {
+    let mut a = with_ca(team("af", "af.example.com:443"), Some(CA_SHA256));
+    a.spec.ca_sha256 = Some("not-a-digest".into());
+    let o = eval_ca(
+        &a,
+        std::slice::from_ref(&a),
+        Some(2),
+        Some("sha256:x"),
+        Some(CA_SHA256),
+    );
+    assert!(o.bundle.is_none());
+    assert_eq!(o.status.bundle_ca_sha256.as_deref(), Some(CA_SHA256));
+}
+
+#[test]
+fn l038_is_in_the_rules_table() {
+    assert!(crate::lint::RULES.iter().any(|(c, _)| *c == "L038"));
 }

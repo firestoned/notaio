@@ -482,7 +482,7 @@ pub fn environment_variables() -> Vec<(&'static str, String, &'static str)> {
         (
             cli::ENV_AUDIENCE_PLATFORM_NAMESPACE,
             "unset".to_string(),
-            "The platform audience namespace (ADR-0020). Unset, SandboxAudience is not reconciled and policies are checked as before; set, audience bundles are published and every audience rule (L022 to L029, L037, the definition half of L014) applies. Must match the consumer's own setting. A value that is not a namespace name stops the controller.",
+            "The platform audience namespace (ADR-0020). Unset, SandboxAudience is not reconciled and policies are checked as before; set, audience bundles are published and every audience rule (L022 to L029, L037, L038, the definition half of L014) applies. Must match the consumer's own setting. A value that is not a namespace name stops the controller.",
         ),
         (
             cli::ENV_BUNDLE_LIFETIME,
@@ -623,7 +623,9 @@ before the envelope.\n",
         "\n## Audience bundles\n\nIn `audience-vectors.json`, with `audience-bundle-v1.schema.json` and `audience-bundle-v2.schema.json`, through \
 `conformance::audience_suite` and `run_audience` ([ADR-0020](../adr/0020-sandbox-audience.md)). Bundle \
 schema `{}`, the same trusted key. Every vector concerns the audience `{}/{}`, its floor kept under \
-the name `audience/{}`. A vector with a minimum version is verified with it before the floor.\n",
+the name `audience/{}`. A vector with a minimum version is verified with it before the floor. \
+A consumer ignores a top-level payload field it does not know, such as `caSha256` \
+([ADR-0027](../adr/0027-a-signed-digest-for-the-ca-reference.md)).\n",
         audience.bundle_schema,
         audience.audience.namespace,
         audience.audience.name,

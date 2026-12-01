@@ -32,6 +32,10 @@ use crate::reconcile::{
 /// The key of the envelope in the audience's ConfigMap (ADR-0020, decision 10).
 pub const AUDIENCE_BUNDLE_KEY: &str = "audience.dsse.json";
 
+/// The annotation recording the `caSha256` the published bundle signs, beside its version and
+/// content digest; absent when it signs none (ADR-0027, decision 6).
+pub const ANN_CA_SHA256: &str = "sandbox.firestoned.io/ca-sha256";
+
 /// How long to wait before trying a refused publication again.
 const REFUSED_REQUEUE: StdDuration = StdDuration::from_secs(300);
 
@@ -106,11 +110,17 @@ pub async fn reconcile_audience(
     };
     let cm_version: Option<u64> = ann(ANN_VERSION).and_then(|v| v.parse().ok());
     let prev = audience.status.clone().unwrap_or_default();
-    let (prev_version, prev_digest) = match (prev.bundle_version, cm_version) {
-        (Some(s), Some(c)) if c > s => (Some(c), ann(ANN_DIGEST)),
-        (Some(s), _) => (Some(s), prev.bundle_digest.clone()),
-        (None, Some(c)) => (Some(c), ann(ANN_DIGEST)),
-        (None, None) => (None, None),
+    // The CA digest last signed travels with the version and the content digest, from whichever
+    // source holds the higher version (ADR-0027, decision 6).
+    let (prev_version, prev_digest, prev_ca_sha256) = match (prev.bundle_version, cm_version) {
+        (Some(s), Some(c)) if c > s => (Some(c), ann(ANN_DIGEST), ann(ANN_CA_SHA256)),
+        (Some(s), _) => (
+            Some(s),
+            prev.bundle_digest.clone(),
+            prev.bundle_ca_sha256.clone(),
+        ),
+        (None, Some(c)) => (Some(c), ann(ANN_DIGEST), ann(ANN_CA_SHA256)),
+        (None, None) => (None, None, None),
     };
 
     let all = snapshot(&actx.audiences, Some(&audience));
@@ -121,6 +131,7 @@ pub async fn reconcile_audience(
         catalog: &catalog,
         prev_version,
         prev_digest: prev_digest.as_deref(),
+        prev_ca_sha256: prev_ca_sha256.as_deref(),
         prev_conditions: &prev.conditions,
         bundle_lifetime: ctx.bundle_lifetime,
     });
@@ -231,10 +242,14 @@ pub async fn reconcile_audience(
                 return Err(e);
             }
         };
-        let annotations = BTreeMap::from([
+        let mut annotations = BTreeMap::from([
             (ANN_VERSION.to_string(), bundle.meta.version.to_string()),
             (ANN_DIGEST.to_string(), bundle.content_digest.clone()),
         ]);
+        // Left out when nothing is pinned, so server-side apply removes a stale one.
+        if let Some(ca) = &bundle.ca_sha256 {
+            annotations.insert(ANN_CA_SHA256.to_string(), ca.clone());
+        }
         let labels = BTreeMap::from([(
             adopt::MANAGED_BY_LABEL.to_string(),
             adopt::MANAGED_BY.to_string(),

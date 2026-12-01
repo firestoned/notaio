@@ -184,7 +184,7 @@ ConfigMap's annotation.
     started under (mediatore's `policy.follow`) may refuse that claim at the cutover, so make the
     change while that check is in shadow or once such claims have drained.
 
-    The release after v0.9.2 removes v3 entirely: notaio no longer signs it, the bundle crate no
+    v0.10.0, the release after v0.9.2, removes v3 entirely: notaio no longer signs it, the bundle crate no
     longer reads it, and `NOTAIO_BUNDLE_SCHEMA` is gone. There is no rollback to v3 any more. If
     `NOTAIO_BUNDLE_SCHEMA=v3` (or any value but `v4`) is still set on the controller, it refuses to
     start and says why, so an installation that relied on the rollback never silently gets v4;
@@ -196,3 +196,12 @@ ConfigMap's annotation.
     `audience-bundle/v2`. A consumer older than v0.9.1 refuses that bundle, so mark an audience
     `registry` only once every consumer runs v0.9.1 or later. An audience without `role` is `api`,
     signed exactly as before.
+
+!!! note "A CA reference pinned by its digest (ADR-0027)"
+    From v0.10.0 a `SandboxAudience` with a `caRef` takes `caSha256`, the SHA-256 of the exact
+    bytes of the ConfigMap's `data[key]`
+    (`kubectl get configmap <name> -o jsonpath='{.data.<key>}' | sha256sum`). Nothing has to
+    happen before the upgrade: every audience is signed exactly as before until its author adds
+    the digest, which moves that audience's version once. A `caRef` without it gets an `L038`
+    warning and keeps being published, but a consumer that serves CAs (mediatore's ADR-0084)
+    routes it only once the digest is there.

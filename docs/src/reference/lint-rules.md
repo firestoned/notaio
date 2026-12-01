@@ -44,6 +44,7 @@ Checked by the controller and by `notaio lint`, from `crates/sandboxpolicy-core/
 | `L028` | A grant's endpoints, rules or token lifetime wider than its audience's definition |
 | `L029` | A team audience placed in the proxy |
 | `L037` | A registry audience (`role: registry`) with no rules, or a rule that is not `GET` or `HEAD` on a path under `/v2/` |
+| `L038` | An audience `caSha256` that is not 64 lowercase hexadecimal characters, or one without `caRef` (a `caRef` without `caSha256` is a warning, it publishes) |
 | `L031` | Two included policies supply the same audience, egress endpoint or tool, and the including policy does not declare it |
 | `L032` | An include that has includes of its own, more than four includes, one named twice, or includes on a policy with `publish: false` |
 | `L033` | The including policy's groups are not all in an included policy's groups |
