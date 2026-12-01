@@ -55,7 +55,7 @@ JSON payload:
 - **`meta.notAfter`** is `issuedAt` plus the bundle lifetime (15 minutes by default), clamped to the
   earliest expiry of any grant in it.
 
-v4 is the only schema notaio signs and verifies since release N+2 of
+v4 is the only schema notaio signs and verifies since v0.10.0, release N+2 of
 [ADR-0026](../adr/0026-bundle-schema-v4-and-its-rollout.md). A v3 bundle is refused by its payload
 type, however it is signed.
 
