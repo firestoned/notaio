@@ -1,0 +1,1 @@
+--8<-- "adr/0028-a-pull-only-registry-is-outside-the-audience-set.md"

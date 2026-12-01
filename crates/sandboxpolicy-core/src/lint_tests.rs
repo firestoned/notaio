@@ -225,6 +225,7 @@ fn subject_findings(groups: &[&str]) -> Vec<Finding> {
         &hardened.knobs,
         &spec_with_groups(groups),
         &Ceilings::default(),
+        &BTreeSet::new(),
     )
     .into_iter()
     .filter(|f| f.code == "L034" || f.code == "L010")

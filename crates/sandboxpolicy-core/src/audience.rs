@@ -15,7 +15,8 @@ use sandboxpolicy_bundle::{
     ca_sha256_problem, AudienceBundleContent, AudienceBundlePayload, AudienceRef, BundleMeta,
 };
 use sandboxpolicy_types::{
-    AudienceGrant, AudienceRole, Backend, CredentialSource, EndpointRule, Placement,
+    AudienceDefinition, AudienceGrant, AudienceRole, Backend, CredentialSource, EndpointRule,
+    Placement,
 };
 
 use crate::evaluate::{condition, next_version, REASON_VERSION_EXHAUSTED, VERSION_EXHAUSTED};
@@ -79,6 +80,24 @@ impl<'a> AudienceCatalog<'a> {
     /// # Errors
     /// The `L027` message: no definition is visible, or the only one is another namespace's team
     /// audience (decision 3).
+    /// The grants among `grants` whose definition is a registry with no credential: outside
+    /// K5.3's audience set (ADR-0028). A grant that does not resolve is not among them, so it
+    /// counts.
+    pub fn pull_only_registries(
+        &self,
+        policy_ns: &str,
+        grants: &[AudienceGrant],
+    ) -> BTreeSet<String> {
+        grants
+            .iter()
+            .filter(|g| {
+                self.resolve(policy_ns, &g.name)
+                    .is_ok_and(|d| is_pull_only_registry(&d.spec.definition))
+            })
+            .map(|g| g.name.clone())
+            .collect()
+    }
+
     pub fn resolve(&self, policy_ns: &str, name: &str) -> Result<&'a SandboxAudience, String> {
         let named = || {
             self.audiences
@@ -682,3 +701,9 @@ fn not_canonical(
 #[cfg(test)]
 #[path = "audience_tests.rs"]
 mod audience_tests;
+
+/// A registry the sandbox can neither call nor hold a credential for (ADR-0028): `role: registry`
+/// and `backend: none`.
+pub fn is_pull_only_registry(def: &AudienceDefinition) -> bool {
+    def.role == AudienceRole::Registry && def.credential.backend == Backend::None
+}

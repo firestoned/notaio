@@ -1329,3 +1329,84 @@ fn a_policy_without_warnings_keeps_its_valid_message() {
         .unwrap();
     assert_eq!(valid.message, "policy passes every lint rule");
 }
+
+// ADR-0028: a registry audience with no credential is outside K5.3's audience set.
+
+/// A pull-only mirror: `role: registry`, no credential, reading the registry API alone (L037).
+fn mirror_definition(backend: Backend) -> SandboxAudience {
+    let mut d = definition_of("mirror", PLATFORM_NS, "mirror.internal.example:443");
+    let def = &mut d.spec.definition;
+    def.role = AudienceRole::Registry;
+    def.credential.backend = backend;
+    def.credential.placement = Placement::Proxy;
+    if backend == Backend::None {
+        def.credential.source = None;
+    }
+    def.rules = vec![rule("GET", "/v2/**"), rule("HEAD", "/v2/**")];
+    d
+}
+
+fn mirror_grant() -> AudienceGrant {
+    let mut g = audience("mirror", Access::Read);
+    g.endpoints = vec!["mirror.internal.example:443".into()];
+    g.rules = vec![rule("GET", "/v2/**"), rule("HEAD", "/v2/**")];
+    g
+}
+
+/// hardened is K5.3 `R1`: one audience. The API audience fills it.
+fn one_api_audience_and_the_mirror() -> (SandboxPolicy, SandboxAudience) {
+    let po = policy(
+        "hardened",
+        vec![audience("internal-git", Access::Read), mirror_grant()],
+    );
+    let git = definition_of(
+        "internal-git",
+        "sandboxes",
+        "internal-git.internal.example:443",
+    );
+    (po, git)
+}
+
+#[test]
+fn a_pull_only_registry_is_not_counted_against_k53() {
+    let (po, git) = one_api_audience_and_the_mirror();
+    let o = run_with_audiences(&po, &[git, mirror_definition(Backend::None)]);
+    assert!(!has_code(&o, "L005"), "{:?}", o.findings);
+    assert!(o.bundle.is_some(), "{:?}", o.findings);
+    // Both grants are still signed: leaving the mirror out of the count changes nothing else.
+    let names: Vec<&str> = o
+        .bundle
+        .as_ref()
+        .unwrap()
+        .content
+        .audiences
+        .iter()
+        .map(|a| a.name.as_str())
+        .collect();
+    assert_eq!(names, ["internal-git", "mirror"]);
+}
+
+#[test]
+fn a_registry_with_a_credential_still_counts_against_k53() {
+    let (po, git) = one_api_audience_and_the_mirror();
+    let o = run_with_audiences(&po, &[git, mirror_definition(Backend::Secret)]);
+    assert!(has_code(&o, "L005"), "{:?}", o.findings);
+    assert!(o.bundle.is_none());
+}
+
+#[test]
+fn without_a_catalog_every_grant_counts_against_k53() {
+    let (po, _) = one_api_audience_and_the_mirror();
+    let o = run(&po, Some(&profile("hardened")), &[], None);
+    assert!(has_code(&o, "L005"), "{:?}", o.findings);
+    assert!(o.bundle.is_none());
+}
+
+#[test]
+fn an_api_audience_named_like_a_registry_still_counts_against_k53() {
+    let (po, git) = one_api_audience_and_the_mirror();
+    let mut api = mirror_definition(Backend::None);
+    api.spec.definition.role = AudienceRole::Api;
+    let o = run_with_audiences(&po, &[git, api]);
+    assert!(has_code(&o, "L005"), "{:?}", o.findings);
+}

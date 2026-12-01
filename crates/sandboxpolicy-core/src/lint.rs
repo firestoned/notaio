@@ -466,10 +466,13 @@ fn group_problem(g: &str, earlier: Option<usize>) -> Option<String> {
 }
 
 /// Policy level rules against the effective knobs: L005 to L010, and L034 on the subjects.
+/// `uncounted` names the grants K5.3 leaves out (ADR-0028): pull-only registries, known only from
+/// the audience catalog, so empty without one.
 pub fn lint_policy(
     effective: &BTreeMap<KnobId, Step>,
     spec: &SandboxPolicySpec,
     ceilings: &Ceilings,
+    uncounted: &BTreeSet<String>,
 ) -> Vec<Finding> {
     let mut out = Vec::new();
 
@@ -490,13 +493,23 @@ pub fn lint_policy(
         _ => None,
     };
     if let Some(n) = limit {
-        if spec.audiences.len() > n {
+        // A pull-only registry is outside the audience set (ADR-0028).
+        let counted = spec
+            .audiences
+            .iter()
+            .filter(|a| !uncounted.contains(&a.name))
+            .count();
+        if counted > n {
             out.push(Finding::err(
                 "L005",
                 "audiences",
                 format!(
-                    "K5.3 is {k53}: at most {n} audience(s) allowed, found {}",
-                    spec.audiences.len()
+                    "K5.3 is {k53}: at most {n} audience(s) allowed, found {counted}{}",
+                    if counted == spec.audiences.len() {
+                        String::new()
+                    } else {
+                        " (pull-only registries not counted, ADR-0028)".to_string()
+                    }
                 ),
             ));
         }

@@ -479,7 +479,11 @@ pub fn evaluate(input: &EvalInput<'_>) -> EvalOutput {
 
     // 4. The policy itself, against the effective knobs, and its grants against the audiences'
     // definitions (ADR-0020), with the token lifetime the bundle would carry.
-    let mut findings = lint::lint_policy(&effective, spec, input.ceilings);
+    let uncounted = input
+        .audiences
+        .map(|catalog| catalog.pull_only_registries(policy_ns, &spec.audiences))
+        .unwrap_or_default();
+    let mut findings = lint::lint_policy(&effective, spec, input.ceilings, &uncounted);
     if let Some(catalog) = input.audiences {
         let ttl_default = input.ceilings.token_ttl(step_of(&effective, "K5.1"));
         let compiled: Vec<AudienceGrant> = spec
