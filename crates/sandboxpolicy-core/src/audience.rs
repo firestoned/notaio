@@ -19,7 +19,7 @@ use sandboxpolicy_types::{
 };
 
 use crate::evaluate::{condition, next_version, REASON_VERSION_EXHAUSTED, VERSION_EXHAUSTED};
-use crate::lint::{endpoint_problem, has_errors, rule_problem, summarize, Finding};
+use crate::lint::{endpoint_problem, has_errors, rule_problem, summarize, valid_message, Finding};
 
 /// The shortest requeue, whatever the bundle lifetime: the same floor as a policy's.
 const MIN_REQUEUE_SECONDS: i64 = 10;
@@ -593,6 +593,8 @@ pub fn evaluate_audience(input: &AudienceEvalInput<'_>) -> AudienceEvalOutput {
         };
     }
 
+    // No error past this point: `Valid` is true, and names the warnings, if any.
+    let valid_msg = valid_message("audience", &findings);
     let content = audience_content(input.audience);
     let digest = match content.digest() {
         Ok(d) => d,
@@ -607,7 +609,7 @@ pub fn evaluate_audience(input: &AudienceEvalInput<'_>) -> AudienceEvalOutput {
             None => {
                 // Fail closed, keeping the last version and digest in status.
                 status.conditions = vec![
-                    cond("Valid", true, "Valid", "audience passes every lint rule"),
+                    cond("Valid", true, "Valid", &valid_msg),
                     cond("Ready", false, REASON_VERSION_EXHAUSTED, VERSION_EXHAUSTED),
                 ];
                 return AudienceEvalOutput {
@@ -636,7 +638,7 @@ pub fn evaluate_audience(input: &AudienceEvalInput<'_>) -> AudienceEvalOutput {
     status.bundle_ca_sha256 = ca_sha256;
     status.bundle_not_after = Some(not_after);
     status.conditions = vec![
-        cond("Valid", true, "Valid", "audience passes every lint rule"),
+        cond("Valid", true, "Valid", &valid_msg),
         cond(
             "Ready",
             true,
@@ -661,7 +663,12 @@ fn not_canonical(
     cond: impl Fn(&str, bool, &str, &str) -> Condition,
 ) -> AudienceEvalOutput {
     status.conditions = vec![
-        cond("Valid", true, "Valid", "audience passes every lint rule"),
+        cond(
+            "Valid",
+            true,
+            "Valid",
+            &valid_message("audience", &findings),
+        ),
         cond("Ready", false, "NotCanonical", why),
     ];
     AudienceEvalOutput {

@@ -915,6 +915,20 @@ fn a_warning_still_publishes() {
     let o = eval(&a, std::slice::from_ref(&a), None, None);
     assert!(o.bundle.is_some());
     assert_eq!(codes(&o.findings), ["L029"]);
+    let valid = valid(&o);
+    assert_eq!(
+        (valid.status.as_str(), valid.reason.as_str()),
+        ("True", "Valid")
+    );
+    assert!(valid.message.contains("L029"), "{}", valid.message);
+}
+
+fn valid(o: &AudienceEvalOutput) -> &sandboxpolicy_api::Condition {
+    o.status
+        .conditions
+        .iter()
+        .find(|c| c.type_ == "Valid")
+        .unwrap()
 }
 
 /// The previous version comes in part from a ConfigMap annotation anyone in the namespace can
@@ -975,9 +989,17 @@ fn an_unpinned_ca_is_an_l038_warning_and_still_publishes() {
     assert_eq!(f.len(), 1);
     assert_eq!(f[0].severity, Severity::Warning);
     let o = eval(&a, std::slice::from_ref(&a), None, None);
-    let b = o.bundle.expect("a warning publishes");
+    let b = o.bundle.as_ref().expect("a warning publishes");
     assert_eq!(b.ca_sha256, None);
     assert_eq!(o.status.bundle_ca_sha256, None);
+    // The author sees it on the object, not only from `notaio lint`.
+    let valid = valid(&o);
+    assert_eq!(valid.status, "True");
+    assert!(
+        valid.message.contains("L038 spec.caSha256"),
+        "{}",
+        valid.message
+    );
 }
 
 #[test]

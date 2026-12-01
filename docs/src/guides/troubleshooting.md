@@ -12,6 +12,11 @@ kubectl -n <ns> get sandboxpolicy <name> \
 kubectl -n <ns> describe sandboxpolicy <name>     # the same, plus recent Events
 ```
 
+A policy, audience or profile that publishes despite a lint warning says so in its `Valid`
+condition: `True`, reason `Valid`, and a message naming each warning with its code and field
+(`policy has no lint error, with warnings: L010 subjects.groups: ...`). Without warnings the
+message is `passes every lint rule`. `notaio lint` reports the same warnings before you apply.
+
 ## By `Ready` reason
 
 | Reason | What it means | What to do |
