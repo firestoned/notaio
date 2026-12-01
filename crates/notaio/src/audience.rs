@@ -192,8 +192,8 @@ pub async fn reconcile_audience(
                 has_ceiling: true,
                 findings: &out.findings,
                 active_grant_expiries: &[],
-                // An audience bundle signs no groups.
-                signed_groups: None,
+                // An audience bundle signs no groups, and has none to sign.
+                signed_groups: &[],
                 policy_groups: &[],
             },
             now,

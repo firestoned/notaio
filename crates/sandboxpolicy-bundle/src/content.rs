@@ -9,30 +9,30 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     jcs, BundleAudience, BundleEgress, BundleError, BundleTool, IncludeRef, Resources, Sources,
-    Subjects, PAYLOAD_TYPE_V3, PAYLOAD_TYPE_V4,
+    Subjects, PAYLOAD_TYPE_V4,
 };
 
-/// Bundle schema v3 (ADR-0013).
-pub const SCHEMA_V3: &str = "sandbox.firestoned.io/bundle/v3";
-/// Bundle schema v4 (ADR-0026): v3 plus `subjects`, `includes`, a per-entry `from`, and places for
-/// `resources` and `sources`.
+/// Bundle schema v4 (ADR-0026): v3's members plus `subjects`, `includes`, a per-entry `from`, and
+/// places for `resources` and `sources`. The only schema this crate reads and writes: v3 was
+/// removed in release N+2 (ADR-0026 decision 9).
 pub const SCHEMA_V4: &str = "sandbox.firestoned.io/bundle/v4";
-/// The schema [`BundlePayload::new`] writes. v3 until the release that drops it (ADR-0026 decision
-/// 9); a producer that writes v4 calls [`BundlePayload::new_v4`].
-pub const SCHEMA: &str = SCHEMA_V3;
+/// The schema [`BundlePayload::new`] writes and [`crate::verify_bundle`] accepts: v4.
+pub const SCHEMA: &str = SCHEMA_V4;
 
-/// A bundle schema this crate reads. Ordered: v3 is older than v4.
+/// A bundle schema this crate reads. Only v4 since release N+2 (ADR-0026 decision 9); kept as an
+/// enum so a future schema is added beside it rather than in place of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SchemaVersion {
-    V3,
     V4,
 }
 
 impl SchemaVersion {
+    /// Every schema this crate reads.
+    const ALL: [SchemaVersion; 1] = [SchemaVersion::V4];
+
     /// The payload's `schema` string.
     pub fn schema(self) -> &'static str {
         match self {
-            SchemaVersion::V3 => SCHEMA_V3,
             SchemaVersion::V4 => SCHEMA_V4,
         }
     }
@@ -40,19 +40,18 @@ impl SchemaVersion {
     /// The DSSE payload type that pairs with this schema (ADR-0026 decision 3).
     pub fn payload_type(self) -> &'static str {
         match self {
-            SchemaVersion::V3 => PAYLOAD_TYPE_V3,
             SchemaVersion::V4 => PAYLOAD_TYPE_V4,
         }
     }
 
+    /// The schema a payload's `schema` string names, when this crate reads it.
     pub fn from_schema(schema: &str) -> Option<Self> {
-        [SchemaVersion::V3, SchemaVersion::V4]
-            .into_iter()
-            .find(|v| v.schema() == schema)
+        Self::ALL.into_iter().find(|v| v.schema() == schema)
     }
 
+    /// The schema an envelope's payload type pairs with, when this crate reads it.
     pub fn from_payload_type(payload_type: &str) -> Option<Self> {
-        [SchemaVersion::V3, SchemaVersion::V4]
+        Self::ALL
             .into_iter()
             .find(|v| v.payload_type() == payload_type)
     }
@@ -91,33 +90,21 @@ pub struct BundleContent {
     pub tools: Vec<BundleTool>,
     pub lease: Lease,
     pub budgets: Budgets,
-    /// v4 only, and always there in v4 (ADR-0024).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub subjects: Option<Subjects>,
-    /// v4 only: a composite's includes, sorted by name (ADR-0023 decision 7).
+    /// Who may claim a sandbox under the policy (ADR-0024). Required: a payload without it does not
+    /// parse and is `Malformed` (ADR-0026 decision 9).
+    pub subjects: Subjects,
+    /// A composite's includes, sorted by name (ADR-0023 decision 7); omitted when there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub includes: Vec<IncludeRef>,
-    /// v4 only, once ADR-0019 is built.
+    /// Omitted until ADR-0019 is built.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resources: Option<Resources>,
-    /// v4 only, once ADR-0016 is built.
+    /// Omitted until ADR-0016 is built.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sources: Option<Sources>,
 }
 
 impl BundleContent {
-    /// Whether any member or entry field that only v4 has is set. A v3 bundle carrying one is
-    /// refused (ADR-0026 decision 4), so v3 is never read as v4.
-    pub fn has_v4_members(&self) -> bool {
-        self.subjects.is_some()
-            || !self.includes.is_empty()
-            || self.resources.is_some()
-            || self.sources.is_some()
-            || self.audiences.iter().any(|a| a.from.is_some())
-            || self.egress.iter().any(|e| e.from.is_some())
-            || self.tools.iter().any(|t| t.from.is_some())
-    }
-
     /// RFC 8785 canonical bytes of the content (ADR-0005).
     ///
     /// # Errors
@@ -172,42 +159,21 @@ pub struct BundlePayload {
 }
 
 impl BundlePayload {
-    /// A payload of the default schema, [`SCHEMA`] (v3), for `content`, with its digest.
+    /// A payload of schema v4 ([`SCHEMA`]) for `content`, with its digest.
     ///
     /// # Errors
-    /// As [`BundlePayload::new_v3`].
+    /// As [`BundleContent::canonical_bytes`]: content without a canonical form is never wrapped.
     pub fn new(meta: BundleMeta, content: BundleContent) -> Result<Self, BundleError> {
-        Self::new_v3(meta, content)
-    }
-
-    /// A v3 payload for `content`.
-    ///
-    /// # Errors
-    /// `BundleError::Malformed` when `content` has a v4 member, which no reader would accept in v3;
-    /// otherwise as [`BundleContent::canonical_bytes`]: content without a canonical form is never
-    /// wrapped.
-    pub fn new_v3(meta: BundleMeta, content: BundleContent) -> Result<Self, BundleError> {
-        if content.has_v4_members() {
-            return Err(BundleError::Malformed(
-                "v3 content cannot carry a v4 member (subjects, includes, from, resources, sources)"
-                    .to_string(),
-            ));
-        }
-        Self::with_schema(SchemaVersion::V3, meta, content)
-    }
-
-    /// A v4 payload for `content` (ADR-0026).
-    ///
-    /// # Errors
-    /// `BundleError::Malformed` when `content` has no `subjects`, which v4 always carries
-    /// (ADR-0024); otherwise as [`BundleContent::canonical_bytes`].
-    pub fn new_v4(meta: BundleMeta, content: BundleContent) -> Result<Self, BundleError> {
-        if content.subjects.is_none() {
-            return Err(BundleError::Malformed(
-                "v4 content must carry subjects".to_string(),
-            ));
-        }
         Self::with_schema(SchemaVersion::V4, meta, content)
+    }
+
+    /// The same as [`BundlePayload::new`], kept for producers written during the migration
+    /// (ADR-0026).
+    ///
+    /// # Errors
+    /// As [`BundlePayload::new`].
+    pub fn new_v4(meta: BundleMeta, content: BundleContent) -> Result<Self, BundleError> {
+        Self::new(meta, content)
     }
 
     fn with_schema(

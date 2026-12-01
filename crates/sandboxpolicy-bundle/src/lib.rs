@@ -32,11 +32,11 @@ pub use audience::{
 };
 pub use content::{
     BundleContent, BundleMeta, BundlePayload, PolicyRef, ProfileRef, SchemaVersion, SCHEMA,
-    SCHEMA_V3, SCHEMA_V4,
+    SCHEMA_V4,
 };
 pub use dsse::{
     envelope, sign_bundle, signing_input, Ed25519Signer, Envelope, Signature, Signer, SigningInput,
-    PAYLOAD_TYPE, PAYLOAD_TYPE_V3, PAYLOAD_TYPE_V4,
+    PAYLOAD_TYPE, PAYLOAD_TYPE_V4,
 };
 pub use error::BundleError;
 pub use members::{

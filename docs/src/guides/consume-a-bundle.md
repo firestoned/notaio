@@ -160,8 +160,7 @@ for v in &s.vectors {
 ```
 
 A consumer in another language reads `crates/sandboxpolicy-bundle/conformance/vectors.json` from
-the tag it pins, and the payload's JSON Schemas beside it: `bundle-v3.schema.json` and
-`bundle-v4.schema.json`. Run them in your CI, so a change to your relay, your key configuration or
+the tag it pins, and the payload's JSON Schema beside it: `bundle-v4.schema.json`. Run them in your CI, so a change to your relay, your key configuration or
 your floor store that would accept what notaio refuses fails there first. Two rules such a
 verifier must follow to agree with notaio's:
 
@@ -169,22 +168,35 @@ verifier must follow to agree with notaio's:
   content after your types have read it. A member written `null` is not the same as an absent one
   (`DigestMismatch`), and a member your schema does not have is refused (`Malformed`), even when
   the digest covers it.
-- **The payload type and the schema pair:** v3 with v3, v4 with v4. A v3 payload carrying any v4
-  member is refused (`Schema`), and a v4 payload without `subjects` is `Malformed`.
+- **Only v4 is read.** Any payload type other than v4's, v3's included, is `PayloadType`. Under the
+  v4 type, a schema other than v4 is `Schema`, read before the payload is parsed, and a payload
+  without `subjects` is `Malformed`.
 
 ## Bundle schema v4
 
-notaio signs bundle schema v4 by default ([ADR-0026](../adr/0026-bundle-schema-v4-and-its-rollout.md)),
+notaio signs bundle schema v4 ([ADR-0026](../adr/0026-bundle-schema-v4-and-its-rollout.md)),
 which adds who may use the policy (`subjects`), a composite's includes and the include behind each
-entry (`includes`, `from`), and places for `resources` and `sources`. The crate reads v3 and v4
-from v0.9.0 on; a consumer older than that refuses every v4 bundle. An operator can still switch
-notaio back to v3 (`NOTAIO_BUNDLE_SCHEMA=v3`) for a consumer that cannot read v4 yet, so keep
-reading both until the release that removes v3.
+entry (`includes`, `from`), and places for `resources` and `sources`. Since release N+2, the
+release after v0.9.2, v4 is the only schema: v3 is gone from the verifier, the types and the
+conformance vectors, notaio no longer signs it, and a v3 bundle is refused by its payload type
+(`PayloadType`). There is nothing to turn on: every bundle you accept states its subjects, and
+`[]` means nobody.
 
-`payload.schema_version()` says which one you have. A v3 bundle does not state its subjects, which
-is not the same as stating none. If you enforce subjects, set `min_schema: SchemaVersion::V4` in
-your `VerifyOptions`, and a v3 bundle is refused (`Schema`) rather than read as unknown. Do that
-only once the notaio you read from no longer has v3 turned on, or every bundle it signs is refused.
+**API changes in N+2.** Code that pins the release that removes v3 changes where it named v3:
+
+- Removed: `SCHEMA_V3`, `PAYLOAD_TYPE_V3`, `SchemaVersion::V3`, `BundlePayload::new_v3`,
+  `BundleContent::has_v4_members` and `VerifyOptions::min_schema`. Drop `min_schema` from a
+  `VerifyOptions` literal; every bundle is v4, so it has nothing left to refuse.
+- Changed: `BundleContent.subjects` is `Subjects`, no longer `Option<Subjects>`. Read
+  `content.subjects.groups` directly, and write `subjects: Subjects { groups: vec![] }` where a
+  test built `None`.
+- Changed: `SCHEMA` and `PAYLOAD_TYPE` are the v4 values, and `BundlePayload::new` writes v4;
+  `new_v4` stays, the same as `new`.
+- Kept: `SCHEMA_V4`, `PAYLOAD_TYPE_V4`, and `SchemaVersion` with `V4` alone, with `schema()`,
+  `payload_type()`, `from_schema` and `from_payload_type`, kept for a future schema.
+- The conformance kit: `bundle-v3.schema.json` is gone, `PAYLOAD_SCHEMA_JSON` is the v4 schema
+  (`PAYLOAD_SCHEMA_V4_JSON` is the same string), and `vectors.json` is all v4 with `v3-refused`
+  added.
 
 Two API changes came with v0.9.0, the release that reads v4. A bundle's audiences, egress rules and
 tools are the bundle crate's own types (`BundleAudience`, `BundleEgress`, `BundleTool`), which add
@@ -205,5 +217,5 @@ every other audience is unchanged. Code that builds an `AudienceDefinition` writ
 
 Everything in `payload.content`: every knob's step (all of them are present, grants applied), the
 audiences with their access and token lifetime, the egress allowlist, the pinned tools, the lease
-and the budgets; in v4, `subjects.groups` (matched exactly, `[]` meaning nobody). The schema is
+and the budgets; and `subjects.groups` (matched exactly, `[]` meaning nobody). The schema is
 checked exactly, so a bundle with a different layout is refused before your code sees it.

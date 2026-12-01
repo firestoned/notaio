@@ -57,7 +57,8 @@ pub struct Sources {
 }
 
 /// A bundle entry: the shared type, plus the include it came from when an include supplied it.
-/// Absent `from` serialises exactly as the shared type alone, so a v3 entry is unchanged.
+/// Absent `from` serialises exactly as the shared type alone, so an entry of a policy's own is
+/// unchanged by the member.
 macro_rules! bundle_entry {
     ($(#[$doc:meta])* $name:ident, $field:ident, $inner:ty) => {
         $(#[$doc])*

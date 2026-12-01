@@ -2,6 +2,51 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-11-30 12:00] - Bundle schema v3 removed (roadmap 05 phase 7, ADR-0026 release N+2)
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `crates/sandboxpolicy-bundle`: `SCHEMA_V3`, `PAYLOAD_TYPE_V3`, `SchemaVersion::V3`,
+  `BundlePayload::new_v3`, `BundleContent::has_v4_members` and `VerifyOptions::min_schema` removed.
+  `SCHEMA`, `PAYLOAD_TYPE` and `BundlePayload::new` are v4; `new_v4` stays as the same constructor;
+  `SchemaVersion` keeps `V4` alone for a future schema. `BundleContent.subjects` is `Subjects`, no
+  longer `Option`, so a payload without it is `Malformed`. `verify_bundle` refuses any payload type
+  but v4's (`PayloadType`) and reads the schema before parsing the payload (`Schema`); the digest
+  rule is unchanged. Rustdoc no longer speaks of v3 or the migration.
+- Conformance kit: 23 vectors, all v4. The seventeen semantic vectors keep their names and
+  verdicts; `v4-refused-under-v3-type` and `v4-refused-v3-with-v4-member` dropped; `v3-refused`
+  added. `bundle-v3.schema.json` deleted; `PAYLOAD_SCHEMA_JSON` is the v4 schema
+  (`PAYLOAD_SCHEMA_V4_JSON` the same string). Two audience vectors embed a policy envelope, now a
+  v4 one, same verdicts.
+- `crates/sandboxpolicy-core`: `EvalInput.bundle_schema` removed; `compile_content` always signs
+  the sorted groups, the includes and `from`.
+- `crates/notaio`: `NOTAIO_BUNDLE_SCHEMA` removed. Unset starts; `v4` starts with a WARN to delete
+  it; any other value, `v3` included, stops the controller (`cli::removed_bundle_schema`).
+  `DEFAULT_BUNDLE_SCHEMA` and `Ctx.bundle_schema` removed. The guard's `signed_groups` is
+  `&[String]`, checked on every bundle. `e2e_schema_v4` no longer switches the controller and
+  asserts the v4 payload type; `make kind-e2e-schema-v4` is a plain suite run.
+- `deploy/controller/20-deployment.yaml`: the `NOTAIO_BUNDLE_SCHEMA` comment removed.
+- Docs: ADR-0002 and ADR-0026 amended; `concepts/bundle.md`, `guides/consume-a-bundle.md` (API
+  changes in N+2), the install guide's bundle v4 box, the glossary, `docs/architecture.md`, the
+  generated environment and conformance references; roadmap 05 phase 7 and `ROADMAPS.md` row 05.
+- Threat model pass, full: T5.4 (v4 only, `v3-refused`), the guard row (every bundle's groups),
+  the signed-groups row (no setting signs without them), the eligibility row (the producer's v3
+  rollback caveat replaced by the consumer-side window until the release is taken). No control
+  loosened; `docs/air/` unchanged. Stamp bumped to 2026-11-30, ADR-0026 implemented in full.
+
+### Why
+ADR-0026 decision 9: release N+2 removes v3 from the verifier, the types, the vectors and the
+setting, and makes `subjects` required, so no bundle a consumer accepts can leave out who may claim
+it (ADR-0024, K7.2). The setting is refused rather than ignored so an operator still relying on the
+v3 rollback is told, not switched to v4 silently.
+
+### Impact
+- [x] Breaking change (CRD schema, bundle schema, public API)
+- [x] Requires cluster rollout (CRDs, profiles or controller)
+- [ ] Config or examples change only
+- [ ] Documentation only
+
 ## [2026-11-30 09:00] - v4 on the test cluster, roadmap 05 phases 5 and 6 done
 
 **Author:** Erick Bourgeois

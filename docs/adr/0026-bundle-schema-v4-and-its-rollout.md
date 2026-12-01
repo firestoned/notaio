@@ -4,7 +4,9 @@
 - **Date:** 2026-11-26
 - **Deciders:** Erick Bourgeois
 - **Amended:** 2026-11-26 (decisions 4 and 8: the digest is taken over the content as signed, and
-  a member the schema does not model is refused; found by the tests of the build)
+  a member the schema does not model is refused; found by the tests of the build); 2026-11-30
+  (decisions 5 and 9: in N+2 `NOTAIO_BUNDLE_SCHEMA` set to anything but `v4` stops the
+  controller, and the schema is read before the payload is parsed)
 - **Related:** Amends [ADR-0002](0002-bundle-contract.md) (the bundle contract: decisions 1, 2
   and 5); carries the schema half of [ADR-0016](0016-source-in-the-bundle.md) (`sources`),
   [ADR-0019](0019-resource-sizes.md) (`resources`), [ADR-0023](0023-composed-policies.md)
@@ -16,12 +18,14 @@
   [ADR-0018](0018-tightening-latency.md); roadmap 05. In mediatore: ADR-0026, ADR-0061, ADR-0066.
   Threat model K7.2, T5.4.
 
-Partly implemented: the verifier and the types (decisions 1 to 4) and the conformance kit
+Implemented: the verifier and the types (decisions 1 to 4) and the conformance kit
 (decision 8), in `sandboxpolicy-bundle`; the producer (decisions 5 to 7): `NOTAIO_BUNDLE_SCHEMA`
 and the `subjects-mismatch` guard check (2026-11-26). Release N, v0.9.0, and release N+1,
 v0.9.2, v4 the default, both with their notes (2026-11-28); v4 run on the test cluster, rolled
-back and forward. Not yet: release N+2, which removes v3 (decision 9). Roadmap 05 carries the
-rest.
+back and forward. Release N+2 built (2026-11-30, decision 9): v3 is gone from the verifier, the
+types, the vectors and the setting, and `subjects` is required in the type. mediatore runs
+v0.9.2 on the test cluster (2026-11-30). Not yet: the N+2 release itself and its notes. Roadmap
+05 phase 7 carries the rest.
 
 ## Context
 
@@ -119,6 +123,29 @@ What the code says (surveyed 2026-11-26, roadmap 05 section 2):
    hand-written "For consumers" section, and the install guide gains an "Upgrading to bundle v4"
    box. The notes of N+1 say that the cutover moves every policy's version once, which a consumer
    that pins running claims to a version must plan for (mediatore's ADR-0061 `follow`).
+
+*Amended 2026-11-30, as built for release N+2 (decision 9):*
+
+- **`NOTAIO_BUNDLE_SCHEMA` is refused, not ignored.** Unset, the controller starts. Exactly `v4`
+  (surrounding whitespace ignored) also starts, and the controller logs a warning that the setting
+  is gone and can be deleted. Any other value, `v3` above all, stops the controller with an error
+  saying the variable was removed and v3 is no longer signed. An operator who set `v3` as the
+  rollback of decision 5 relied on consumers that cannot read v4; switching them to v4 silently
+  would take every claim's audiences away under mediatore's `enforce`, so the controller says so
+  instead.
+- **The verifier reads v4 only.** Any payload type but v4's is `PayloadType`, so a v3 envelope is
+  refused before its signature is checked. Under the v4 type, the payload's `schema` is read
+  before the payload is parsed: another schema is `Schema` whatever members it lacks (a v3 payload
+  under the v4 type is `Schema`, as before, not `Malformed`), and a payload with no `subjects` is
+  `Malformed`. Decision 4's digest rule is unchanged. `VerifyOptions::min_schema`,
+  `BundleContent::has_v4_members`, `BundlePayload::new_v3`, `SCHEMA_V3`, `PAYLOAD_TYPE_V3` and
+  `SchemaVersion::V3` are removed; `SchemaVersion` keeps `V4` for the next schema, `SCHEMA`,
+  `PAYLOAD_TYPE` and `BundlePayload::new` are v4, and `new_v4` stays as the same constructor.
+- **The vectors are all v4.** The seventeen v3 vectors are regenerated as v4 under the same names
+  and verdicts; `v4-refused-under-v3-type` and `v4-refused-v3-with-v4-member`, which only had a
+  meaning while both were read, are dropped; `v3-refused`, a validly signed v3 bundle, is
+  `PayloadType`. `bundle-v3.schema.json` is deleted. Two audience vectors embed a policy bundle to
+  show it refused as an audience one, and now embed a v4 one; their verdicts are unchanged.
 
 ## Security analysis
 

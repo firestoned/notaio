@@ -178,14 +178,18 @@ ConfigMap's annotation.
 !!! warning "Upgrading to bundle v4 (ADR-0026)"
     From v0.9.2, notaio signs bundle schema v4 by default, which adds who may use a policy
     (`subjects`) and where a composite's entries came from. A consumer older than v0.9.0 refuses
-    every v4 bundle. So before upgrading, check that every consumer (mediatore and anything else
-    that verifies bundles) runs v0.9.0 or later; if one does not, set `NOTAIO_BUNDLE_SCHEMA=v3` on
-    the controller for the upgrade and remove it once that consumer has moved. The same setting is
-    the rollback: bundle versions keep climbing either way, so no consumer's floor refuses the next
-    bundle. The cutover re-signs every policy once at a new version; a consumer that ties a running
-    claim to the version it started under (mediatore's `policy.follow`) may refuse that claim at
-    the cutover, so make the change while that check is in shadow or once such claims have
-    drained. The release after v0.9.2 removes v3 and the setting.
+    every v4 bundle, so every consumer (mediatore and anything else that verifies bundles) must run
+    v0.9.0 or later, v0.9.2 recommended, before the controller is upgraded. The cutover re-signs
+    every policy once at a new version; a consumer that ties a running claim to the version it
+    started under (mediatore's `policy.follow`) may refuse that claim at the cutover, so make the
+    change while that check is in shadow or once such claims have drained.
+
+    The release after v0.9.2 removes v3 entirely: notaio no longer signs it, the bundle crate no
+    longer reads it, and `NOTAIO_BUNDLE_SCHEMA` is gone. There is no rollback to v3 any more. If
+    `NOTAIO_BUNDLE_SCHEMA=v3` (or any value but `v4`) is still set on the controller, it refuses to
+    start and says why, so an installation that relied on the rollback never silently gets v4;
+    move the consumer forward, then delete the variable. `NOTAIO_BUNDLE_SCHEMA=v4` still starts,
+    with a warning to delete it.
 
 !!! warning "A registry audience (ADR-0022)"
     From v0.9.1 a `SandboxAudience` may say `role: registry`, which notaio signs as

@@ -40,7 +40,7 @@ JSON payload:
   grants applied, so a consumer never has to know the profile or the grants.
 - **`subjects.groups`** is who may claim a sandbox under the policy
   ([ADR-0024](../adr/0024-subjects-in-the-signed-bundle.md)): identity provider groups, matched
-  exactly, sorted. `[]` means nobody. Always present in v4.
+  exactly, sorted. `[]` means nobody. Always present: a payload without it is malformed.
 - **`includes`** and **`from`** appear only in a composite
   ([ADR-0023](../adr/0023-composed-policies.md)): the policies it includes, as its status records
   them, and on each audience, egress rule or tool the include that supplied it. An entry the
@@ -50,28 +50,25 @@ JSON payload:
 - **`contentDigest`** is SHA-256 over the RFC 8785 canonical form of `content`
   ([ADR-0005](../adr/0005-canonical-form-rfc-8785.md)), so a consumer in any language can recompute
   it.
-- **`meta.version`** moves only when the digest moves, and never goes backwards. Switching the
-  schema moves it once, in either direction.
+- **`meta.version`** moves only when the digest moves, and never goes backwards. The move to v4
+  moved it once for every policy.
 - **`meta.notAfter`** is `issuedAt` plus the bundle lifetime (15 minutes by default), clamped to the
   earliest expiry of any grant in it.
 
-v4 is the default since release N+1 of
-[ADR-0026](../adr/0026-bundle-schema-v4-and-its-rollout.md). v3 is the same payload without
-`subjects`, `includes`, `from`, `resources` and `sources`, under
-`application/vnd.firestoned.sandboxpolicy.bundle.v3+json` and `sandbox.firestoned.io/bundle/v3`.
-An operator can still choose it with `NOTAIO_BUNDLE_SCHEMA=v3`, to roll back for a consumer that
-cannot read v4; the release after removes it.
+v4 is the only schema notaio signs and verifies since release N+2 of
+[ADR-0026](../adr/0026-bundle-schema-v4-and-its-rollout.md). A v3 bundle is refused by its payload
+type, however it is signed.
 
 ## How a consumer decides to trust it
 
 `sandboxpolicy_bundle::verify_bundle` fails closed, in this order:
 
-1. The payload type is the v4 or the v3 one above.
+1. The payload type is the v4 one above. Any other, v3 included, is refused.
 2. At least one signature verifies (ed25519) against a key the consumer trusts, by key id.
-3. The schema pairs with the payload type, v4 with v4 and v3 with v3, and is not below the
-   consumer's `VerifyOptions::min_schema`. A v3 payload carrying any v4 member is refused, and so
-   is a v4 payload without `subjects`.
-4. The recomputed content digest matches `contentDigest`.
+3. The schema is v4, the one the payload type pairs with, and the payload parses: a payload
+   without `subjects` is refused.
+4. The content digest, taken over `content` exactly as signed, matches `contentDigest`, and the
+   content holds no member v4 does not model.
 5. `notAfter` is at most one day after `issuedAt`, the longest lifetime notaio signs. A consumer
    may demand less (`VerifyOptions::max_lifetime`).
 6. `issuedAt` is not in the future, allowing 60 seconds of clock skew.
@@ -94,13 +91,13 @@ exactly what notaio refuses**.
 
 The conformance vectors are that test, as data. Each vector is a real, signed envelope plus
 everything needed to judge it: the consumer's clock, the floor it holds before, and the verdict it
-must reach, with the floor it must be left holding. Seventeen v3 vectors cover first sight, a newer
-version, a recreated policy, and every way to be refused: a downgrade, a stale incarnation, a
-forged signature, an untrusted key, expiry, a bundle from the future, a digest mismatch, an old
-schema, an old payload type, a malformed payload, an audience bundle in place of a policy's,
-another policy's bundle, and a lifetime past the maximum. Seven v4 vectors add an accepted v4
-bundle and its refusals: a payload type and schema that do not pair either way, a v3 payload with a
-v4 member, a v4 payload without `subjects`, a `null` member, and a member v4 does not have. They
+must reach, with the floor it must be left holding. Twenty-three vectors, all schema v4. Seventeen
+cover first sight, a newer version, a recreated policy, and every way to be refused: a downgrade, a
+stale incarnation, a forged signature, an untrusted key, expiry, a bundle from the future, a digest
+mismatch, an old schema, an old payload type, a malformed payload, an audience bundle in place of a
+policy's, another policy's bundle, and a lifetime past the maximum. Six more are about the schema:
+a composite accepted, a validly signed v3 bundle refused by its payload type, a v3 payload under
+the v4 type, a payload without `subjects`, a `null` member, and a member v4 does not have. They
 are signed with a test-only key that is published with them, so anyone can run them, and
 generated from fixed seeds and clocks, so they never change unless the contract does.
 

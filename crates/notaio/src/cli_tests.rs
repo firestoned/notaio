@@ -59,19 +59,36 @@ fn a_platform_audience_namespace_is_a_namespace_name() {
     }
 }
 
-// NOTAIO_BUNDLE_SCHEMA (ADR-0026 decision 5).
+// NOTAIO_BUNDLE_SCHEMA, removed with v3 in release N+2 (ADR-0026 decision 9).
 
 #[test]
-fn the_bundle_schema_is_v4_unless_set_and_v3_rolls_back() {
-    assert_eq!(bundle_schema(None).unwrap(), SchemaVersion::V4);
-    assert_eq!(bundle_schema(Some("v3")).unwrap(), SchemaVersion::V3);
-    assert_eq!(bundle_schema(Some(" v4 ")).unwrap(), SchemaVersion::V4);
+fn an_unset_bundle_schema_starts_without_a_warning() {
+    assert!(!removed_bundle_schema(None).unwrap());
+}
+
+#[test]
+fn a_bundle_schema_of_v4_starts_and_asks_for_the_setting_to_be_deleted() {
+    // v4 is the only schema, so `v4` changes nothing: start, and `main` warns.
+    for v4 in ["v4", " v4 ", "v4\n"] {
+        assert!(removed_bundle_schema(Some(v4)).unwrap(), "{v4:?}");
+    }
+}
+
+#[test]
+fn a_bundle_schema_of_v3_stops_the_controller() {
+    // An operator still relying on the v3 rollback must not silently get v4.
+    let e = removed_bundle_schema(Some("v3")).unwrap_err().to_string();
+    assert!(e.contains(ENV_BUNDLE_SCHEMA), "{e}");
+    assert!(e.contains("removed"), "{e}");
+    assert!(e.contains("v3 is no longer signed"), "{e}");
+    assert!(e.contains("ADR-0026"), "{e}");
 }
 
 #[test]
 fn any_other_bundle_schema_stops_the_controller_naming_the_variable() {
-    for bad in ["", "V4", "4", "v5", "bundle/v4"] {
-        let e = bundle_schema(Some(bad)).unwrap_err().to_string();
+    for bad in ["", "V4", "4", "v5", "bundle/v4", " v3 "] {
+        let e = removed_bundle_schema(Some(bad)).unwrap_err().to_string();
         assert!(e.contains(ENV_BUNDLE_SCHEMA), "{bad:?}: {e}");
+        assert!(e.contains("removed"), "{bad:?}: {e}");
     }
 }

@@ -76,11 +76,6 @@ spec:
             # policy sooner; longer gives the signer more time to be down before bundles expire.
             - name: NOTAIO_BUNDLE_LIFETIME_SECONDS
               value: "900"
-            # The bundle schema emitted, v4 (the default) or v3 (ADR-0026); anything else stops
-            # the controller. Set v3 only to roll back for a consumer that cannot read v4 yet:
-            # the bundle version keeps climbing either way. The next release removes v3.
-            # - name: NOTAIO_BUNDLE_SCHEMA
-            #   value: v3
             # Audience definitions (ADR-0020) are off while this is unset: SandboxAudience is not
             # reconciled and policies are checked as before. Set it to the platform audience
             # namespace, the same name the consumers are configured with, to turn them on; the

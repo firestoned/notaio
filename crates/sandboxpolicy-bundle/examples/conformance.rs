@@ -1,11 +1,10 @@
 // Copyright (c) 2026 Erick Bourgeois, notaio
 // SPDX-License-Identifier: Apache-2.0
 //! Writes the conformance kit (roadmap 00, phase 0) into a directory: `vectors.json`, signed
-//! bundles of schema v3 and v4 with the verdict each consumer must reach, and
-//! `bundle-v4.schema.json`, the v4 payload's JSON Schema; and the same for audience bundles
-//! (ADR-0020), `audience-vectors.json` and `audience-bundle-v1.schema.json`. The v3 payload's
-//! schema, `bundle-v3.schema.json`, is frozen as checked in (ADR-0026 decision 8): the payload type
-//! now models both schemas, so it is not generated again.
+//! bundles of schema v4 with the verdict each consumer must reach, and `bundle-v4.schema.json`,
+//! the v4 payload's JSON Schema; and the same for audience bundles (ADR-0020),
+//! `audience-vectors.json` and `audience-bundle-v1.schema.json`. v4 is the only bundle schema
+//! since release N+2 (ADR-0026 decision 9); `v3-refused` shows a v3 bundle refused.
 //!
 //! ```sh
 //! make conformance          # writes crates/sandboxpolicy-bundle/conformance/
@@ -29,7 +28,7 @@ use sandboxpolicy_bundle::{
     sign_audience_bundle, sign_bundle, AudienceBundleContent, AudienceBundlePayload, AudienceRef,
     BundleContent, BundleMeta, BundlePayload, BundleTool, Ed25519Signer, Envelope, IncludeRef,
     PolicyRef, ProfileRef, Signature, Signer as _, Subjects, AUDIENCE_SCHEMA, AUDIENCE_SCHEMA_V2,
-    MAX_BUNDLE_LIFETIME_SECONDS, PAYLOAD_TYPE_V3, PAYLOAD_TYPE_V4, SCHEMA, SCHEMA_V4,
+    MAX_BUNDLE_LIFETIME_SECONDS, PAYLOAD_TYPE, SCHEMA,
 };
 use sandboxpolicy_types::{
     Access, AudienceCredential, AudienceDefinition, AudienceGrant, AudienceRole, Backend, Budgets,
@@ -46,6 +45,12 @@ const UNTRUSTED_SEED: [u8; 32] = [0x22; 32];
 const NAMESPACE: &str = "conformance";
 const NAME: &str = "agent";
 const UID: &str = "00000000-0000-4000-8000-000000000001";
+/// The policy's one group (ADR-0024).
+const GROUP: &str = "00000000-0000-0000-0000-00000000000a";
+/// Schema v3's payload type and schema (ADR-0013), which this crate no longer has: only for the
+/// vectors that show v3 refused.
+const PAYLOAD_TYPE_V3: &str = "application/vnd.firestoned.sandboxpolicy.bundle.v3+json";
+const SCHEMA_V3: &str = "sandbox.firestoned.io/bundle/v3";
 
 fn at(h: u32, m: u32) -> Timestamp {
     format!("2026-01-01T{h:02}:{m:02}:00Z")
@@ -93,20 +98,18 @@ fn content(uid: &str) -> BundleContent {
             max_wall_clock_seconds: 14_400,
             max_egress_bytes: 10_485_760,
         },
-        subjects: None,
+        subjects: Subjects {
+            groups: vec![GROUP.into()],
+        },
         includes: vec![],
         resources: None,
         sources: None,
     }
 }
 
-/// The same policy as a composite in schema v4 (ADR-0026): its groups, one include, and a tool the
-/// include supplied.
-fn content_v4(uid: &str) -> BundleContent {
+/// The same policy as a composite (ADR-0023): one include, and a tool the include supplied.
+fn content_composite(uid: &str) -> BundleContent {
     let mut c = content(uid);
-    c.subjects = Some(Subjects {
-        groups: vec!["00000000-0000-0000-0000-00000000000a".into()],
-    });
     c.includes = vec![IncludeRef {
         name: "agent-tools".into(),
         uid: "00000000-0000-4000-8000-000000000003".into(),
@@ -122,15 +125,15 @@ fn content_v4(uid: &str) -> BundleContent {
     c
 }
 
-/// Version 3 of the composite at 11:00, valid until 13:00, in schema v4.
-fn payload_v4() -> Result<BundlePayload, String> {
-    BundlePayload::new_v4(
+/// Version 3 of the composite at 11:00, valid until 13:00.
+fn payload_composite() -> Result<BundlePayload, String> {
+    BundlePayload::new(
         BundleMeta {
             version: 3,
             issued_at: at(11, 0),
             not_after: at(13, 0),
         },
-        content_v4(UID),
+        content_composite(UID),
     )
     .map_err(|e| e.to_string())
 }
@@ -238,18 +241,30 @@ fn digest_of(v: &Value) -> Result<String, String> {
     Ok(format!("sha256:{hex}"))
 }
 
-/// The v4 vectors (ADR-0026 decision 8). The vectors before them stay v3 until v3 is dropped.
-fn v4_vectors(v3_good: &BundlePayload) -> Result<Vec<Vector>, String> {
-    let good = payload_v4()?;
-    let env = sign(&good, TRUSTED_SEED)?;
-    let v4 = to_json(&good)?;
-    let mut v3_with_member = to_json(v3_good)?;
-    v3_with_member["content"]["subjects"] =
-        json!({ "groups": ["00000000-0000-0000-0000-00000000000a"] });
+/// `good` as schema v3 wrote it (ADR-0013): no `subjects`, the v3 schema string, the digest of
+/// that content. What a producer still on v3 would sign.
+fn as_v3(good: &BundlePayload) -> Result<Value, String> {
+    let mut v3 = to_json(good)?;
+    if let Some(c) = v3["content"].as_object_mut() {
+        c.remove("subjects");
+    }
+    v3["schema"] = json!(SCHEMA_V3);
+    v3["contentDigest"] = json!(digest_of(&v3["content"])?);
+    Ok(v3)
+}
+
+/// The vectors of ADR-0026: a composite accepted, the members v4 requires and refuses, and v3
+/// refused since release N+2 (decision 9).
+fn v4_vectors(good: &BundlePayload) -> Result<Vec<Vector>, String> {
+    let composite = payload_composite()?;
+    let env = sign(&composite, TRUSTED_SEED)?;
+    let v4 = to_json(&composite)?;
+    let v3 = as_v3(good)?;
     let mut no_subjects = v4.clone();
     if let Some(c) = no_subjects["content"].as_object_mut() {
         c.remove("subjects");
     }
+    no_subjects["contentDigest"] = json!(digest_of(&no_subjects["content"])?);
     let mut null_member = v4.clone();
     null_member["content"]["resources"] = Value::Null;
     let mut unmodelled = v4.clone();
@@ -257,34 +272,28 @@ fn v4_vectors(v3_good: &BundlePayload) -> Result<Vec<Vector>, String> {
     unmodelled["contentDigest"] = json!(digest_of(&unmodelled["content"])?);
     #[rustfmt::skip]
     let vectors = vec![
-        accepted("v4-accepted", "A v4 bundle of a composite (subjects, an include, a tool it supplied): accepted (ADR-0026).",
+        accepted("v4-accepted", "A bundle of a composite (subjects, an include, a tool it supplied): accepted (ADR-0026).",
             None, &env, entry(UID, 3, at(11, 0))),
-        refused("v4-refused-under-v3-type", "A v4 payload under the v3 payload type: the pair does not match, refused.",
-            at(12, 0), None, forge_payload(PAYLOAD_TYPE_V3, &good)?, "Schema"),
+        refused("v3-refused", "A validly signed v3 bundle, under the v3 payload type: refused by its payload type, since v4 is the only schema (ADR-0026 decision 9).",
+            at(12, 0), None, forge_json(PAYLOAD_TYPE_V3, &v3)?, "PayloadType"),
         refused("v4-refused-v3-under-v4-type", "A v3 payload under the v4 payload type: the pair does not match, refused.",
-            at(12, 0), None, forge_payload(PAYLOAD_TYPE_V4, v3_good)?, "Schema"),
-        refused("v4-refused-v3-with-v4-member", "A v3 payload carrying subjects: v3 is never read as v4, refused.",
-            at(12, 0), None, forge_json(PAYLOAD_TYPE_V3, &v3_with_member)?, "Schema"),
-        refused("v4-refused-without-subjects", "A v4 payload without subjects, which v4 always carries: refused.",
-            at(12, 0), None, forge_json(PAYLOAD_TYPE_V4, &no_subjects)?, "Malformed"),
+            at(12, 0), None, forge_json(PAYLOAD_TYPE, &v3)?, "Schema"),
+        refused("v4-refused-without-subjects", "A v4 payload without subjects, which v4 always carries, digested without them: refused.",
+            at(12, 0), None, forge_json(PAYLOAD_TYPE, &no_subjects)?, "Malformed"),
         refused("v4-refused-null-member", "A v4 payload with resources written null: only absent is canonical, so the digest of the content as signed does not match.",
-            at(12, 0), None, forge_json(PAYLOAD_TYPE_V4, &null_member)?, "DigestMismatch"),
+            at(12, 0), None, forge_json(PAYLOAD_TYPE, &null_member)?, "DigestMismatch"),
         refused("v4-refused-unmodelled-member", "A v4 payload with a member v4 does not have, digested with it: refused rather than read without it.",
-            at(12, 0), None, forge_json(PAYLOAD_TYPE_V4, &unmodelled)?, "Malformed"),
+            at(12, 0), None, forge_json(PAYLOAD_TYPE, &unmodelled)?, "Malformed"),
     ];
     Ok(vectors)
 }
 
-/// The v4 payload's JSON Schema: the payload type's, with `subjects` required and the schema
-/// pinned, since the type models v3 as well (ADR-0026 decision 8).
+/// The payload's JSON Schema: the payload type's, with the schema string pinned to v4. `subjects`
+/// is required by the type itself (ADR-0026 decision 9).
 fn v4_schema() -> Result<Value, String> {
     let mut schema =
         serde_json::to_value(schemars::schema_for!(BundlePayload)).map_err(|e| e.to_string())?;
-    schema["properties"]["schema"]["const"] = json!(SCHEMA_V4);
-    let required = schema["$defs"]["BundleContent"]["required"]
-        .as_array_mut()
-        .ok_or("BundleContent has no required list")?;
-    required.push(json!("subjects"));
+    schema["properties"]["schema"]["const"] = json!(SCHEMA);
     Ok(schema)
 }
 
@@ -383,8 +392,8 @@ fn suite() -> Result<Suite, String> {
             at(12, 0), None, sign(&payload(UID, 3, at(12, 5))?, TRUSTED_SEED)?, "NotYetValid"),
         refused("refused-digest-mismatch", "Validly signed, but contentDigest is not the digest of the content: refused.",
             at(12, 0), None, sign(&digest, TRUSTED_SEED)?, "DigestMismatch"),
-        refused("refused-old-schema", "Validly signed, but schema v2: refused, never read as v3.",
-            at(12, 0), None, forge_payload(PAYLOAD_TYPE_V3, &old_schema)?, "Schema"),
+        refused("refused-old-schema", "Validly signed, but schema v2 under the v4 payload type: refused, never read as v4.",
+            at(12, 0), None, forge_payload(PAYLOAD_TYPE, &old_schema)?, "Schema"),
         refused("refused-payload-type", "The envelope's payload type is v2: refused before anything else is read.",
             at(12, 0), None, payload_type, "PayloadType"),
         refused("refused-malformed", "The payload is not base64: refused.",

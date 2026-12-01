@@ -6,12 +6,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::{BundleError, BundlePayload};
 
-/// The payload type of a v3 bundle (ADR-0013).
-pub const PAYLOAD_TYPE_V3: &str = "application/vnd.firestoned.sandboxpolicy.bundle.v3+json";
 /// The payload type of a v4 bundle (ADR-0026).
 pub const PAYLOAD_TYPE_V4: &str = "application/vnd.firestoned.sandboxpolicy.bundle.v4+json";
-/// The payload type that pairs with [`crate::SCHEMA`], the schema `BundlePayload::new` writes.
-pub const PAYLOAD_TYPE: &str = PAYLOAD_TYPE_V3;
+/// The payload type that pairs with [`crate::SCHEMA`]: v4, the only one [`crate::verify_bundle`]
+/// accepts (ADR-0026 decision 9).
+pub const PAYLOAD_TYPE: &str = PAYLOAD_TYPE_V4;
 
 /// DSSE envelope, https://github.com/secure-systems-lab/dsse
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

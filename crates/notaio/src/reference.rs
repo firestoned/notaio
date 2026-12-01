@@ -491,12 +491,8 @@ pub fn environment_variables() -> Vec<(&'static str, String, &'static str)> {
         ),
         (
             cli::ENV_BUNDLE_SCHEMA,
-            match cli::DEFAULT_BUNDLE_SCHEMA {
-                sandboxpolicy_bundle::SchemaVersion::V3 => "v3",
-                sandboxpolicy_bundle::SchemaVersion::V4 => "v4",
-            }
-            .to_string(),
-            "The bundle schema the controller emits, `v4` or `v3` (anything else stops the controller). `v3` is the rollback, for a consumer that cannot read v4 yet; the version keeps climbing either way. Removed in the release that drops v3 (ADR-0026).",
+            "unset".to_string(),
+            "Removed with bundle schema v3 (ADR-0026): the controller signs v4 only. Leave it unset. `v4` still starts, with a warning to delete it; any other value, `v3` included, stops the controller, so an operator relying on the v3 rollback never silently gets v4.",
         ),
         (
             cli::ENV_HTTP_ADDR,
@@ -593,7 +589,7 @@ fn conformance() -> String {
         "Signed bundles, each with the verdict every consumer must reach: mediatore, mediatore-guest \
 and the gateway test against these files, which notaio's own verifier passes in CI. They live in \
 `crates/sandboxpolicy-bundle/conformance/` (`vectors.json`, and the payload's JSON Schema, \
-`bundle-v3.schema.json` frozen and `bundle-v4.schema.json` generated) and in \
+`bundle-v4.schema.json`) and in \
 `sandboxpolicy_bundle::conformance`. How to use them is in \
 [Consume a Bundle](../guides/consume-a-bundle.md).",
     );
@@ -602,8 +598,8 @@ and the gateway test against these files, which notaio's own verifier passes in 
     };
     let _ = writeln!(
         out,
-        "\nBundle schema `{}`, and `sandbox.firestoned.io/bundle/v4` for the vectors named `v4-...` \
-(ADR-0026): a consumer that reads both reaches every verdict. Trusted key, for these vectors only: \
+        "\nBundle schema `{}`, the only one since v3 was removed ([ADR-0026](../adr/0026-bundle-schema-v4-and-its-rollout.md)); \
+`v3-refused` is a validly signed v3 bundle, refused by its payload type. Trusted key, for these vectors only: \
 `{}`. Every vector concerns the policy `{}/{}`; its floor is the consumer's floor for that policy \
 before the envelope.\n",
         suite.bundle_schema,

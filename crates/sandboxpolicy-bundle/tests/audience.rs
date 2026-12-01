@@ -105,7 +105,7 @@ fn policy_payload() -> BundlePayload {
                 max_wall_clock_seconds: 1,
                 max_egress_bytes: 1,
             },
-            subjects: None,
+            subjects: Subjects { groups: vec![] },
             includes: vec![],
             resources: None,
             sources: None,
