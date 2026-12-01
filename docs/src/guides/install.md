@@ -204,5 +204,13 @@ ConfigMap's annotation.
     happen before the upgrade: every audience is signed exactly as before until its author adds
     the digest, which moves that audience's version once. A `caRef` without it gets an `L038`
     warning and keeps being published, but a consumer that serves CAs (mediatore's ADR-0084)
-    routes it only once the digest is there. From the release after v0.10.0 the warning is in the audience's
+    routes it only once the digest is there. From v0.11.0 the warning is in the audience's
     `Valid` condition message; before that, only `notaio lint` shows it.
+
+!!! note "A pull-only registry is outside K5.3 (ADR-0028)"
+    From v0.11.0 `L005` does not count a grant of a `role: registry` audience with
+    `credential.backend: none` against K5.3, so a `hardened` or `standard` policy can grant its one
+    audience and the mirror its image comes from. Only the count changes, and only where the
+    audience definitions are read (`NOTAIO_AUDIENCE_PLATFORM_NAMESPACE` set): no bundle, schema or
+    version moves on the upgrade. Pin `notaio lint` in CI to the same release, or it still reports
+    `L005` on such a policy.

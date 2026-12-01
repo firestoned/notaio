@@ -2,6 +2,26 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-01 20:30] - Release prep for v0.11.0
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `Cargo.toml`, `Cargo.lock`: workspace version 0.11.0.
+- `docs/src/guides/consume-a-bundle.md`: the pin example at `v0.11.0`.
+- `docs/src/guides/install.md`: the L038 warning in `Valid` from v0.11.0; a note on ADR-0028.
+
+### Why
+v0.11.0 ships ADR-0028 (a pull-only registry outside K5.3) and lint warnings in the `Valid`
+condition. The bundle crate and every schema are unchanged; `lint_policy` in `sandboxpolicy-core`
+gains an argument, so the minor version moves.
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [x] Requires cluster rollout (CRDs, profiles or controller)
+- [ ] Config or examples change only
+- [ ] Documentation only
+
 ## [2026-12-01 20:00] - A pull-only registry is outside K5.3's audience set (ADR-0028)
 
 **Author:** Erick Bourgeois
