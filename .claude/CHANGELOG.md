@@ -2,6 +2,27 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-01 18:00] - Retry release-asset downloads in the Makefile
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `Makefile`: a `CURL` variable (`curl -sSLf --retry 3 --retry-all-errors --retry-delay 2`) used
+  by every download of a pinned release asset: cert-manager (`kind-cert-manager`), kind, Grype
+  and vexctl. `kind-cert-manager` now says the download failed instead of reporting a checksum
+  mismatch on a file that was never written.
+
+### Why
+GitHub's release CDN answered HTTP 618 twice on 2026-12-01, once on the build host and once in
+the `compose` e2e job of PR #135, failing a suite before it ran. A retry rides out a transient
+failure; the pinned checksum each caller verifies still decides whether the bytes are used.
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [ ] Requires cluster rollout (CRDs, profiles or controller)
+- [ ] Config or examples change only
+- [ ] Documentation only
+
 ## [2026-12-01 11:00] - Release prep for v0.10.0
 
 **Author:** Erick Bourgeois
