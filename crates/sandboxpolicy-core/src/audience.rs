@@ -80,8 +80,8 @@ impl<'a> AudienceCatalog<'a> {
     /// # Errors
     /// The `L027` message: no definition is visible, or the only one is another namespace's team
     /// audience (decision 3).
-    /// The grants among `grants` whose definition is a registry with no credential: outside
-    /// K5.3's audience set (ADR-0028). A grant that does not resolve is not among them, so it
+    /// The grants among `grants` whose definition is a registry: outside K5.3's audience set,
+    /// with or without a credential (ADR-0028). A grant that does not resolve is not among them, so it
     /// counts.
     pub fn pull_only_registries(
         &self,
@@ -702,8 +702,10 @@ fn not_canonical(
 #[path = "audience_tests.rs"]
 mod audience_tests;
 
-/// A registry the sandbox can neither call nor hold a credential for (ADR-0028): `role: registry`
-/// and `backend: none`.
+/// A registry the workload can neither call nor hold a credential for (ADR-0028): any
+/// `role: registry` definition. Its routes are served to the image puller alone and its
+/// credential, if it has one, is placed for the puller (mediatore ADR-0043, ADR-0063), so a team's
+/// private registry with a pull secret is as far from the workload as an anonymous mirror.
 pub fn is_pull_only_registry(def: &AudienceDefinition) -> bool {
-    def.role == AudienceRole::Registry && def.credential.backend == Backend::None
+    def.role == AudienceRole::Registry
 }

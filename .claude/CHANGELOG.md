@@ -2,6 +2,51 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-02 13:50] - Release prep for v0.11.1
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `Cargo.toml`, `Cargo.lock`: workspace version 0.11.1.
+- `docs/src/guides/consume-a-bundle.md`: the pin example at `v0.11.1`.
+
+### Why
+v0.11.1 carries ADR-0028 as amended: every registry audience, with or without a credential, is
+outside K5.3. No CRD, bundle or schema change; `lint_policy`'s signature is the one v0.11.0 has.
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [x] Requires cluster rollout (CRDs, profiles or controller)
+- [ ] Config or examples change only
+- [ ] Documentation only
+
+## [2026-12-02 13:40] - Any registry audience is outside K5.3 (ADR-0028 amended)
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `L005` leaves out of the K5.3 count every grant whose definition is `role: registry`, with or
+  without a credential (`is_pull_only_registry` in `crates/sandboxpolicy-core/src/audience.rs`).
+  v0.11.0 left out only `credential.backend: none`, so a team's private registry with its pull
+  secret still used up the one audience `hardened` and `standard` allow.
+- ADR-0028 amended (decision 1, the consequences and the threat table); `docs/architecture.md`,
+  `docs/threat-model-mapping.md`, the install and policy guides name the rule from v0.11.1.
+
+### Tests
+- `crates/sandboxpolicy-core/tests/evaluate.rs`: a registry is not counted, anonymous, with a
+  credential, or a team's own; an API audience and any grant without a catalog still are.
+
+### Why
+A registry's credential is the image puller's, never the workload's: mediatore serves a registry's
+routes to the puller alone and places its credential at the gateway or in the claim's proxy
+(mediatore ADR-0043, ADR-0063). The count was meant to say so from v0.11.0 and did not.
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [x] Requires cluster rollout (CRDs, profiles or controller)
+- [ ] Config or examples change only
+- [ ] Documentation only
+
 ## [2026-12-02 09:20] - Documentation site: no page status icons, an ink and seal theme, a logo
 
 **Author:** Erick Bourgeois

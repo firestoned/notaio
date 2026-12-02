@@ -203,10 +203,11 @@ ConfigMap's annotation.
     routes it only once the digest is there. From v0.11.0 the warning is in the audience's
     `Valid` condition message; before that, only `notaio lint` shows it.
 
-!!! note "A pull-only registry is outside K5.3 (ADR-0028)"
-    From v0.11.0 `L005` does not count a grant of a `role: registry` audience with
-    `credential.backend: none` against K5.3, so a `hardened` or `standard` policy can grant its one
-    audience and the mirror its image comes from. Only the count changes, and only where the
-    audience definitions are read (`NOTAIO_AUDIENCE_PLATFORM_NAMESPACE` set): no bundle, schema or
-    version moves on the upgrade. Pin `notaio lint` in CI to the same release, or it still reports
-    `L005` on such a policy.
+!!! note "A registry audience is outside K5.3 (ADR-0028)"
+    From v0.11.1 `L005` does not count a grant of a `role: registry` audience against K5.3, with or
+    without a credential, so a `hardened` or `standard` policy can grant its one audience and the
+    registry its image comes from: a shared mirror, or a team's private registry with its pull
+    secret. v0.11.0 left out only a registry with no credential (`credential.backend: none`). Only
+    the count changes, and only where the audience definitions are read
+    (`NOTAIO_AUDIENCE_PLATFORM_NAMESPACE` set): no bundle, schema or version moves on the upgrade.
+    Pin `notaio lint` in CI to the same release, or it still reports `L005` on such a policy.

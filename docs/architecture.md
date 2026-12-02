@@ -223,7 +223,7 @@ checked exactly as before.
    checked (L017, L018): each audience's endpoints are reached brokered, so any K4.1 step allows
    them, and an endpoint is reachable one way only
    ([ADR-0013](adr/0013-bundle-v3-routes-and-v1alpha2.md)). L005 counts every audience grant
-   against K5.3 but a pull-only registry (`role: registry`, no credential), read from the audience
+   against K5.3 but a registry (`role: registry`, served to the image puller alone), read from the audience
    definitions when they are on ([ADR-0028](adr/0028-a-pull-only-registry-is-outside-the-audience-set.md)).
 4. The content is compiled with every list sorted, digested, and versioned: the version moves only
    when the digest moves.
