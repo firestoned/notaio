@@ -1330,9 +1330,10 @@ fn a_policy_without_warnings_keeps_its_valid_message() {
     assert_eq!(valid.message, "policy passes every lint rule");
 }
 
-// ADR-0028: a registry audience with no credential is outside K5.3's audience set.
+// ADR-0028: a registry audience is outside K5.3's audience set, whatever its credential.
 
-/// A pull-only mirror: `role: registry`, no credential, reading the registry API alone (L037).
+/// A registry audience: `role: registry`, reading the registry API alone (L037), with or without a
+/// credential.
 fn mirror_definition(backend: Backend) -> SandboxAudience {
     let mut d = definition_of("mirror", PLATFORM_NS, "mirror.internal.example:443");
     let def = &mut d.spec.definition;
@@ -1386,12 +1387,26 @@ fn a_pull_only_registry_is_not_counted_against_k53() {
     assert_eq!(names, ["internal-git", "mirror"]);
 }
 
+/// A private registry needs a pull credential. mediatore places it for the image puller alone
+/// (its ADR-0043 and ADR-0063); the workload can neither call the registry nor hold the token.
 #[test]
-fn a_registry_with_a_credential_still_counts_against_k53() {
+fn a_registry_with_a_credential_is_not_counted_against_k53_either() {
     let (po, git) = one_api_audience_and_the_mirror();
     let o = run_with_audiences(&po, &[git, mirror_definition(Backend::Secret)]);
-    assert!(has_code(&o, "L005"), "{:?}", o.findings);
-    assert!(o.bundle.is_none());
+    assert!(!has_code(&o, "L005"), "{:?}", o.findings);
+    assert!(o.bundle.is_some(), "{:?}", o.findings);
+}
+
+/// A team that builds its sandbox harness in its own private registry defines it in its own
+/// namespace, with its own pull secret (ADR-0020 team audience).
+#[test]
+fn a_teams_private_registry_is_not_counted_against_k53() {
+    let (po, git) = one_api_audience_and_the_mirror();
+    let mut team = mirror_definition(Backend::Secret);
+    team.metadata.namespace = Some("sandboxes".into());
+    let o = run_with_audiences(&po, &[git, team]);
+    assert!(!has_code(&o, "L005"), "{:?}", o.findings);
+    assert!(o.bundle.is_some(), "{:?}", o.findings);
 }
 
 #[test]
