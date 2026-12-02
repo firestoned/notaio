@@ -2,6 +2,24 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-02 13:50] - Release prep for v0.11.1
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `Cargo.toml`, `Cargo.lock`: workspace version 0.11.1.
+- `docs/src/guides/consume-a-bundle.md`: the pin example at `v0.11.1`.
+
+### Why
+v0.11.1 carries ADR-0028 as amended: every registry audience, with or without a credential, is
+outside K5.3. No CRD, bundle or schema change; `lint_policy`'s signature is the one v0.11.0 has.
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [x] Requires cluster rollout (CRDs, profiles or controller)
+- [ ] Config or examples change only
+- [ ] Documentation only
+
 ## [2026-12-02 13:40] - Any registry audience is outside K5.3 (ADR-0028 amended)
 
 **Author:** Erick Bourgeois
