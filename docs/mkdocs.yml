@@ -20,7 +20,10 @@ copyright: Copyright &copy; 2026 Erick Bourgeois
 theme:
   name: material
   language: en
-  # primary and accent are "custom": the palette lives in stylesheets/extra.css.
+  # Ink, paper and a wax seal: notaio is a notary. primary and accent are "custom": the palette
+  # lives in stylesheets/extra.css.
+  logo: assets/logo.svg
+  favicon: assets/favicon.svg
   palette:
     - scheme: default
       primary: custom
@@ -34,9 +37,10 @@ theme:
       toggle:
         icon: material/brightness-4
         name: Switch to light mode
+  # Headings are set in Source Serif 4 (stylesheets/extra.css).
   font:
-    text: Roboto
-    code: Roboto Mono
+    text: Inter
+    code: JetBrains Mono
   features:
     - navigation.instant
     - navigation.instant.progress
@@ -124,12 +128,6 @@ extra_javascript:
   - javascripts/mermaid-init.js
 
 extra:
-  # Page status, shown in the navigation (front matter `status:` on each page): what a page
-  # describes is built, partly built, or planned. Icons in stylesheets/extra.css.
-  status:
-    implemented: Implemented
-    partial: Partly implemented
-    planned: Planned
   social:
     - icon: fontawesome/brands/github
       link: https://github.com/firestoned/notaio

@@ -1,7 +1,3 @@
----
-status: implemented
----
-
 # Set up platform audiences
 
 For the platform team. Turning on audience definitions moves each audience's definition out of the

@@ -1,7 +1,3 @@
----
-status: implemented
----
-
 # SandboxAudience
 
 A **SandboxAudience** is the definition of one audience: how the consumer obtains its credential,

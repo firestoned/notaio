@@ -1,7 +1,3 @@
----
-status: partial
----
-
 # Consume a bundle
 
 --8<-- "snippets/status-consumers.md"

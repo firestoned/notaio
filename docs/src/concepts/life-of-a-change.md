@@ -1,7 +1,3 @@
----
-status: partial
----
-
 # The life of a change
 
 --8<-- "snippets/status-consumers.md"
