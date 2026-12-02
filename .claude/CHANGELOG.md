@@ -2,6 +2,60 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-01 20:30] - Release prep for v0.11.0
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `Cargo.toml`, `Cargo.lock`: workspace version 0.11.0.
+- `docs/src/guides/consume-a-bundle.md`: the pin example at `v0.11.0`.
+- `docs/src/guides/install.md`: the L038 warning in `Valid` from v0.11.0; a note on ADR-0028.
+
+### Why
+v0.11.0 ships ADR-0028 (a pull-only registry outside K5.3) and lint warnings in the `Valid`
+condition. The bundle crate and every schema are unchanged; `lint_policy` in `sandboxpolicy-core`
+gains an argument, so the minor version moves.
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [x] Requires cluster rollout (CRDs, profiles or controller)
+- [ ] Config or examples change only
+- [ ] Documentation only
+
+## [2026-12-01 20:00] - A pull-only registry is outside K5.3's audience set (ADR-0028)
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `L005` leaves a grant out of the K5.3 count when its definition is `role: registry` with
+  `credential.backend: none` (`AudienceCatalog::pull_only_registries`, `is_pull_only_registry` in
+  `crates/sandboxpolicy-core/src/audience.rs`; `lint_policy` takes the set). Without the audience
+  catalog every grant counts, as before. A policy on `hardened` or `standard` can grant its one
+  audience and the mirror its image comes from, without a K5.3 knob grant.
+- `lint_policy` (`sandboxpolicy-core`) gains a fourth argument, the uncounted grant names.
+
+### Added
+- ADR-0028; the threat model mapping's K5.3 row; a line in the policy guide.
+
+### Tests
+- `crates/sandboxpolicy-core/tests/evaluate.rs`: a pull-only registry is not counted; a registry
+  with a credential, an API audience and any grant without a catalog still are.
+
+### Why
+Every claim on a cluster whose images come through a mirror pulls through a registry audience,
+which each policy must grant to be conformant (mediatore `P001`). Counted under K5.3, that grant
+used up the one audience `hardened` and `standard` allow, for a host the workload can never call
+and holds no credential for (ADR-0028). The threat model mapping's pass is bumped to ADR-0028.
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [x] Requires cluster rollout (CRDs, profiles or controller)
+- [ ] Config or examples change only
+- [ ] Documentation only
+
+`lint_policy` gains an argument (a library API change in `sandboxpolicy-core`, which consumers do
+not link). No bundle, schema or version moves: a policy that lints clean today is unchanged.
+
 ## [2026-12-01 19:00] - Lint warnings in the Valid condition
 
 **Author:** Erick Bourgeois
