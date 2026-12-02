@@ -1,7 +1,3 @@
----
-status: implemented
----
-
 # Install notaio
 
 This installs a release into a cluster: the five CRDs, the controller, its RBAC and

@@ -1,7 +1,3 @@
----
-status: partial
----
-
 # Concepts
 
 --8<-- "snippets/status-consumers.md"

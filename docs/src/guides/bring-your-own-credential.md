@@ -1,7 +1,3 @@
----
-status: implemented
----
-
 # Bring your own credential
 
 For a team that wants its sandboxes to use a credential the team already owns: a service account

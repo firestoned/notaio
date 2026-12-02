@@ -1,7 +1,3 @@
----
-status: partial
----
-
 # Security
 
 --8<-- "snippets/status-consumers.md"

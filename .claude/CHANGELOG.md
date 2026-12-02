@@ -2,6 +2,37 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-02 09:20] - Documentation site: no page status icons, an ink and seal theme, a logo
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `docs/mkdocs.yml`: the `extra.status` block removed; `logo` and `favicon`; Inter and JetBrains
+  Mono.
+- `docs/src/stylesheets/extra.css`: a notary palette (ink header, paper background, seal red
+  accent, ochre links in dark mode), Source Serif 4 headings, a seal rule under each page title;
+  the page status icons removed.
+- `docs/src/**/*.md`: the `status:` front matter removed from every page.
+- `crates/notaio/src/reference.rs`: generated reference pages no longer open with `status:` front
+  matter; `docs/src/reference/` regenerated.
+
+### Added
+- `docs/src/assets/logo.svg`, `docs/src/assets/favicon.svg`: a wax seal with a lowercase n.
+
+### Tests
+- `crates/notaio/src/reference_tests.rs`: every generated page opens with the generated notice and
+  has no `status:` line. `make docs` (strict) passes.
+
+### Why
+The status icons beside every navigation entry were noise, and the site had no brand of its own.
+notaio is the platform's notary, so the theme is ink, paper and a seal.
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [ ] Requires cluster rollout (CRDs, profiles or controller)
+- [ ] Config or examples change only
+- [x] Documentation only
+
 ## [2026-12-01 20:30] - Release prep for v0.11.0
 
 **Author:** Erick Bourgeois
