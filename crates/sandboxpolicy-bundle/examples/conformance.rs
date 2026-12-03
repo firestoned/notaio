@@ -32,9 +32,9 @@ use sandboxpolicy_bundle::{
     PAYLOAD_TYPE, SCHEMA,
 };
 use sandboxpolicy_types::{
-    Access, AudienceCredential, AudienceDefinition, AudienceGrant, AudienceRole, Backend, Budgets,
-    ConfigMapKeyRef, CredentialFormat, CredentialSource, EndpointRule, KnobId, Lease, Placement,
-    SecretRef, Step, ToolRef,
+    Access, AudienceCredential, AudienceDefinition, AudienceGrant, AudienceRole, AudienceTraps,
+    Backend, Budgets, ConfigMapKeyRef, CredentialFormat, CredentialSource, EndpointRule, KnobId,
+    Lease, Placement, SecretRef, Step, ToolRef,
 };
 use serde_json::{json, Value};
 
@@ -578,6 +578,15 @@ fn audience_suite() -> Result<AudienceSuite, String> {
         .with_ca_sha256(Some(CA_SHA256.to_uppercase()));
     let ca_without_ref = good.clone().with_ca_sha256(Some(CA_SHA256.into()));
 
+    // ADR-0029: the tripwire mark signed beside the content. The schema and the content digest do
+    // not change; a mark on a registry is refused, and a mark added after signing breaks the
+    // signature.
+    let traps_skip = good.clone().with_traps(AudienceTraps::SKIP_BODY);
+    let traps_on_registry = registry_good.clone().with_traps(AudienceTraps::SKIP_BODY);
+    let mut traps_tampered = sign_audience(&good, TRUSTED_SEED)?;
+    traps_tampered.payload =
+        STANDARD.encode(serde_json::to_vec(&traps_skip).map_err(|e| e.to_string())?);
+
     let vectors = vec![
         accepted("accepted-registry-v2", "A registry audience (role: registry) under audience-bundle/v2: accepted and becomes the floor.",
             None, &sign_audience(&registry_good, TRUSTED_SEED)?, entry(uid, 3, at(11, 0))),
@@ -593,6 +602,12 @@ fn audience_suite() -> Result<AudienceSuite, String> {
             at(12, 0), None, sign_audience(&ca_malformed, TRUSTED_SEED)?, "Malformed"),
         refused("refused-ca-sha256-without-ca-ref", "Validly signed, a caSha256 on a definition without caRef: refused, it pins nothing (ADR-0027, decision 4).",
             at(12, 0), None, sign_audience(&ca_without_ref, TRUSTED_SEED)?, "Malformed"),
+        accepted("accepted-traps-body-skip", "traps: {body: skip} beside the content, under audience-bundle/v1: accepted and becomes the floor; the consumer does not match request bodies on this audience's routes (ADR-0029).",
+            None, &sign_audience(&traps_skip, TRUSTED_SEED)?, entry(uid, 3, at(11, 0))),
+        refused("refused-traps-body-skip-on-registry", "Validly signed, traps: {body: skip} on a registry definition: refused, a registry carries no conversation (ADR-0029, decision 5).",
+            at(12, 0), None, sign_audience(&traps_on_registry, TRUSTED_SEED)?, "Malformed"),
+        refused("refused-traps-body-tampered", "A bundle signed without traps, its payload replaced by the same one with traps: {body: skip}: refused, the mark is inside the signature (ADR-0029, decision 2).",
+            at(12, 0), None, traps_tampered, "NoValidSignature"),
         accepted("accepted-unknown-top-level-field", "A signed payload with a top-level field this suite does not define: accepted, unknown top-level fields are ignored (ADR-0027, decision 7).",
             None, &sign_audience_with_extra(&good, TRUSTED_SEED)?, entry(uid, 3, at(11, 0))),
         accepted("accepted-first-sight", "No floor yet: a valid audience bundle is accepted and becomes the floor.",
@@ -665,7 +680,7 @@ fn main() -> ExitCode {
         let schema = serde_json::to_string_pretty(&schema).map_err(|e| e.to_string())?;
         // One struct describes both schema strings; v2 differs by the `schema` value and by
         // `role: registry`, so the two files carry the same shape (ADR-0022, decision 3). Both
-        // carry the optional `caSha256` (ADR-0027, decision 2).
+        // carry the optional `caSha256` (ADR-0027, decision 2) and `traps` (ADR-0029, decision 2).
         std::fs::write(
             dir.join("audience-bundle-v1.schema.json"),
             format!("{schema}\n"),

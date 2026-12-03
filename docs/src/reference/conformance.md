@@ -34,7 +34,7 @@ Bundle schema `sandbox.firestoned.io/bundle/v4`, the only one since v3 was remov
 
 ## Audience bundles
 
-In `audience-vectors.json`, with `audience-bundle-v1.schema.json` and `audience-bundle-v2.schema.json`, through `conformance::audience_suite` and `run_audience` ([ADR-0020](../adr/0020-sandbox-audience.md)). Bundle schema `sandbox.firestoned.io/audience-bundle/v1`, the same trusted key. Every vector concerns the audience `conformance/artifactory`, its floor kept under the name `audience/artifactory`. A vector with a minimum version is verified with it before the floor. A consumer ignores a top-level payload field it does not know, such as `caSha256` ([ADR-0027](../adr/0027-a-signed-digest-for-the-ca-reference.md)).
+In `audience-vectors.json`, with `audience-bundle-v1.schema.json` and `audience-bundle-v2.schema.json`, through `conformance::audience_suite` and `run_audience` ([ADR-0020](../adr/0020-sandbox-audience.md)). Bundle schema `sandbox.firestoned.io/audience-bundle/v1`, the same trusted key. Every vector concerns the audience `conformance/artifactory`, its floor kept under the name `audience/artifactory`. A vector with a minimum version is verified with it before the floor. A consumer ignores a top-level payload field it does not know, such as `caSha256` ([ADR-0027](../adr/0027-a-signed-digest-for-the-ca-reference.md)) or `traps` ([ADR-0029](../adr/0029-a-signed-mark-that-skips-tripwire-body-checks.md)); a payload without `traps` reads as `body: match`.
 
 | Vector | Floor before | Verdict | What it checks |
 | --- | --- | --- | --- |
@@ -45,6 +45,9 @@ In `audience-vectors.json`, with `audience-bundle-v1.schema.json` and `audience-
 | `accepted-ca-unpinned` | none | accepted, v3 | A CA reference without caSha256, as signed before ADR-0027: accepted; the consumer treats the CA as not attested and serves no route for it. |
 | `refused-ca-sha256-malformed` | none | refused: `Malformed` | Validly signed, a caSha256 in uppercase hexadecimal: refused, it is 64 lowercase hexadecimal characters (ADR-0027, decision 4). |
 | `refused-ca-sha256-without-ca-ref` | none | refused: `Malformed` | Validly signed, a caSha256 on a definition without caRef: refused, it pins nothing (ADR-0027, decision 4). |
+| `accepted-traps-body-skip` | none | accepted, v3 | traps: {body: skip} beside the content, under audience-bundle/v1: accepted and becomes the floor; the consumer does not match request bodies on this audience's routes (ADR-0029). |
+| `refused-traps-body-skip-on-registry` | none | refused: `Malformed` | Validly signed, traps: {body: skip} on a registry definition: refused, a registry carries no conversation (ADR-0029, decision 5). |
+| `refused-traps-body-tampered` | none | refused: `NoValidSignature` | A bundle signed without traps, its payload replaced by the same one with traps: {body: skip}: refused, the mark is inside the signature (ADR-0029, decision 2). |
 | `accepted-unknown-top-level-field` | none | accepted, v3 | A signed payload with a top-level field this suite does not define: accepted, unknown top-level fields are ignored (ADR-0027, decision 7). |
 | `accepted-first-sight` | none | accepted, v3 | No floor yet: a valid audience bundle is accepted and becomes the floor. |
 | `accepted-same-version` | v3 of `0011` | accepted, v3 | The floor's own version again (a re-delivery): accepted, the floor unchanged. |

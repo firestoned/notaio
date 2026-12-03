@@ -160,6 +160,8 @@ The approved maximum exposure of the SandboxPolicy with the same name and namesp
 | `audiences[].endpoints` | array of string |  | The endpoints, `host:port`, at which the audience may be reached (ADR-0013). |
 | `audiences[].maxTtlSeconds` | integer | yes | The longest token lifetime, in seconds. |
 | `audiences[].name` | string | yes | The audience. |
+| `audiences[].traps` | object |  | Security's approval of the audience's tripwire mark (ADR-0029): `body: skip` lets a policy grant the audience when its definition skips body checks (lint L014). Unset means `match`: no skip is approved. |
+| `audiences[].traps.body` | string: `match`, `skip` |  | `match` (the default) or `skip`. |
 | `egressHosts` | array of string |  | `host:port`, as in `status.maxExposure.egressHosts`. |
 | `maxLeaseSeconds` | integer | yes | The longest lease, in seconds. |
 | `tools` | array of string |  | Tool names. |
@@ -205,6 +207,8 @@ The definition of one audience (ADR-0020). In the platform audience namespace it
 | `rules` | array of object |  | The widest any grant may be (L028). None means every method and path. |
 | `rules[].method` | string | yes | An HTTP method, or `*`. |
 | `rules[].path` | string | yes | A path glob starting with `/`. |
+| `traps` | object |  | How the consumer's tripwires treat this audience's routes. `body: skip` says the proxy does not match request bodies here (headers, path and query still are), for an audience that carries the agent's own conversation, such as a model API. Unset means `match`. Signed beside the definition. A policy that grants a `skip` audience publishes only if its ceiling approves `skip` for it (L014); a registry audience may not skip (L039). ADR-0029. |
+| `traps.body` | string: `match`, `skip` |  | `match` (the default) or `skip`. |
 
 ### `status`
 
@@ -213,6 +217,8 @@ The definition of one audience (ADR-0020). In the platform audience namespace it
 | `bundleCaSha256` | string |  | The `caSha256` the published bundle signs, if any. With the version and the content digest, it decides whether the next bundle needs a new version (ADR-0027, decision 6). |
 | `bundleDigest` | string |  | `sha256:<hex>` of the canonical bundle content. |
 | `bundleNotAfter` | string |  | When the published bundle stops being valid. |
+| `bundleTraps` | object |  | The tripwire mark the published bundle signs, left out for `match`. With the version, the content digest and `bundleCaSha256`, it decides whether the next bundle needs a new version (ADR-0029, decision 6). |
+| `bundleTraps.body` | string: `match`, `skip` |  | `match` (the default) or `skip`. |
 | `bundleVersion` | integer |  | Monotonic version of the definition. Bumps only when the content changes. |
 | `conditions` | array of object |  | `Ready` and `Valid`. |
 | `conditions[].lastTransitionTime` | string | yes | When the status last changed. |

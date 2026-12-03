@@ -64,6 +64,7 @@ fn audience(ns: &str, name: &str, d: AudienceDefinition) -> SandboxAudience {
         SandboxAudienceSpec {
             definition: d,
             ca_sha256: None,
+            traps: Default::default(),
         },
     );
     a.metadata.namespace = Some(ns.into());
@@ -737,6 +738,7 @@ fn ceiling(endpoints: &[&str], max_ttl: u32) -> ExposureCeilingSpec {
             max_ttl_seconds: max_ttl,
             endpoints: endpoints.iter().map(|e| e.to_string()).collect(),
             data_scope: None,
+            traps: Default::default(),
         }],
         egress_hosts: vec![],
         tools: vec![],
@@ -817,6 +819,24 @@ fn eval_ca<'a>(
     prev_digest: Option<&'a str>,
     prev_ca_sha256: Option<&'a str>,
 ) -> AudienceEvalOutput {
+    eval_signed(
+        a,
+        all,
+        prev_version,
+        prev_digest,
+        prev_ca_sha256,
+        AudienceTraps::default(),
+    )
+}
+
+fn eval_signed<'a>(
+    a: &'a SandboxAudience,
+    all: &'a [SandboxAudience],
+    prev_version: Option<u64>,
+    prev_digest: Option<&'a str>,
+    prev_ca_sha256: Option<&'a str>,
+    prev_traps: AudienceTraps,
+) -> AudienceEvalOutput {
     let cat = AudienceCatalog::new(PLATFORM, all);
     evaluate_audience(&AudienceEvalInput {
         now: now(),
@@ -825,6 +845,7 @@ fn eval_ca<'a>(
         prev_version,
         prev_digest,
         prev_ca_sha256,
+        prev_traps,
         prev_conditions: &[],
         bundle_lifetime: jiff::SignedDuration::from_mins(15),
     })
@@ -1127,4 +1148,170 @@ fn a_finding_keeps_the_last_signed_ca_digest_in_status() {
 #[test]
 fn l038_is_in_the_rules_table() {
     assert!(crate::lint::RULES.iter().any(|(c, _)| *c == "L038"));
+}
+
+// ADR-0029: the tripwire body mark, signed beside the content and approved by the ceiling.
+
+fn skipping(mut a: SandboxAudience) -> SandboxAudience {
+    a.spec.traps = AudienceTraps::SKIP_BODY;
+    a
+}
+
+fn l039(a: &SandboxAudience) -> Vec<Finding> {
+    let all = std::slice::from_ref(a);
+    lint_audience(a, &AudienceCatalog::new(PLATFORM, all))
+        .into_iter()
+        .filter(|f| f.code == "L039")
+        .collect()
+}
+
+#[test]
+fn a_skip_mark_on_an_api_audience_passes_l039() {
+    assert!(l039(&skipping(team("af", "af.example.com:443"))).is_empty());
+    assert!(l039(&skipping(platform("anthropic", "api.example.com:443"))).is_empty());
+}
+
+#[test]
+fn a_skip_mark_on_a_registry_is_an_l039_error_and_publishes_nothing() {
+    let a = skipping(registry("team-a", vec![rule("GET", "/v2/**")]));
+    let f = l039(&a);
+    assert_eq!(f.len(), 1);
+    assert_eq!(f[0].severity, Severity::Error);
+    assert_eq!(f[0].path, "spec.traps.body");
+    assert!(eval(&a, std::slice::from_ref(&a), None, None)
+        .bundle
+        .is_none());
+}
+
+#[test]
+fn a_match_mark_on_a_registry_passes_l039() {
+    assert!(l039(&registry("team-a", vec![rule("GET", "/v2/**")])).is_empty());
+}
+
+#[test]
+fn the_skip_mark_is_signed_beside_the_content() {
+    let plain = team("af", "af.example.com:443");
+    let marked = skipping(team("af", "af.example.com:443"));
+    let p = eval(&plain, std::slice::from_ref(&plain), None, None)
+        .bundle
+        .unwrap();
+    let m = eval(&marked, std::slice::from_ref(&marked), None, None)
+        .bundle
+        .unwrap();
+    assert_eq!(m.traps, AudienceTraps::SKIP_BODY);
+    assert!(p.traps.is_default());
+    assert_eq!(
+        p.content_digest, m.content_digest,
+        "the content is unchanged"
+    );
+    assert_eq!(p.schema, m.schema, "no new schema");
+}
+
+#[test]
+fn adding_or_removing_the_skip_mark_bumps_the_version() {
+    let plain = team("af", "af.example.com:443");
+    let first = eval(&plain, std::slice::from_ref(&plain), None, None);
+    let digest = first.status.bundle_digest.clone().unwrap();
+
+    let marked = skipping(team("af", "af.example.com:443"));
+    let o = eval(
+        &marked,
+        std::slice::from_ref(&marked),
+        Some(1),
+        Some(&digest),
+    );
+    assert_eq!(o.status.bundle_version, Some(2), "adding the mark");
+    assert_eq!(o.status.bundle_traps, AudienceTraps::SKIP_BODY);
+
+    let same = eval_signed(
+        &marked,
+        std::slice::from_ref(&marked),
+        Some(2),
+        Some(&digest),
+        None,
+        AudienceTraps::SKIP_BODY,
+    );
+    assert_eq!(same.status.bundle_version, Some(2), "nothing changed");
+
+    let o = eval_signed(
+        &plain,
+        std::slice::from_ref(&plain),
+        Some(2),
+        Some(&digest),
+        None,
+        AudienceTraps::SKIP_BODY,
+    );
+    assert_eq!(o.status.bundle_version, Some(3), "removing the mark");
+    assert!(o.status.bundle_traps.is_default());
+}
+
+#[test]
+fn an_unmarked_audience_keeps_its_version_across_the_upgrade() {
+    let a = team("af", "af.example.com:443");
+    let digest = audience_content(&a).digest().unwrap();
+    let o = eval(&a, std::slice::from_ref(&a), Some(7), Some(&digest));
+    assert_eq!(o.status.bundle_version, Some(7));
+}
+
+#[test]
+fn a_finding_keeps_the_last_signed_mark_in_status() {
+    let mut a = skipping(team("af", "af.example.com:443"));
+    a.spec.definition.credential.header = Some("Bad Header".into());
+    let o = eval_signed(
+        &a,
+        std::slice::from_ref(&a),
+        Some(2),
+        Some("sha256:x"),
+        None,
+        AudienceTraps::SKIP_BODY,
+    );
+    assert!(o.bundle.is_none());
+    assert_eq!(o.status.bundle_traps, AudienceTraps::SKIP_BODY);
+}
+
+fn skip_ceiling(traps: AudienceTraps) -> ExposureCeilingSpec {
+    let mut c = ceiling(&["af.example.com:443"], 900);
+    c.audiences[0].traps = traps;
+    c
+}
+
+#[test]
+fn a_skip_mark_the_ceiling_does_not_approve_is_l014() {
+    let all = [skipping(team("af", "af.example.com:443"))];
+    let cat = AudienceCatalog::new(PLATFORM, &all);
+    let c = skip_ceiling(AudienceTraps::default());
+    let f = lint_definitions_against_ceiling(&[grant("af")], "team-a", &cat, Some(&c));
+    assert_eq!(codes(&f), ["L014"]);
+    assert_eq!(f[0].path, "audiences[af].definition.traps.body");
+}
+
+#[test]
+fn a_skip_mark_the_ceiling_approves_passes() {
+    let all = [skipping(team("af", "af.example.com:443"))];
+    let cat = AudienceCatalog::new(PLATFORM, &all);
+    let c = skip_ceiling(AudienceTraps::SKIP_BODY);
+    assert!(lint_definitions_against_ceiling(&[grant("af")], "team-a", &cat, Some(&c)).is_empty());
+}
+
+#[test]
+fn a_ceiling_that_approves_skip_also_allows_match() {
+    let all = [team("af", "af.example.com:443")];
+    let cat = AudienceCatalog::new(PLATFORM, &all);
+    let c = skip_ceiling(AudienceTraps::SKIP_BODY);
+    assert!(lint_definitions_against_ceiling(&[grant("af")], "team-a", &cat, Some(&c)).is_empty());
+}
+
+#[test]
+fn a_platform_skip_mark_needs_the_ceiling_too() {
+    let all = [skipping(platform("anthropic", "af.example.com:443"))];
+    let cat = AudienceCatalog::new(PLATFORM, &all);
+    let mut c = skip_ceiling(AudienceTraps::default());
+    c.audiences[0].name = "anthropic".into();
+    let f = lint_definitions_against_ceiling(&[grant("anthropic")], "team-a", &cat, Some(&c));
+    assert_eq!(codes(&f), ["L014"]);
+}
+
+#[test]
+fn l039_is_in_the_rules_table() {
+    assert!(crate::lint::RULES.iter().any(|(c, _)| *c == "L039"));
 }

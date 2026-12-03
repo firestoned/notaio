@@ -19,6 +19,7 @@ spec:
       maxTtlSeconds: 300
       endpoints: ["git.foo.io:443"]   # where its token may be used
       dataScope: Internal    # LabOnly lets a Lab policy expose it; unset means Internal
+      # traps: { body: skip }  # approves an audience that skips tripwire body checks (ADR-0029)
   egressHosts: []            # host:port
   tools: []
   maxLeaseSeconds: 14400
@@ -44,6 +45,16 @@ included, and compares it with the ceiling:
 In each case nothing new is published, and `maxExposure` is still reported so the approvers can see
 exactly what they are being asked to approve. The same check runs in `notaio lint` on the policy
 repository's pull requests, so a change that would not publish fails review first.
+
+## Tripwire body checks
+
+An audience may be marked `traps.body: skip`: its request bodies are not matched for tripwire
+bait, because they carry the agent's own conversation (a model API,
+[ADR-0029](../adr/0029-a-signed-mark-that-skips-tripwire-body-checks.md)). That lets bait leave
+the VM in a body to that audience, so the mark is Security's to approve, per policy and per
+audience: the ceiling's entry says `traps: {body: skip}`, or a policy that grants a `skip`
+audience publishes no bundle (`L014`). Unset approves no skip, so every existing ceiling keeps its
+meaning. Approve it only for an audience that is the agent's model.
 
 ## Lab audiences
 

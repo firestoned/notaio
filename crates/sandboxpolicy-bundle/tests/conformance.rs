@@ -171,6 +171,9 @@ fn the_audience_suite_covers_every_case_a_consumer_can_see() {
         "accepted-ca-unpinned",
         "refused-ca-sha256-malformed",
         "refused-ca-sha256-without-ca-ref",
+        "accepted-traps-body-skip",
+        "refused-traps-body-skip-on-registry",
+        "refused-traps-body-tampered",
         "accepted-unknown-top-level-field",
     ] {
         assert!(names.contains(name), "no audience vector {name}");
@@ -195,6 +198,32 @@ fn the_audience_schemas_carry_an_optional_ca_digest() {
         );
         let required = schema["required"].as_array().unwrap();
         assert!(!required.iter().any(|r| r == "caSha256"));
+    }
+}
+
+/// ADR-0029, decision 2: the schemas carry `traps` as an optional top-level field whose `body` is
+/// `match` or `skip`, and no new audience schema is published for it.
+#[test]
+fn the_audience_schemas_carry_an_optional_tripwire_mark() {
+    for raw in [
+        AUDIENCE_PAYLOAD_SCHEMA_JSON,
+        AUDIENCE_PAYLOAD_SCHEMA_V2_JSON,
+    ] {
+        let schema: serde_json::Value = serde_json::from_str(raw).unwrap();
+        assert!(schema["properties"].get("traps").is_some(), "{raw}");
+        let required = schema["required"].as_array().unwrap();
+        assert!(!required.iter().any(|r| r == "traps"));
+        let body = &schema["$defs"]["TrapsBody"];
+        let values: Vec<&str> = body["oneOf"]
+            .as_array()
+            .map(|v| v.iter().filter_map(|x| x["const"].as_str()).collect())
+            .or_else(|| {
+                body["enum"]
+                    .as_array()
+                    .map(|v| v.iter().filter_map(|x| x.as_str()).collect())
+            })
+            .unwrap();
+        assert_eq!(values, ["match", "skip"]);
     }
 }
 

@@ -2,6 +2,67 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-03 19:18] - A signed mark that skips tripwire body checks on an audience (ADR-0029)
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `docs/adr/0029-a-signed-mark-that-skips-tripwire-body-checks.md`: new ADR, with its site stub,
+  index row and nav entry. Issue #141.
+- `crates/sandboxpolicy-types/src/audience.rs`: `AudienceTraps { body: TrapsBody }`,
+  `TrapsBody::{Match, Skip}`, `match` by default.
+- `crates/sandboxpolicy-api/src/audience.rs`: `SandboxAudienceSpec.traps`,
+  `SandboxAudienceStatus.bundleTraps`, and `SandboxAudienceStatus::merge_patch`, which sends an
+  absent `bundleCaSha256` or `bundleTraps` as `null` (tests in `audience_tests.rs`).
+- `crates/sandboxpolicy-api/src/ceiling.rs`: `CeilingAudience.traps`, Security's approval of `skip`.
+- `crates/sandboxpolicy-bundle/src/audience.rs`: `AudienceBundlePayload.traps`, signed at the
+  payload's top level and left out for `match`; `with_traps`; the verifier refuses `skip` on a
+  registry and an unknown mark (`Malformed`).
+- `crates/sandboxpolicy-core/src/audience.rs`, `lint.rs`: `L039` (no `skip` on a registry); the
+  definition half of `L014` refuses a `skip` the ceiling does not approve; the version moves with
+  the mark.
+- `crates/notaio/src/audience.rs`: reads the last signed mark from status or the new
+  `sandbox.firestoned.io/traps-body` annotation, writes the annotation, writes status with
+  `merge_patch`.
+- Conformance kit: vectors `accepted-traps-body-skip`, `refused-traps-body-skip-on-registry`,
+  `refused-traps-body-tampered`; the v1 and v2 audience schemas gain the optional `traps`.
+- `deploy/crds/`, `docs/src/reference/`: regenerated.
+- Docs: `concepts/audiences.md`, `concepts/ceilings.md`, `guides/consume-a-bundle.md`,
+  `guides/install.md`, `architecture.md`, `ROADMAPS.md`.
+
+### Fixed
+- A `caSha256` removed from a `SandboxAudience` left `status.bundleCaSha256` in place: the status
+  was written as a JSON merge patch that left the absent field out. Each reconcile then saw a
+  changed CA digest and moved the version again. The status write now clears it.
+
+### Why
+mediatore refuses `policy.traps: enforce` with bundle-defined audiences because a model API
+cannot be marked to skip body checks (its ADR-0069). The mark is signed outside the content
+digest, as `caSha256` is (ADR-0027 decision 7): a consumer that ignores it matches every body,
+the stricter side, and no audience's content, schema or version moves unless it is marked. It
+widens what leaves the VM unchecked, so the ceiling approves it per audience (ADR-0020 decision 8).
+
+### Tests
+Unit and integration (bundle round trip, absent field reads as `match`, tampered mark refused,
+L039, L014, versioning, merge patch), three conformance vectors, and a new `e2e_audience` test.
+`make fmt-check clippy test manifests-check docs-reference-check conformance-check
+bundle-deps-check` green.
+
+### Threat model pass
+Full pass over `docs/threat-model-mapping.md`, stamp bumped to 2026-12-03 against ADR-0029. Rows
+changed: the ceiling comparison (L014), a new "Implemented here" row for the mark, the status
+read-back row (and the cleared status field), a "Supported" row for mediatore's tripwires, and a
+"Not covered" row: notaio cannot tell that a `skip` audience really carries the conversation.
+`docs/air/` maps no audience rule; unchanged.
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API): additive only. Struct literals of
+  `AudienceBundlePayload`, `SandboxAudienceSpec`, `SandboxAudienceStatus` and `CeilingAudience`
+  gain a field.
+- [x] Requires cluster rollout (CRDs, profiles or controller)
+- [ ] Config or examples change only
+- [ ] Documentation only
+
 ## [2026-12-02 13:50] - Release prep for v0.11.1
 
 **Author:** Erick Bourgeois

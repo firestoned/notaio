@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use jiff::Timestamp;
 use kube::CustomResource;
-use sandboxpolicy_types::AudienceDefinition;
+use sandboxpolicy_types::{AudienceDefinition, AudienceTraps};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -41,6 +41,13 @@ pub struct SandboxAudienceSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(regex(pattern = r"^[0-9a-f]{64}$"))]
     pub ca_sha256: Option<String>,
+    /// How the consumer's tripwires treat this audience's routes. `body: skip` says the proxy does
+    /// not match request bodies here (headers, path and query still are), for an audience that
+    /// carries the agent's own conversation, such as a model API. Unset means `match`. Signed
+    /// beside the definition. A policy that grants a `skip` audience publishes only if its
+    /// ceiling approves `skip` for it (L014); a registry audience may not skip (L039). ADR-0029.
+    #[serde(default, skip_serializing_if = "AudienceTraps::is_default")]
+    pub traps: AudienceTraps,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -62,7 +69,38 @@ pub struct SandboxAudienceStatus {
     /// digest, it decides whether the next bundle needs a new version (ADR-0027, decision 6).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bundle_ca_sha256: Option<String>,
+    /// The tripwire mark the published bundle signs, left out for `match`. With the version, the
+    /// content digest and `bundleCaSha256`, it decides whether the next bundle needs a new version
+    /// (ADR-0029, decision 6).
+    #[serde(default, skip_serializing_if = "AudienceTraps::is_default")]
+    pub bundle_traps: AudienceTraps,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     /// When the published bundle stops being valid.
     pub bundle_not_after: Option<Timestamp>,
 }
+
+/// Status fields left out when absent, which a JSON merge patch must clear with an explicit
+/// `null`: a patch that does not mention them leaves the last value in place.
+const CLEARED_WHEN_ABSENT: &[&str] = &["bundleCaSha256", "bundleTraps"];
+
+impl SandboxAudienceStatus {
+    /// The JSON merge patch that writes this status. A field left out of the serialised status is
+    /// sent as `null`, so removing `caSha256` or the `skip` mark clears what the last bundle
+    /// signed; otherwise the stale value would move the version on every reconcile (ADR-0029,
+    /// decision 6).
+    pub fn merge_patch(&self) -> serde_json::Value {
+        let mut status = serde_json::to_value(self).unwrap_or_default();
+        if let Some(fields) = status.as_object_mut() {
+            for key in CLEARED_WHEN_ABSENT {
+                fields
+                    .entry(key.to_string())
+                    .or_insert(serde_json::Value::Null);
+            }
+        }
+        serde_json::json!({ "status": status })
+    }
+}
+
+#[cfg(test)]
+#[path = "audience_tests.rs"]
+mod audience_tests;

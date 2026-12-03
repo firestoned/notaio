@@ -173,6 +173,12 @@ notaio computes in the cluster.
   payload's `caSha256` (no new schema, backward and forward compatible), lint `L038`, a new version
   on every change of digest, conformance vectors. Open, in mediatore: the broker serves the CA only
   when its bytes match (its ADR-0084).
+- A signed mark that skips tripwire body checks on an audience. Done 2026-12-03
+  ([ADR-0029](https://github.com/firestoned/notaio/blob/main/docs/adr/0029-a-signed-mark-that-skips-tripwire-body-checks.md),
+  issue #141): `spec.traps.body: match | skip`, signed beside the content as the payload's `traps`
+  (no new schema), approved per audience by the ceiling (`L014`), refused on a registry (`L039`),
+  a new version on every change of mark, conformance vectors. Open, in mediatore: read the mark
+  into `Tripwires::body_skip` and lift the refusal of `enforce` under bundles (its ADR-0069).
 - Policies composed of others, signed as one bundle. In progress in
   [roadmap 04](https://github.com/firestoned/notaio/blob/main/.github/community/04-composed-policies.md):
   `spec.includes`, the composite under its own ceiling, so a sandbox that needs several

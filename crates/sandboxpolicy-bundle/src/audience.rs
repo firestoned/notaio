@@ -5,7 +5,7 @@
 //! type, so a policy bundle can never verify as an audience bundle, nor the reverse.
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use sandboxpolicy_types::{AudienceDefinition, AudienceRole};
+use sandboxpolicy_types::{AudienceDefinition, AudienceRole, AudienceTraps};
 use serde::{Deserialize, Serialize};
 
 use crate::dsse::{pae, signed_envelope};
@@ -116,6 +116,12 @@ pub struct AudienceBundlePayload {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(regex(pattern = r"^[0-9a-f]{64}$")))]
     pub ca_sha256: Option<String>,
+    /// How the consumer's tripwires treat the audience's routes (ADR-0029). Present only for
+    /// `body: skip`: a bundle without it reads as `match`, and a `match` audience is signed byte
+    /// for byte as before. A consumer that does not know it matches the body, the stricter
+    /// behaviour, so it meets the forward rule (ADR-0027, decision 7).
+    #[serde(default, skip_serializing_if = "AudienceTraps::is_default")]
+    pub traps: AudienceTraps,
 }
 
 impl AudienceBundlePayload {
@@ -132,6 +138,7 @@ impl AudienceBundlePayload {
             content,
             content_digest,
             ca_sha256: None,
+            traps: AudienceTraps::default(),
         })
     }
 
@@ -140,6 +147,14 @@ impl AudienceBundlePayload {
     #[must_use]
     pub fn with_ca_sha256(mut self, ca_sha256: Option<String>) -> Self {
         self.ca_sha256 = ca_sha256;
+        self
+    }
+
+    /// The same payload signing `traps`, the tripwire mark (ADR-0029, decision 2). The content and
+    /// its digest do not change.
+    #[must_use]
+    pub fn with_traps(mut self, traps: AudienceTraps) -> Self {
+        self.traps = traps;
         self
     }
 }
@@ -181,7 +196,8 @@ pub fn sign_audience_bundle(
 
 /// Verify an audience envelope and return the payload. Fails closed on every check, in the same
 /// order as [`crate::verify_bundle`]: payload type, signature, schema (and that the schema matches
-/// the definition's role), digest, the CA digest's form, validity window, minimum version.
+/// the definition's role), digest, the CA digest's form, the tripwire mark, validity window,
+/// minimum version.
 ///
 /// Unknown top-level payload fields are ignored: they are signed, outside the content digest, and
 /// notaio adds one only when ignoring it fails closed (ADR-0027, decision 7).
@@ -192,7 +208,9 @@ pub fn sign_audience_bundle(
 /// [`AUDIENCE_SCHEMA_V2`] or that does not match the definition's role (a `v1` payload carrying
 /// `role`, a `v2` payload that is not `role: registry`), `BundleError::Malformed` for a
 /// `caSha256` that is not 64 lowercase hexadecimal characters or that comes without a `caRef`
-/// (ADR-0027, decision 4), and otherwise as [`crate::verify_bundle`].
+/// (ADR-0027, decision 4), `BundleError::Malformed` for `traps.body: skip` on a registry
+/// definition or a `traps.body` that is neither `match` nor `skip` (ADR-0029, decisions 5 and 8),
+/// and otherwise as [`crate::verify_bundle`].
 pub fn verify_audience_bundle(
     env: &Envelope,
     keys: &TrustedKeys,
@@ -222,6 +240,11 @@ pub fn verify_audience_bundle(
                 "caSha256 without a caRef pins nothing".to_string(),
             ));
         }
+    }
+    if payload.traps.skips_body() && payload.content.definition.role == AudienceRole::Registry {
+        return Err(BundleError::Malformed(
+            "traps.body: skip on a registry audience, which carries no conversation".to_string(),
+        ));
     }
     check_window(&payload.meta, opts)?;
     Ok(payload)

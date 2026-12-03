@@ -806,6 +806,20 @@ spec:
                     name:
                       description: The audience.
                       type: string
+                    traps:
+                      description: |-
+                        Security's approval of the audience's tripwire mark (ADR-0029): `body: skip` lets a policy
+                        grant the audience when its definition skips body checks (lint L014). Unset means `match`:
+                        no skip is approved.
+                      properties:
+                        body:
+                          default: match
+                          description: "`match` (the default) or `skip`."
+                          enum:
+                          - match
+                          - skip
+                          type: string
+                      type: object
                   required:
                   - access
                   - maxTtlSeconds
@@ -1066,6 +1080,22 @@ spec:
                   - path
                   type: object
                 type: array
+              traps:
+                description: |-
+                  How the consumer's tripwires treat this audience's routes. `body: skip` says the proxy does
+                  not match request bodies here (headers, path and query still are), for an audience that
+                  carries the agent's own conversation, such as a model API. Unset means `match`. Signed
+                  beside the definition. A policy that grants a `skip` audience publishes only if its
+                  ceiling approves `skip` for it (L014); a registry audience may not skip (L039). ADR-0029.
+                properties:
+                  body:
+                    default: match
+                    description: "`match` (the default) or `skip`."
+                    enum:
+                    - match
+                    - skip
+                    type: string
+                type: object
             required:
             - credential
             - endpoints
@@ -1089,6 +1119,20 @@ spec:
                 format: date-time
                 nullable: true
                 type: string
+              bundleTraps:
+                description: |-
+                  The tripwire mark the published bundle signs, left out for `match`. With the version, the
+                  content digest and `bundleCaSha256`, it decides whether the next bundle needs a new version
+                  (ADR-0029, decision 6).
+                properties:
+                  body:
+                    default: match
+                    description: "`match` (the default) or `skip`."
+                    enum:
+                    - match
+                    - skip
+                    type: string
+                type: object
               bundleVersion:
                 description: Monotonic version of the definition. Bumps only when the content changes.
                 format: int64

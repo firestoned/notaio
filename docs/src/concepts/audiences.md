@@ -38,6 +38,7 @@ namespace. notaio never reads the Secret; it signs the reference, and the consum
 | L026 | `header` and `extraHeaders` names are lowercase tokens and none of the reserved framing headers; `extraHeaders` values are printable ASCII with no line break |
 | L037 | A registry audience (`role: registry`) lists its rules, and every one is `GET` or `HEAD` on a path under `/v2/` |
 | L038 | `caSha256` is 64 lowercase hexadecimal characters and comes with a `caRef`; a `caRef` without it is a warning (it publishes, but no consumer routes it) |
+| L039 | A registry audience is never marked `traps.body: skip` |
 | L029 | A team audience in the proxy is a warning: its credential sits in the pool VM's memory |
 
 And on every policy that grants an audience:
@@ -46,7 +47,7 @@ And on every policy that grants an audience:
 | --- | --- |
 | L027 | The audience has a definition the policy can see: a platform audience, or a team audience in the policy's own namespace |
 | L028 | The grant's `endpoints` are a subset of the definition's (empty reaches nothing), its `rules` sit inside the definition's (empty means the definition's), its token lifetime is under `maxTtlSeconds` |
-| L014 | The definition's endpoints and `maxTtlSeconds` are approved by the policy's ceiling, so an audience cannot open what Security did not approve |
+| L014 | The definition's endpoints and `maxTtlSeconds` are approved by the policy's ceiling, and so is a `traps.body: skip` mark, so an audience cannot open what Security did not approve |
 
 **Collisions refuse the newcomer** (L024, L025). notaio reads each audience's standing from its
 status: *new* (never published), *stable* (its published bundle is its current content) or
@@ -106,13 +107,32 @@ caRef:
 caSha256: 3b7e72edbcf8ec2b7b3c2f1c4a0f4e3c1a1e6f2d9c8b7a6f5e4d3c2b1a0f9e8d
 ```
 
+## Tripwire body checks on a model API
+
+A consumer that lays tripwires (mediatore's ADR-0069) matches every request a sandbox sends for
+bait values, the body included. A model API's requests carry the agent's own conversation, and an
+honest agent that read a bait file and quotes it to its model would end its own run. Mark such an
+audience so its bodies are not matched; headers, path and query still are
+([ADR-0029](../adr/0029-a-signed-mark-that-skips-tripwire-body-checks.md)):
+
+```yaml
+traps:
+  body: skip        # match (the default) | skip
+```
+
+The mark widens what leaves the VM unchecked, so Security approves it: a policy that grants a
+`skip` audience publishes only if its ceiling's entry for that audience says `traps: {body: skip}`
+too (`L014`, see [ceilings](ceilings.md#tripwire-body-checks)). A registry audience carries no
+conversation and may not skip (`L039`). notaio signs the mark beside the definition, as it signs
+`caSha256`; adding or removing it re-signs the audience at a new version.
+
 ## The signed audience bundle
 
 Each valid `SandboxAudience` is compiled into its own DSSE envelope, payload type
 `application/vnd.firestoned.sandboxaudience.bundle.v1+json`, schema
 `sandbox.firestoned.io/audience-bundle/v1` (`v2` for a registry audience: the schema and the role must agree, so a consumer that predates `role` refuses it), signed with the policy bundles' key. A
-`caSha256` is signed at the payload's top level, outside the content digest, so a consumer that
-does not know it still verifies the bundle. Because DSSE signs
+`caSha256` and a `traps` mark are signed at the payload's top level, outside the content digest, so
+a consumer that does not know them still verifies the bundle. Because DSSE signs
 the payload type, a policy bundle never verifies as an audience bundle, nor the reverse. It is
 published to the ConfigMap `<audience>-audience` in the audience's namespace, under
 `audience.dsse.json`, with the same version and digest annotations as a policy bundle, and owned by
@@ -134,7 +154,8 @@ artifactory   secret    gateway     3         True
 ```
 
 `Valid` carries the findings with their codes, `Ready` says whether the bundle was published, and
-`bundleVersion`, `bundleDigest` and `bundleNotAfter` describe what consumers hold.
+`bundleVersion`, `bundleDigest` and `bundleNotAfter` describe what consumers hold, with
+`bundleCaSha256` and `bundleTraps` when the bundle signs them.
 
 ## Next
 

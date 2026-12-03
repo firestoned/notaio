@@ -12,8 +12,8 @@ use jiff::{SignedDuration, Timestamp};
 use sandboxpolicy_bundle::floor::{MemoryFloor, VersionFloor};
 use sandboxpolicy_bundle::*;
 use sandboxpolicy_types::{
-    AudienceCredential, AudienceDefinition, AudienceRole, Backend, Budgets, CredentialFormat,
-    CredentialSource, EndpointRule, Lease, Placement, SecretRef,
+    AudienceCredential, AudienceDefinition, AudienceRole, AudienceTraps, Backend, Budgets,
+    CredentialFormat, CredentialSource, EndpointRule, Lease, Placement, SecretRef, TrapsBody,
 };
 
 fn definition() -> AudienceDefinition {
@@ -490,4 +490,101 @@ fn an_unknown_top_level_field_is_ignored() {
     let env = audience_envelope(&body, s.key_id(), &sig);
     let out = verify_audience_bundle(&env, &trusted(&s), &VerifyOptions::at(now())).unwrap();
     assert_eq!(out.content, content());
+}
+
+// ADR-0029: the tripwire body mark is signed beside the content, outside its digest and its schema.
+
+fn skip_payload() -> AudienceBundlePayload {
+    payload(2).with_traps(AudienceTraps::SKIP_BODY)
+}
+
+#[test]
+fn a_skip_mark_is_signed_and_round_trips_through_verify() {
+    let out = sign_and_verify(&skip_payload()).unwrap();
+    assert_eq!(out.traps, AudienceTraps::SKIP_BODY);
+    assert!(out.traps.skips_body());
+    assert_eq!(out.schema, AUDIENCE_SCHEMA, "no new schema for the mark");
+}
+
+#[test]
+fn the_skip_mark_does_not_move_the_content_digest() {
+    let plain = payload(2);
+    let marked = skip_payload();
+    assert_eq!(plain.content_digest, marked.content_digest);
+    assert_eq!(plain.schema, marked.schema);
+}
+
+#[test]
+fn the_skip_mark_is_signed_as_traps_body_skip() {
+    let json = serde_json::to_value(skip_payload()).unwrap();
+    assert_eq!(json["traps"], serde_json::json!({ "body": "skip" }));
+}
+
+#[test]
+fn a_match_payload_serialises_without_the_field() {
+    let p = payload(2).with_traps(AudienceTraps::default());
+    let json = serde_json::to_value(&p).unwrap();
+    assert!(
+        json.get("traps").is_none(),
+        "byte for byte as before ADR-0029"
+    );
+}
+
+#[test]
+fn a_bundle_without_the_field_reads_as_match() {
+    let out = sign_and_verify(&payload(2)).unwrap();
+    assert_eq!(out.traps.body, TrapsBody::Match);
+    assert!(!out.traps.skips_body());
+}
+
+#[test]
+fn an_explicit_match_mark_is_accepted_as_match() {
+    let s = signer();
+    let mut json = serde_json::to_value(payload(2)).unwrap();
+    json["traps"] = serde_json::json!({ "body": "match" });
+    let body = serde_json::to_vec(&json).unwrap();
+    let sig = s.sign(&pae(AUDIENCE_PAYLOAD_TYPE, &body)).unwrap();
+    let env = audience_envelope(&body, s.key_id(), &sig);
+    let out = verify_audience_bundle(&env, &trusted(&s), &VerifyOptions::at(now())).unwrap();
+    assert_eq!(out.traps.body, TrapsBody::Match);
+}
+
+/// Acceptance of issue #141: a tampered mark fails verification, whichever way it is flipped.
+#[test]
+fn a_tampered_mark_fails_verification() {
+    let s = signer();
+    for (signed, forged) in [(payload(2), skip_payload()), (skip_payload(), payload(2))] {
+        let env = sign_audience_bundle(&signed, &s).unwrap();
+        let forged = audience_envelope(
+            &serde_json::to_vec(&forged).unwrap(),
+            "test-key",
+            &STANDARD_SIG.decode(&env.signatures[0].sig).unwrap(),
+        );
+        let err =
+            verify_audience_bundle(&forged, &trusted(&s), &VerifyOptions::at(now())).unwrap_err();
+        assert_eq!(err, BundleError::NoValidSignature);
+    }
+}
+
+#[test]
+fn a_skip_mark_on_a_registry_is_refused() {
+    let p = AudienceBundlePayload::new(meta(2, now()), registry_content())
+        .unwrap()
+        .with_traps(AudienceTraps::SKIP_BODY);
+    assert!(matches!(
+        sign_and_verify(&p),
+        Err(BundleError::Malformed(_))
+    ));
+}
+
+#[test]
+fn an_unknown_mark_is_refused_as_malformed() {
+    let s = signer();
+    let mut json = serde_json::to_value(payload(2)).unwrap();
+    json["traps"] = serde_json::json!({ "body": "sometimes" });
+    let body = serde_json::to_vec(&json).unwrap();
+    let sig = s.sign(&pae(AUDIENCE_PAYLOAD_TYPE, &body)).unwrap();
+    let env = audience_envelope(&body, s.key_id(), &sig);
+    let err = verify_audience_bundle(&env, &trusted(&s), &VerifyOptions::at(now())).unwrap_err();
+    assert!(matches!(err, BundleError::Malformed(_)), "{err}");
 }
