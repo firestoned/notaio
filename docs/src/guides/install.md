@@ -213,7 +213,7 @@ ConfigMap's annotation.
     Pin `notaio lint` in CI to the same release, or it still reports `L005` on such a policy.
 
 !!! note "A tripwire mark on an audience (ADR-0029)"
-    From the release after v0.11.1 a `SandboxAudience` may say `traps: {body: skip}`, and an
+    From v0.12.0 a `SandboxAudience` may say `traps: {body: skip}`, and an
     `ExposureCeiling` audience entry may approve it with the same field. Nothing has to happen
     before the upgrade: every audience is signed exactly as before until its author marks it,
     which moves that audience's version once. Update the ceilings of the policies that grant a
