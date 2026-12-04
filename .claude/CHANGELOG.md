@@ -2,6 +2,40 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-04 14:30] - The startup TLS probe retries while it cannot connect (ADR-0031)
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `crates/notaio/src/tls.rs`: `retry_probe`, `probe_backoff`, `PROBE_ATTEMPTS` (6) and
+  `PROBE_FIRST_BACKOFF` (1 s, doubling: 31 s of waits in all). Only `TlsError::Connect` (refused,
+  unreachable, timed out) is retried; a failed handshake returns at once.
+- `crates/notaio/src/signer.rs`: the OpenBao probe goes through `retry_probe`.
+- `crates/notaio/src/main.rs`: so does the API server probe.
+- `crates/notaio/src/tls_tests.rs`: six tests: refused three times then connected, refused on every
+  attempt and given up after the last, a failed handshake tried once, a first-time connect tried
+  once, the backoff schedule, and a closed loopback port reported as `Connect` (what the retry keys
+  on).
+- `docs/adr/0031-post-quantum-key-exchange-for-the-controller.md`: an amendment note.
+
+### Why
+On a k0s cluster running kube-router, every controller pod logged `could not probe the TLS key
+exchange` for OpenBao with `Connection refused`, while signing through the same address worked
+seconds later. kube-router refuses a new pod's traffic until it has synced the pod's
+NetworkPolicy rules, and the probe ran once, at startup, inside that window. So the group OpenBao
+negotiates was never logged, and `NOTAIO_TLS_REQUIRE_PQ` could not be switched on with evidence
+behind it. The probe still only logs and still runs in the background: startup does not wait for
+it.
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [ ] Requires cluster rollout (CRDs, profiles or controller)
+- [ ] Config or examples change only
+- [ ] Documentation only
+
+Controller code only: the startup log changes, nothing else. No threat model change: the probe
+enforces nothing (the connections themselves enforce `NOTAIO_TLS_REQUIRE_PQ`).
+
 ## [2026-12-04 11:50] - Hybrid signing in the shipped manifests (ADR-0030, roadmap 06 step 2)
 
 **Author:** Erick Bourgeois

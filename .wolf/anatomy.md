@@ -1,7 +1,7 @@
 # anatomy.md
 
-> Auto-maintained by OpenWolf. Last scanned: 2026-12-04T01:33:09.068Z
-> Files: 115 tracked | Anatomy hits: 0 | Misses: 0
+> Auto-maintained by OpenWolf. Last scanned: 2026-12-04T13:55:24.822Z
+> Files: 117 tracked | Anatomy hits: 0 | Misses: 0
 
 > Project structure index. Auto-maintained by OpenWolf hooks and daemon.
 > Run `openwolf scan` to generate, or wait for the first Claude Code session.
@@ -54,9 +54,11 @@
 
 - `audience.rs` — The `SandboxAudience` reconcile (ADR-0020): lint the definition against every other audience, (~2857 tok)
 - `lint.rs` — `notaio lint`: the controller's checks, run on files, for pull requests (ADR-0006). (~6799 tok)
+- `main.rs` — Notaio: validates SandboxProfile, SandboxPolicy and KnobGrant objects, compiles each (~5611 tok)
 - `refresh_tests.rs` — SPDX-License-Identifier: Apache-2.0 (~866 tok)
 - `refresh.rs` — When a published bundle is re-signed. A bundle is refreshed once half its lifetime is left (~506 tok)
-- `tls.rs` — Post-quantum key exchange for every TLS connection the controller opens (ADR-0031): to OpenBao (~1251 tok)
+- `signer.rs` — The key that signs bundles (ADR-0004). Unsigned bundles are never published: with no signer the (~2071 tok)
+- `tls.rs` — Post-quantum key exchange for every TLS connection the controller opens (ADR-0031): to OpenBao (~2168 tok)
 
 ## crates/notaio/tests/
 

@@ -103,6 +103,52 @@ pub async fn negotiated_group(
 /// How long a startup probe may take before it is given up: it only logs.
 pub const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// How many times a startup probe is tried while it cannot connect. A network plugin that enforces
+/// NetworkPolicy can refuse a new pod's connections until it has synced the pod's rules
+/// (kube-router does), and the probe runs at startup, inside that window.
+pub const PROBE_ATTEMPTS: u32 = 6;
+
+/// The wait before the second attempt; it doubles before each one after. With
+/// [`PROBE_ATTEMPTS`], the waits add up to 31 s.
+pub const PROBE_FIRST_BACKOFF: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// The wait after failed attempt `n` (from 0): `first` doubled `n` times.
+pub fn probe_backoff(first: std::time::Duration, n: u32) -> std::time::Duration {
+    first.saturating_mul(1u32.checked_shl(n).unwrap_or(u32::MAX))
+}
+
+/// Run `probe` up to `attempts` times while it fails to connect, waiting [`probe_backoff`] between
+/// tries. Only [`TlsError::Connect`] (refused, unreachable, timed out) is retried: a server that
+/// answered and failed the handshake gives the same answer again, so that error returns at once.
+///
+/// # Errors
+/// The last error, when every attempt failed to connect, or the first error that is not a
+/// connection failure.
+pub async fn retry_probe<F, Fut>(
+    attempts: u32,
+    first_backoff: std::time::Duration,
+    mut probe: F,
+) -> Result<NamedGroup, TlsError>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<NamedGroup, TlsError>>,
+{
+    let mut n = 0;
+    loop {
+        let result = probe().await;
+        let Err(TlsError::Connect(addr, e)) = &result else {
+            return result;
+        };
+        n += 1;
+        if n >= attempts {
+            return result;
+        }
+        let wait = probe_backoff(first_backoff, n - 1);
+        tracing::debug!(addr, error = %e, attempt = n, ?wait, "TLS probe could not connect, retrying");
+        tokio::time::sleep(wait).await;
+    }
+}
+
 /// The port of an `https` URI without one.
 const HTTPS_PORT: u16 = 443;
 

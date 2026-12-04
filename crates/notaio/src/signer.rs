@@ -78,11 +78,19 @@ impl BundleSigner {
     }
 
     /// The TLS key exchange group the signer's server negotiates, for the startup log (ADR-0031);
-    /// `None` for a signer that opens no connection.
+    /// `None` for a signer that opens no connection. Retried while it cannot connect, since the
+    /// pod's NetworkPolicy may not be in force yet at startup ([`notaio::tls::retry_probe`]).
     pub async fn probe_tls(&self) -> Option<Result<rustls::NamedGroup, notaio::tls::TlsError>> {
         match self {
             BundleSigner::Development { .. } => None,
-            BundleSigner::OpenBao(t) => Some(t.probe_tls().await),
+            BundleSigner::OpenBao(t) => Some(
+                notaio::tls::retry_probe(
+                    notaio::tls::PROBE_ATTEMPTS,
+                    notaio::tls::PROBE_FIRST_BACKOFF,
+                    || t.probe_tls(),
+                )
+                .await,
+            ),
         }
     }
 

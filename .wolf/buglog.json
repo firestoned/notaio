@@ -118,6 +118,72 @@
       "related_bugs": [],
       "occurrences": 1,
       "last_seen": "2026-12-03T23:23:31.770Z"
+    },
+    {
+      "id": "bug-009",
+      "timestamp": "2026-12-04T13:55:24.002Z",
+      "error_message": "Function not marked async",
+      "file": "crates/notaio/src/tls.rs",
+      "root_cause": "Function uses await but wasn't declared async",
+      "fix": "Added async modifier",
+      "tags": [
+        "auto-detected",
+        "async-fix",
+        "rs"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-12-04T13:55:24.002Z"
+    },
+    {
+      "id": "bug-010",
+      "timestamp": "2026-12-04T13:55:24.440Z",
+      "error_message": "Significant refactor of signer.rs",
+      "file": "crates/notaio/src/signer.rs",
+      "root_cause": "2 lines replaced/restructured",
+      "fix": "Rewrote 8→16 lines (2 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "rs"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-12-04T13:55:24.440Z"
+    },
+    {
+      "id": "bug-011",
+      "timestamp": "2026-12-04T13:55:24.829Z",
+      "error_message": "Significant refactor of main.rs",
+      "file": "crates/notaio/src/main.rs",
+      "root_cause": "2 lines replaced/restructured",
+      "fix": "Rewrote 3→13 lines (2 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "rs"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-12-04T13:55:24.829Z"
+    },
+    {
+      "id": "bug-012",
+      "timestamp": "2026-12-04T14:30:00.000Z",
+      "error_message": "could not probe the TLS key exchange server=openbao: Connection refused (os error 111)",
+      "file": "crates/notaio/src/tls.rs",
+      "root_cause": "The startup TLS probe ran once; kube-router refuses a new pod's connections until it has synced the pod's NetworkPolicy rules, so the probe always landed in that window. Signing, seconds later, worked.",
+      "fix": "tls::retry_probe: retry TlsError::Connect up to PROBE_ATTEMPTS (6) with doubling backoff from 1 s; handshake errors return at once. Used by the OpenBao and API server probes.",
+      "tags": [
+        "tls",
+        "adr-0031",
+        "networkpolicy",
+        "kube-router",
+        "startup"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-12-04T14:30:00.000Z"
     }
   ]
 }

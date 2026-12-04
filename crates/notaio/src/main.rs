@@ -496,9 +496,19 @@ fn spawn_tls_probes(config: &kube::Config, signer: Option<signer::SharedSigner>)
     tokio::spawn(async move {
         match roots {
             Some(roots) => {
-                let result =
-                    notaio::tls::probe_uri(&api, name.as_deref(), roots, notaio::tls::current())
-                        .await;
+                let result = notaio::tls::retry_probe(
+                    notaio::tls::PROBE_ATTEMPTS,
+                    notaio::tls::PROBE_FIRST_BACKOFF,
+                    || {
+                        notaio::tls::probe_uri(
+                            &api,
+                            name.as_deref(),
+                            roots.clone(),
+                            notaio::tls::current(),
+                        )
+                    },
+                )
+                .await;
                 notaio::tls::report("kubernetes-api", &result);
             }
             None => tracing::debug!("no API server CA to probe the TLS key exchange with"),

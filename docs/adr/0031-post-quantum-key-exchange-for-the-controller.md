@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-03
 - **Deciders:** Erick Bourgeois
+- **Amended:** 2026-12-04 (the startup probe retries while it cannot connect)
 - **Related:** Roadmap 06 (decision 5); `.claude/rules/post-quantum-cryptography.md`; ADR-0004
   (notaio's TLS 1.3 connection to OpenBao), ADR-0010 (the controller's only listener, plain HTTP),
   ADR-0012 (image scanning). Threat model T8.2.
@@ -50,6 +51,11 @@ Facts checked 2026-12-03:
 
 Implemented 2026-12-03 (`crates/notaio/src/tls.rs`; threat model pass done the same day). The
 startup probe runs in the background with a five-second timeout and only logs.
+Amended 2026-12-04: the probe retries a connection that is refused or times out, up to six
+attempts over about 31 s, because a network plugin that enforces NetworkPolicy (kube-router) can
+refuse a new pod's connections until it has synced the pod's rules, and the probe runs inside that
+window. A failed handshake is not retried. Found on a k0s cluster, where every OpenBao probe was
+refused at startup while signing, seconds later, went through.
 
 The CALM step is deferred: notaio has no CALM model yet, so `docs/architecture.md` takes the change
 (ADD rule, step 2).

@@ -118,3 +118,108 @@ async fn requiring_pq_still_reaches_a_post_quantum_server() {
         .unwrap();
     assert_eq!(g, NamedGroup::X25519MLKEM768);
 }
+
+/// A probe that fails `failures` times with `err`, then negotiates `X25519MLKEM768`, counting calls.
+fn flaky(
+    failures: u32,
+    err: fn() -> TlsError,
+) -> (
+    Arc<std::sync::atomic::AtomicU32>,
+    impl FnMut() -> std::future::Ready<Result<NamedGroup, TlsError>>,
+) {
+    let calls = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let seen = calls.clone();
+    let probe = move || {
+        let n = seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        std::future::ready(if n < failures {
+            Err(err())
+        } else {
+            Ok(NamedGroup::X25519MLKEM768)
+        })
+    };
+    (calls, probe)
+}
+
+fn refused() -> TlsError {
+    TlsError::Connect(
+        "openbao.example.com:8200".to_string(),
+        std::io::Error::from(std::io::ErrorKind::ConnectionRefused),
+    )
+}
+
+fn handshake_failed() -> TlsError {
+    TlsError::Handshake(std::io::Error::other("no shared group"))
+}
+
+const NO_WAIT: std::time::Duration = std::time::Duration::ZERO;
+
+#[tokio::test]
+async fn a_probe_refused_while_the_network_policy_syncs_is_retried_until_it_connects() {
+    // kube-router rejects a new pod's traffic until its NetworkPolicy chain is synced: the first
+    // connections are refused, the later ones go through.
+    let (calls, probe) = flaky(3, refused);
+    let g = retry_probe(PROBE_ATTEMPTS, NO_WAIT, probe).await.unwrap();
+    assert_eq!(g, NamedGroup::X25519MLKEM768);
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 4);
+}
+
+#[tokio::test]
+async fn a_server_that_never_answers_is_given_up_after_the_last_attempt() {
+    let (calls, probe) = flaky(u32::MAX, refused);
+    let err = retry_probe(PROBE_ATTEMPTS, NO_WAIT, probe).await;
+    assert!(matches!(err, Err(TlsError::Connect(..))), "{err:?}");
+    assert_eq!(
+        calls.load(std::sync::atomic::Ordering::SeqCst),
+        PROBE_ATTEMPTS
+    );
+}
+
+#[tokio::test]
+async fn a_failed_handshake_is_not_retried() {
+    // The server answered and the handshake failed (no shared group, a bad certificate): another
+    // attempt gives the same answer, so report it at once.
+    let (calls, probe) = flaky(u32::MAX, handshake_failed);
+    let err = retry_probe(PROBE_ATTEMPTS, NO_WAIT, probe).await;
+    assert!(matches!(err, Err(TlsError::Handshake(_))), "{err:?}");
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_probe_that_connects_first_time_is_tried_once() {
+    let (calls, probe) = flaky(0, refused);
+    retry_probe(PROBE_ATTEMPTS, NO_WAIT, probe).await.unwrap();
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[test]
+fn the_backoff_doubles_and_the_retries_outlast_a_network_policy_sync() {
+    assert_eq!(probe_backoff(PROBE_FIRST_BACKOFF, 0), PROBE_FIRST_BACKOFF);
+    assert_eq!(
+        probe_backoff(PROBE_FIRST_BACKOFF, 2),
+        PROBE_FIRST_BACKOFF * 4
+    );
+    // The waits between attempts add up to tens of seconds: longer than a CNI takes to sync a
+    // new pod's policy, short enough that the log line comes soon after startup.
+    let total: std::time::Duration = (0..PROBE_ATTEMPTS - 1)
+        .map(|n| probe_backoff(PROBE_FIRST_BACKOFF, n))
+        .sum();
+    assert!(total >= std::time::Duration::from_secs(20), "{total:?}");
+    assert!(total <= std::time::Duration::from_secs(120), "{total:?}");
+}
+
+#[tokio::test]
+async fn a_refused_connection_is_a_connect_error_so_it_is_retried() {
+    // What retry_probe keys on: the real probe reports a closed port as Connect, not Handshake.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let uri: http::Uri = format!("https://127.0.0.1:{port}").parse().unwrap();
+    let err = probe_uri(
+        &uri,
+        None,
+        RootCertStore::empty(),
+        Arc::new(provider(false)),
+    )
+    .await;
+    assert!(matches!(err, Err(TlsError::Connect(..))), "{err:?}");
+}
