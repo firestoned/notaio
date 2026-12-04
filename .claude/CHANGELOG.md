@@ -2,6 +2,35 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-04 11:50] - Hybrid signing in the shipped manifests (ADR-0030, roadmap 06 step 2)
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `deploy/controller/20-deployment.yaml`: commented `NOTAIO_OPENBAO_ML_DSA_KEY` and
+  `NOTAIO_TLS_REQUIRE_PQ` blocks beside the signer settings, saying what each needs (an `mldsa-65`
+  transit key on OpenBao 2.7 or later and its sign path in the policy; Kubernetes 1.33 or later
+  for the API server). Comments only: the deployment as shipped is unchanged.
+- `deploy/signer/development-patch.yaml`: the development signer signs hybrid; the Secret holds
+  `seed` and `mldsa-seed`, and the patch sets `NOTAIO_SIGNING_ML_DSA_KEY_FILE`.
+- `dev/openbao/use-signer.sh`: `development` creates both seeds, and replaces a Secret from before
+  ADR-0030 that has no `mldsa-seed`.
+- `docs/src/developer/index.md`: the development signer is hybrid.
+
+### Why
+v0.12.0 can sign hybrid, but the manifest an operator installs did not say how (ADR-0030,
+decision 7, step 2), and the development path was still Ed25519 alone (post-quantum rule, item 2).
+
+### Tests
+Both manifests parse; `shellcheck dev/openbao/use-signer.sh` clean. The development patch was not
+applied to a cluster here: no e2e suite uses the development signer.
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [ ] Requires cluster rollout (CRDs, profiles or controller)
+- [x] Config or examples change only
+- [ ] Documentation only
+
 ## [2026-12-04 07:30] - Release prep for v0.12.0
 
 **Author:** Erick Bourgeois
