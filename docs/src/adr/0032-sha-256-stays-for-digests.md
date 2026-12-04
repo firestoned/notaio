@@ -1,0 +1,1 @@
+--8<-- "adr/0032-sha-256-stays-for-digests.md"

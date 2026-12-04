@@ -66,3 +66,22 @@ In `audience-vectors.json`, with `audience-bundle-v1.schema.json` and `audience-
 | `refused-malformed` | none | refused: `Malformed` | The payload is not base64: refused. |
 | `refused-wrong-audience` | none | refused: `WrongSubject` | A valid bundle for another audience (conformance/nexus), where the consumer asked for conformance/artifactory: refused (ADR-0008, decision 7). |
 | `refused-lifetime-too-long` | none | refused: `LifetimeTooLong` | Validly signed and inside its window, but notAfter is 25 hours after issuedAt, past the one-day maximum: refused (ADR-0002, decision 5). |
+
+## Hybrid signatures
+
+In `hybrid-vectors.json`, through `conformance::hybrid_suite` and `run_hybrid` ([ADR-0030](../adr/0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md)). A file of its own, so the suites above are unchanged by it. Each vector names the keys the consumer trusts, from `conformance:v1` (ed25519) and `conformance-mldsa:v1` (ml-dsa-65), each with its algorithm, and the requirement it verifies under: `any` (one valid signature, every consumer before ADR-0030) or `hybrid` (a valid Ed25519 **and** ML-DSA-65 signature). No floor is involved.
+
+| Vector | Bundle | Requirement | Trusted | Verdict | What it checks |
+| --- | --- | --- | --- | --- | --- |
+| `accepted-hybrid-any` | policy | any | `conformance:v1`, `conformance-mldsa:v1` | accepted, v3 | An Ed25519 and an ML-DSA-65 signature, both keys trusted, requirement any: accepted. |
+| `accepted-hybrid-old-consumer` | policy | any | `conformance:v1` | accepted, v3 | The hybrid envelope at a consumer that trusts only the Ed25519 key, requirement any (every consumer before ADR-0030): accepted on the Ed25519 signature; the unknown key id is skipped. |
+| `accepted-hybrid-required` | policy | hybrid | `conformance:v1`, `conformance-mldsa:v1` | accepted, v3 | The hybrid envelope, both keys trusted, requirement hybrid: accepted. |
+| `accepted-ml-dsa-alone-any` | policy | any | `conformance-mldsa:v1` | accepted, v3 | An ML-DSA-65 signature alone, its key trusted, requirement any: accepted. |
+| `refused-ed25519-alone-hybrid` | policy | hybrid | `conformance:v1`, `conformance-mldsa:v1` | refused: `HybridIncomplete` | An Ed25519 signature alone, requirement hybrid: refused, no ML-DSA-65 half. |
+| `refused-ml-dsa-stripped-hybrid` | policy | hybrid | `conformance:v1`, `conformance-mldsa:v1` | refused: `HybridIncomplete` | The hybrid envelope with its ML-DSA-65 signature removed, requirement hybrid: refused (a downgrade). |
+| `refused-ml-dsa-forged-hybrid` | policy | hybrid | `conformance:v1`, `conformance-mldsa:v1` | refused: `HybridIncomplete` | The hybrid envelope with one bit of the ML-DSA-65 signature flipped, requirement hybrid: refused. |
+| `refused-ed25519-forged-hybrid` | policy | hybrid | `conformance:v1`, `conformance-mldsa:v1` | refused: `HybridIncomplete` | The hybrid envelope with one bit of the Ed25519 signature flipped, requirement hybrid: refused. |
+| `refused-ml-dsa-untrusted-hybrid` | policy | hybrid | `conformance:v1` | refused: `HybridIncomplete` | The hybrid envelope at a consumer that trusts only the Ed25519 key, requirement hybrid: refused. |
+| `refused-ml-dsa-under-ed25519-key-id` | policy | any | `conformance:v1`, `conformance-mldsa:v1` | refused: `NoValidSignature` | An ML-DSA-65 signature presented under the Ed25519 key id: checked as Ed25519, the key's algorithm, and refused (ADR-0030, decision 4). |
+| `accepted-audience-hybrid-required` | audience | hybrid | `conformance:v1`, `conformance-mldsa:v1` | accepted, v3 | A hybrid audience envelope, both keys trusted, requirement hybrid: accepted. |
+| `refused-audience-ed25519-alone-hybrid` | audience | hybrid | `conformance:v1`, `conformance-mldsa:v1` | refused: `HybridIncomplete` | An audience envelope with an Ed25519 signature alone, requirement hybrid: refused. |

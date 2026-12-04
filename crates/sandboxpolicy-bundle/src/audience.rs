@@ -8,7 +8,7 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use sandboxpolicy_types::{AudienceDefinition, AudienceRole, AudienceTraps};
 use serde::{Deserialize, Serialize};
 
-use crate::dsse::{pae, signed_envelope};
+use crate::dsse::{pae, sign_all, signed_envelope};
 use crate::verify::{check_signature, check_window};
 use crate::{
     content::sha256_digest, jcs, BundleError, BundleMeta, Envelope, Signer, SigningInput,
@@ -194,6 +194,18 @@ pub fn sign_audience_bundle(
     Ok(audience_envelope(&input.payload, signer.key_id(), &sig))
 }
 
+/// Signs an audience `payload` with every signer, in order, into one envelope (ADR-0030).
+///
+/// # Errors
+/// As [`crate::sign_bundle_with`].
+pub fn sign_audience_bundle_with(
+    payload: &AudienceBundlePayload,
+    signers: &[&dyn Signer],
+) -> Result<Envelope, BundleError> {
+    let input = audience_signing_input(payload)?;
+    sign_all(input.payload_type, &input.payload, &input.message, signers)
+}
+
 /// Verify an audience envelope and return the payload. Fails closed on every check, in the same
 /// order as [`crate::verify_bundle`]: payload type, signature, schema (and that the schema matches
 /// the definition's role), digest, the CA digest's form, the tripwire mark, validity window,
@@ -222,7 +234,7 @@ pub fn verify_audience_bundle(
     let bytes = STANDARD
         .decode(&env.payload)
         .map_err(|e| BundleError::Malformed(e.to_string()))?;
-    check_signature(env, &bytes, keys)?;
+    check_signature(env, &bytes, keys, opts.signatures)?;
     let payload: AudienceBundlePayload =
         serde_json::from_slice(&bytes).map_err(|e| BundleError::Malformed(e.to_string()))?;
     if payload.schema != payload.content.schema() {

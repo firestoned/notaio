@@ -99,6 +99,22 @@ pub fn audience_platform_namespace(raw: Option<&str>) -> anyhow::Result<Option<S
     Ok(Some(ns.to_string()))
 }
 
+/// `1` or `true` to offer only post-quantum TLS key exchange groups, so the controller fails to
+/// reach a server that offers none (ADR-0031, decision 3). Off by default.
+pub const ENV_TLS_REQUIRE_PQ: &str = "NOTAIO_TLS_REQUIRE_PQ";
+
+/// [`ENV_TLS_REQUIRE_PQ`]: unset or empty is off; `1` and `true` are on, `0` and `false` off.
+///
+/// # Errors
+/// Any other value, naming the variable: a typo must stop the controller, never be read as off.
+pub fn tls_require_pq(raw: Option<&str>) -> anyhow::Result<bool> {
+    match raw.unwrap_or_default() {
+        "" | "0" | "false" => Ok(false),
+        "1" | "true" => Ok(true),
+        other => anyhow::bail!("{ENV_TLS_REQUIRE_PQ}={other:?}: use true or false"),
+    }
+}
+
 /// `1` for JSON logs.
 pub const ENV_LOG_JSON: &str = "NOTAIO_LOG_JSON";
 /// The health and metrics listener's address (ADR-0010). Default `crate::http::DEFAULT_ADDR`.

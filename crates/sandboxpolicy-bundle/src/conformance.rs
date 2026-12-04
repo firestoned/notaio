@@ -20,7 +20,10 @@ use crate::floor::{
     accept, audience_floor_name, check_audience, next_audience_floor, FloorEntry, MemoryFloor,
     VersionFloor,
 };
-use crate::{verify_audience_bundle, BundleError, Envelope, TrustedKeys, VerifyOptions};
+use crate::{
+    verify_audience_bundle, BundleError, Envelope, SignatureAlgorithm, SignatureRequirement,
+    TrustedKeys, VerifyOptions,
+};
 
 /// The vectors, as generated: the [`Suite`] in JSON.
 pub const VECTORS_JSON: &str = include_str!("../conformance/vectors.json");
@@ -35,6 +38,10 @@ pub const PAYLOAD_SCHEMA_V4_JSON: &str = PAYLOAD_SCHEMA_JSON;
 /// The audience bundle vectors (ADR-0020), as generated: the [`AudienceSuite`] in JSON.
 pub const AUDIENCE_VECTORS_JSON: &str = include_str!("../conformance/audience-vectors.json");
 
+/// The hybrid signature vectors (ADR-0030), as generated: the [`HybridSuite`] in JSON. A file of
+/// its own, so the policy and audience suites, and every consumer's runner for them, are unchanged
+/// by it.
+pub const HYBRID_VECTORS_JSON: &str = include_str!("../conformance/hybrid-vectors.json");
 /// The JSON Schema of the registry audience bundle payload (`audience-bundle/v2`, ADR-0022).
 pub const AUDIENCE_PAYLOAD_SCHEMA_V2_JSON: &str =
     include_str!("../conformance/audience-bundle-v2.schema.json");
@@ -176,6 +183,7 @@ pub fn error_name(e: &BundleError) -> &'static str {
     match e {
         BundleError::PayloadType(_) => "PayloadType",
         BundleError::NoValidSignature => "NoValidSignature",
+        BundleError::HybridIncomplete { .. } => "HybridIncomplete",
         BundleError::Malformed(_) => "Malformed",
         BundleError::Schema(_) => "Schema",
         BundleError::DigestMismatch => "DigestMismatch",
@@ -293,5 +301,118 @@ fn judge(
             "expected {expect:?}, got {:?}",
             got.map_err(|e| error_name(&e))
         )),
+    }
+}
+
+/// The hybrid signature vectors (ADR-0030): which envelopes a consumer accepts under each
+/// [`SignatureRequirement`], with which keys trusted. Signatures only: no floor is involved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HybridSuite {
+    /// What this file is: `sandbox.firestoned.io/conformance/v1`.
+    pub schema: String,
+    /// Every key any vector trusts, each with its algorithm.
+    pub keys: Vec<HybridKey>,
+    pub vectors: Vec<HybridVector>,
+}
+
+/// A trusted key and its algorithm: the algorithm is configured with the key, never read from a
+/// signature (ADR-0030, decision 4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HybridKey {
+    pub key_id: String,
+    pub algorithm: SignatureAlgorithm,
+    /// Standard base64 of the public key: 32 bytes for Ed25519, the FIPS 204 encoding for
+    /// ML-DSA-65.
+    pub public_key: String,
+}
+
+/// Which bundle verifier a vector goes through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BundleKind {
+    /// `verify_bundle`.
+    Policy,
+    /// `verify_audience_bundle`.
+    Audience,
+}
+
+/// One case: an envelope, the keys and requirement the consumer verifies it with, and the verdict.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HybridVector {
+    pub name: String,
+    pub description: String,
+    pub now: Timestamp,
+    pub kind: BundleKind,
+    pub signatures: SignatureRequirement,
+    /// The key ids, from [`HybridSuite::keys`], the consumer trusts for this vector.
+    pub trusted: Vec<String>,
+    pub envelope: Envelope,
+    pub expect: Verdict,
+}
+
+/// The verdict of a hybrid vector.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "outcome", rename_all = "camelCase")]
+pub enum Verdict {
+    /// Verified, at this version.
+    Accepted { version: u64 },
+    /// Refused, for this reason: a [`BundleError`] variant name, see [`error_name`].
+    Refused { error: String },
+}
+
+/// The suite in [`HYBRID_VECTORS_JSON`].
+///
+/// # Errors
+/// Only if the checked-in file does not parse, which `make conformance-check` rules out.
+pub fn hybrid_suite() -> Result<HybridSuite, serde_json::Error> {
+    serde_json::from_str(HYBRID_VECTORS_JSON)
+}
+
+impl HybridSuite {
+    /// The keys among [`HybridSuite::keys`] whose ids are in `ids`, ready for verification.
+    ///
+    /// # Errors
+    /// `BundleError::Key` for a key that does not decode, or an id the suite does not list.
+    pub fn keys_for(&self, ids: &[String]) -> Result<TrustedKeys, BundleError> {
+        let mut keys = TrustedKeys::new();
+        for id in ids {
+            let k = self
+                .keys
+                .iter()
+                .find(|k| &k.key_id == id)
+                .ok_or_else(|| BundleError::Key(format!("no key {id} in the suite")))?;
+            let raw = STANDARD
+                .decode(&k.public_key)
+                .map_err(|e| BundleError::Key(e.to_string()))?;
+            keys.insert_key(&k.key_id, k.algorithm, &raw)?;
+        }
+        Ok(keys)
+    }
+}
+
+/// Checks a hybrid `vector` with this crate's verifiers, the vector's trusted keys and
+/// requirement, and compares with [`HybridVector::expect`].
+///
+/// # Errors
+/// A description of how the outcome differs from the verdict.
+pub fn run_hybrid(suite: &HybridSuite, vector: &HybridVector) -> Result<(), String> {
+    let keys = suite.keys_for(&vector.trusted).map_err(|e| e.to_string())?;
+    let mut opts = VerifyOptions::at(vector.now);
+    opts.signatures = vector.signatures;
+    let outcome = match vector.kind {
+        BundleKind::Policy => {
+            crate::verify_bundle(&vector.envelope, &keys, &opts).map(|p| p.meta.version)
+        }
+        BundleKind::Audience => {
+            verify_audience_bundle(&vector.envelope, &keys, &opts).map(|p| p.meta.version)
+        }
+    };
+    match (&vector.expect, outcome) {
+        (Verdict::Accepted { version }, Ok(got)) if *version == got => Ok(()),
+        (Verdict::Refused { error }, Err(e)) if error == error_name(&e) => Ok(()),
+        (want, got) => Err(format!("{}: expected {want:?}, got {got:?}", vector.name)),
     }
 }

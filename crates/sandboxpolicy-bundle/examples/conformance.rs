@@ -21,15 +21,17 @@ use std::process::ExitCode;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use jiff::{SignedDuration, Timestamp};
 use sandboxpolicy_bundle::conformance::{
-    AudienceSuite, Expect, PolicyCoordinates, Suite, TrustedKey, Vector,
+    AudienceSuite, BundleKind, Expect, HybridKey, HybridSuite, HybridVector, PolicyCoordinates,
+    Suite, TrustedKey, Vector, Verdict,
 };
 use sandboxpolicy_bundle::floor::FloorEntry;
 use sandboxpolicy_bundle::{
-    audience_envelope, sign_audience_bundle, sign_bundle, AudienceBundleContent,
-    AudienceBundlePayload, AudienceRef, BundleContent, BundleMeta, BundlePayload, BundleTool,
-    Ed25519Signer, Envelope, IncludeRef, PolicyRef, ProfileRef, Signature, Signer as _, Subjects,
-    AUDIENCE_PAYLOAD_TYPE, AUDIENCE_SCHEMA, AUDIENCE_SCHEMA_V2, MAX_BUNDLE_LIFETIME_SECONDS,
-    PAYLOAD_TYPE, SCHEMA,
+    audience_envelope, sign_audience_bundle, sign_audience_bundle_with, sign_bundle,
+    sign_bundle_with, AudienceBundleContent, AudienceBundlePayload, AudienceRef, BundleContent,
+    BundleMeta, BundlePayload, BundleTool, Ed25519Signer, Envelope, IncludeRef, MlDsa65Signer,
+    PolicyRef, ProfileRef, Signature, SignatureAlgorithm, SignatureRequirement, Signer as _,
+    Subjects, AUDIENCE_PAYLOAD_TYPE, AUDIENCE_SCHEMA, AUDIENCE_SCHEMA_V2,
+    MAX_BUNDLE_LIFETIME_SECONDS, PAYLOAD_TYPE, SCHEMA,
 };
 use sandboxpolicy_types::{
     Access, AudienceCredential, AudienceDefinition, AudienceGrant, AudienceRole, AudienceTraps,
@@ -660,6 +662,117 @@ fn audience_suite() -> Result<AudienceSuite, String> {
     })
 }
 
+// ADR-0030: hybrid signatures. Fixed, published, test-only seeds, like the Ed25519 one.
+
+/// The ML-DSA-65 key id of the hybrid vectors.
+const ML_KEY_ID: &str = "conformance-mldsa:v1";
+/// The trusted ML-DSA-65 seed. Test only.
+const ML_TRUSTED_SEED: [u8; 32] = [0x33; 32];
+
+fn ed_signer() -> Ed25519Signer {
+    Ed25519Signer::from_seed(KEY_ID, TRUSTED_SEED)
+}
+
+fn ml_signer() -> MlDsa65Signer {
+    MlDsa65Signer::from_seed(ML_KEY_ID, ML_TRUSTED_SEED)
+}
+
+/// The envelope with the first bit of signature `i` flipped.
+fn flip(mut env: Envelope, i: usize) -> Result<Envelope, String> {
+    let s = env.signatures.get_mut(i).ok_or("no such signature")?;
+    let mut raw = STANDARD.decode(&s.sig).map_err(|e| e.to_string())?;
+    raw[0] ^= 1;
+    s.sig = STANDARD.encode(raw);
+    Ok(env)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn hybrid_vector(
+    name: &str,
+    description: &str,
+    kind: BundleKind,
+    signatures: SignatureRequirement,
+    trusted: &[&str],
+    envelope: Envelope,
+    expect: Verdict,
+) -> HybridVector {
+    HybridVector {
+        name: name.into(),
+        description: description.into(),
+        now: at(12, 0),
+        kind,
+        signatures,
+        trusted: trusted.iter().map(|t| t.to_string()).collect(),
+        envelope,
+        expect,
+    }
+}
+
+fn hybrid_suite() -> Result<HybridSuite, String> {
+    use BundleKind::{Audience, Policy};
+    use SignatureRequirement::{Any, Hybrid};
+    let both = [KEY_ID, ML_KEY_ID];
+    let ok = Verdict::Accepted { version: 3 };
+    let refused = |e: &str| Verdict::Refused { error: e.into() };
+    let good = payload(UID, 3, at(11, 0))?;
+    let hybrid =
+        sign_bundle_with(&good, &[&ed_signer(), &ml_signer()]).map_err(|e| e.to_string())?;
+    let ed_alone = sign(&good, TRUSTED_SEED)?;
+    let ml_alone = sign_bundle(&good, &ml_signer()).map_err(|e| e.to_string())?;
+    let mut stripped = hybrid.clone();
+    stripped.signatures.retain(|s| s.keyid != ML_KEY_ID);
+    let mut wrong_key_id = ml_alone.clone();
+    if let Some(s) = wrong_key_id.signatures.first_mut() {
+        s.keyid = KEY_ID.into();
+    }
+    let audience = audience_payload(AUDIENCE_UID, 3, at(11, 0))?;
+    let audience_hybrid = sign_audience_bundle_with(&audience, &[&ed_signer(), &ml_signer()])
+        .map_err(|e| e.to_string())?;
+    let audience_ed = sign_audience(&audience, TRUSTED_SEED)?;
+    let vectors = vec![
+        hybrid_vector("accepted-hybrid-any", "An Ed25519 and an ML-DSA-65 signature, both keys trusted, requirement any: accepted.",
+            Policy, Any, &both, hybrid.clone(), ok.clone()),
+        hybrid_vector("accepted-hybrid-old-consumer", "The hybrid envelope at a consumer that trusts only the Ed25519 key, requirement any (every consumer before ADR-0030): accepted on the Ed25519 signature; the unknown key id is skipped.",
+            Policy, Any, &[KEY_ID], hybrid.clone(), ok.clone()),
+        hybrid_vector("accepted-hybrid-required", "The hybrid envelope, both keys trusted, requirement hybrid: accepted.",
+            Policy, Hybrid, &both, hybrid.clone(), ok.clone()),
+        hybrid_vector("accepted-ml-dsa-alone-any", "An ML-DSA-65 signature alone, its key trusted, requirement any: accepted.",
+            Policy, Any, &[ML_KEY_ID], ml_alone, ok.clone()),
+        hybrid_vector("refused-ed25519-alone-hybrid", "An Ed25519 signature alone, requirement hybrid: refused, no ML-DSA-65 half.",
+            Policy, Hybrid, &both, ed_alone, refused("HybridIncomplete")),
+        hybrid_vector("refused-ml-dsa-stripped-hybrid", "The hybrid envelope with its ML-DSA-65 signature removed, requirement hybrid: refused (a downgrade).",
+            Policy, Hybrid, &both, stripped, refused("HybridIncomplete")),
+        hybrid_vector("refused-ml-dsa-forged-hybrid", "The hybrid envelope with one bit of the ML-DSA-65 signature flipped, requirement hybrid: refused.",
+            Policy, Hybrid, &both, flip(hybrid.clone(), 1)?, refused("HybridIncomplete")),
+        hybrid_vector("refused-ed25519-forged-hybrid", "The hybrid envelope with one bit of the Ed25519 signature flipped, requirement hybrid: refused.",
+            Policy, Hybrid, &both, flip(hybrid.clone(), 0)?, refused("HybridIncomplete")),
+        hybrid_vector("refused-ml-dsa-untrusted-hybrid", "The hybrid envelope at a consumer that trusts only the Ed25519 key, requirement hybrid: refused.",
+            Policy, Hybrid, &[KEY_ID], hybrid, refused("HybridIncomplete")),
+        hybrid_vector("refused-ml-dsa-under-ed25519-key-id", "An ML-DSA-65 signature presented under the Ed25519 key id: checked as Ed25519, the key's algorithm, and refused (ADR-0030, decision 4).",
+            Policy, Any, &both, wrong_key_id, refused("NoValidSignature")),
+        hybrid_vector("accepted-audience-hybrid-required", "A hybrid audience envelope, both keys trusted, requirement hybrid: accepted.",
+            Audience, Hybrid, &both, audience_hybrid, ok),
+        hybrid_vector("refused-audience-ed25519-alone-hybrid", "An audience envelope with an Ed25519 signature alone, requirement hybrid: refused.",
+            Audience, Hybrid, &both, audience_ed, refused("HybridIncomplete")),
+    ];
+    Ok(HybridSuite {
+        schema: "sandbox.firestoned.io/conformance/v1".into(),
+        keys: vec![
+            HybridKey {
+                key_id: KEY_ID.into(),
+                algorithm: SignatureAlgorithm::Ed25519,
+                public_key: STANDARD.encode(ed_signer().verifying_key_bytes()),
+            },
+            HybridKey {
+                key_id: ML_KEY_ID.into(),
+                algorithm: SignatureAlgorithm::MlDsa65,
+                public_key: STANDARD.encode(ml_signer().verifying_key_bytes()),
+            },
+        ],
+        vectors,
+    })
+}
+
 fn main() -> ExitCode {
     let Some(dir) = std::env::args().nth(1).map(PathBuf::from) else {
         eprintln!("usage: conformance <dir>");
@@ -671,6 +784,9 @@ fn main() -> ExitCode {
         std::fs::write(dir.join("vectors.json"), vectors + "\n").map_err(|e| e.to_string())?;
         let schema = serde_json::to_string_pretty(&v4_schema()?).map_err(|e| e.to_string())?;
         std::fs::write(dir.join("bundle-v4.schema.json"), schema + "\n")
+            .map_err(|e| e.to_string())?;
+        let hybrid = serde_json::to_string_pretty(&hybrid_suite()?).map_err(|e| e.to_string())?;
+        std::fs::write(dir.join("hybrid-vectors.json"), hybrid + "\n")
             .map_err(|e| e.to_string())?;
         let audience =
             serde_json::to_string_pretty(&audience_suite()?).map_err(|e| e.to_string())?;

@@ -8,6 +8,10 @@ pub enum BundleError {
     PayloadType(String),
     #[error("no signature from a trusted key verified")]
     NoValidSignature,
+    /// Under `SignatureRequirement::Hybrid`, one algorithm has no valid signature from a trusted
+    /// key (ADR-0030, decision 5): the half was stripped, forged, or signed by an untrusted key.
+    #[error("hybrid signature incomplete: no valid {missing} signature from a trusted key")]
+    HybridIncomplete { missing: String },
     #[error("payload is not valid base64 or JSON: {0}")]
     Malformed(String),
     #[error("unsupported schema {0:?}")]

@@ -2,6 +2,153 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-03 23:45] - Hybrid bundle signatures, release N (ADR-0030, roadmap 06)
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `crates/sandboxpolicy-bundle/src/verify.rs`: `SignatureAlgorithm` (`ed25519`, `ml-dsa-65`);
+  `TrustedKeys` holds a typed key per id (`insert` unchanged for Ed25519, `insert_ml_dsa_65`,
+  `insert_key`, `algorithm`); `SignatureRequirement::{Any, Hybrid}` on `VerifyOptions`, `Any` from
+  `at()`; the check verifies each signature with its key's algorithm and, under `Hybrid`, requires
+  one valid signature of each.
+- `crates/sandboxpolicy-bundle/src/error.rs`: `BundleError::HybridIncomplete { missing }`.
+- `crates/sandboxpolicy-bundle/src/dsse.rs`, `audience.rs`, `lib.rs`: `MlDsa65Signer`,
+  `Envelope::with_signature`, `sign_bundle_with`, `sign_audience_bundle_with`; length constants.
+- `crates/sandboxpolicy-bundle/src/conformance.rs`, `examples/conformance.rs`,
+  `conformance/hybrid-vectors.json` (new): the hybrid suite, 12 vectors, `run_hybrid`. The policy and
+  audience suites are unchanged.
+- `crates/notaio/src/openbao.rs`: `NOTAIO_OPENBAO_ML_DSA_KEY` and `NOTAIO_OPENBAO_ML_DSA_KEY_VERSION`,
+  `TransitKey`, `sign_ml_dsa`, `parse_signature_of`, `ensure_version_of`; development
+  `NOTAIO_SIGNING_ML_DSA_KEY_FILE` and `NOTAIO_ML_DSA_KEY_ID`.
+- `crates/notaio/src/signer.rs`: both signers sign hybrid when configured; either half failing
+  publishes nothing; `is_hybrid`, logged at startup. Tests in `signer_tests.rs`.
+- `crates/notaio/src/reference.rs`: the four variables; the conformance page lists the hybrid suite.
+- `dev/openbao/setup.sh`, `check.sh`: a non-exportable `mldsa-65` key `notaio-mldsa`, sign-only in
+  the policy, its public key written for the e2e; `Makefile` passes it
+  (`NOTAIO_E2E_OPENBAO_ML_DSA_PUBLIC_KEY`) and forbids `aws-lc-rs`/`aws-lc-sys` in the bundle crate.
+- `crates/notaio/tests/e2e_openbao.rs`: `a_hybrid_controller_signs_with_both_transit_keys`.
+- Docs: ADR-0030 (implementation notes), `guides/consume-a-bundle.md`, `guides/openbao-signer.md`,
+  `architecture.md`, roadmap 06, `ROADMAPS.md`, `docs/src/reference/`.
+
+### Why
+A quantum attacker can forge an Ed25519 signature from the public key every consumer holds. With
+both signatures required, each algorithm must fall. Existing consumers accept a hybrid envelope on
+its Ed25519 half, so notaio can sign hybrid before they upgrade.
+
+### Dependencies
+`ml-dsa` 0.1.2 in `sandboxpolicy-bundle` (RustCrypto, `Apache-2.0 OR MIT`, pure Rust, default
+features off, `zeroize` on). Never independently audited, per its README: acceptable only inside a
+hybrid (post-quantum rule, item 6). `make deny` ok; `make bundle-deps-check`: 42 crates, none of
+17 forbidden.
+
+### Tests
+`tests/hybrid.rs` (22): each half stripped, forged, untrusted or under the wrong key id; old
+consumers; typed keys; deterministic seeds; audience bundles. 12 hybrid conformance vectors.
+OpenBao configuration and signature parsing tests; signer tests. Full gate green. `make kind-e2e-ci
+E2E_SUITE=openbao` on a fresh cluster: 3 of 3, the controller signing through `notaio` and
+`notaio-mldsa` on OpenBao 2.7.1 and the bundle verifying under `Hybrid`. `dev/openbao/check.sh`
+gained the ML-DSA checks; it was not run here.
+
+### Threat model pass
+Full pass, stamp updated (ADR-0030 release N built, N+1 not). A new "Implemented here" row for
+hybrid signatures, stating that `Any` is still the default; the T8.2 custody row covers the second
+key; the "Not covered yet" quantum row now says signatures are post-quantum only where both sides
+opted in. `docs/air/` unchanged.
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API): additive. `VerifyOptions` and
+  `BundleError` gain a member, so a struct literal or an exhaustive match adds it;
+  `VerifyOptions::at` and `TrustedKeys::insert` are unchanged.
+- [x] Requires cluster rollout (CRDs, profiles or controller): a new controller image; hybrid is
+  opt-in.
+- [ ] Config or examples change only
+- [ ] Documentation only
+
+## [2026-12-03 22:30] - Post-quantum key exchange for the controller (ADR-0031, roadmap 06 phase 1)
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `crates/notaio/src/tls.rs` (new): the controller's crypto provider, rustls on `aws-lc-rs` with
+  `X25519MLKEM768` offered first; `install` sets it as the process default before any client, so
+  `kube` uses it; `is_post_quantum`; `negotiated_group` and `probe_uri`, a startup probe that logs
+  the group each server negotiates (`info` post-quantum, `warn` classical), five-second timeout,
+  never fatal. Tests in `tls_tests.rs`.
+- `crates/notaio/src/cli.rs`: `NOTAIO_TLS_REQUIRE_PQ` (`true`/`1`, `false`/`0`, unset off; any
+  other value stops the controller): offer only post-quantum groups.
+- `crates/notaio/src/openbao.rs`: the transit client uses the process provider (was `ring`);
+  `probe_tls`. `crates/notaio/src/signer.rs`: `BundleSigner::probe_tls`.
+- `crates/notaio/src/main.rs`: installs the provider first; `kube::Config::infer` then
+  `Client::try_from`; probes the API server and OpenBao in the background.
+- `crates/notaio/src/reference.rs`, `docs/src/reference/environment.md`: the new variable.
+- `crates/notaio/Cargo.toml`, `Cargo.lock`: `rustls` (`aws_lc_rs`, `prefer-post-quantum`),
+  `hyper-rustls` and `kube` (`aws-lc-rs`, kube's default features off) in place of `ring`;
+  `tokio-rustls` for the probe; `rcgen` (dev, `aws_lc_rs`) for test certificates. `ring` is no
+  longer compiled for any target.
+- `crates/notaio/tests/e2e_openbao.rs`: `a_controller_negotiates_x25519mlkem768_with_openbao`.
+- Docs: ADR-0031 implemented, `architecture.md`, `guides/openbao-signer.md`, roadmap 06, `ROADMAPS.md`.
+
+### Why
+The `ring` provider has no ML-KEM group, so a recording of the controller's traffic (the OpenBao
+login and token included) could be decrypted by a later quantum attacker. Post-quantum rule.
+
+### Dependencies
+`aws-lc-rs` 1.19 / `aws-lc-sys` 0.47 (ISC, Apache-2.0, MIT, BSD-3-Clause; builds C, in the `notaio`
+binary only, never in the bundle crate), `tokio-rustls` 0.26 (MIT/Apache-2.0, already in the tree
+through `hyper-rustls`), `rcgen` 0.14 (MIT/Apache-2.0, dev only). `make deny`: advisories,
+bans, licenses and sources ok.
+
+### Tests
+`tls_tests`: loopback handshakes negotiate `X25519MLKEM768`, fall back to `X25519` against a
+classical server, refuse a classical server when PQ is required, still reach a PQ one; `cli_tests`
+for the variable. fmt-check, clippy, test, manifests-check, docs-reference-check, conformance-check,
+bundle-deps-check green. `make kind-e2e-ci E2E_SUITE=openbao` on a fresh cluster: 2 of 2, the
+controller negotiating `X25519MLKEM768` with OpenBao 2.7.1.
+
+### Threat model pass
+Full pass, stamp bumped against ADR-0032. A new "Implemented here" row for the controller's key
+exchange; the T8.2 signing-key row notes the key exchange; the "Not covered yet" quantum row now
+covers signatures only (ADR-0030 accepted, not implemented) and classical API servers before
+Kubernetes 1.33. ADR-0032 changes nothing. `docs/air/` unchanged.
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [x] Requires cluster rollout (CRDs, profiles or controller): a new controller image
+- [ ] Config or examples change only
+- [ ] Documentation only
+
+## [2026-12-03 21:10] - Roadmap 06 phase 0: three proposed ADRs, facts checked
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `docs/adr/0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md` (Proposed): two DSSE
+  signatures, Ed25519 and ML-DSA-65, the ML-DSA key in OpenBao transit (`mldsa-65`), the algorithm
+  per trusted key, a `Hybrid` verifier requirement, rollout in which old consumers keep working.
+- `docs/adr/0031-post-quantum-key-exchange-for-the-controller.md` (Proposed): rustls on
+  `aws-lc-rs` with `X25519MLKEM768` preferred, for OpenBao and the API server;
+  `NOTAIO_TLS_REQUIRE_PQ` to require it later.
+- `docs/adr/0032-sha-256-stays-for-digests.md` (Proposed).
+- Site stubs, ADR index and nav for the three; `.github/community/06-post-quantum-cryptography.md`
+  (facts, revised order); `ROADMAPS.md` row 06.
+
+### Why
+Facts checked 2026-12-03: OpenBao 2.7 transit has `mldsa-65` (the dev OpenBao is 2.7.1);
+RustCrypto `ml-dsa` 0.1.2 and `aws-lc-rs` 1.19 pass `deny.toml`, and `ml-dsa` passes
+`bundle-deps-check` (never independently audited, acceptable inside a hybrid); Kubernetes 1.33 and
+later negotiate `X25519MLKEM768`; Sigstore has no released PQC. The verifier accepts any one
+valid signature, so existing consumers accept a hybrid envelope.
+
+### Also
+`make kind-e2e-ci E2E_SUITE=audience` on a fresh cluster: 4 of 4, including ADR-0029's new test.
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [ ] Requires cluster rollout (CRDs, profiles or controller)
+- [ ] Config or examples change only
+- [x] Documentation only
+
 ## [2026-12-03 20:05] - Post-quantum rule and roadmap 06
 
 **Author:** Erick Bourgeois

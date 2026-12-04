@@ -204,6 +204,9 @@ nav:
       - "ADR-0027: A signed digest for the CA reference": adr/0027-a-signed-digest-for-the-ca-reference.md
       - "ADR-0028: A pull-only registry is outside the audience set": adr/0028-a-pull-only-registry-is-outside-the-audience-set.md
       - "ADR-0029: A signed mark that skips tripwire body checks": adr/0029-a-signed-mark-that-skips-tripwire-body-checks.md
+      - "ADR-0030: Hybrid bundle signatures, Ed25519 and ML-DSA-65": adr/0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md
+      - "ADR-0031: Post-quantum key exchange for the controller": adr/0031-post-quantum-key-exchange-for-the-controller.md
+      - "ADR-0032: SHA-256 stays for digests": adr/0032-sha-256-stays-for-digests.md
   - Reference:
       - Glossary: glossary.md
       - CRD API: reference/crds.md

@@ -6,7 +6,8 @@
 #
 #   - OpenBao is initialised, unsealed by the static seal (roadmap 02), and its data is in
 #     PostgreSQL
-#   - transit key notaio is ed25519 and not exportable
+#   - transit key notaio is ed25519 and not exportable; notaio-mldsa is mldsa-65 and not
+#     exportable (ADR-0030)
 #   - notaio-system/notaio logs in (projected token, audience openbao) and can sign
 #   - ...and cannot export or rotate the key, read its config, use another key, encrypt, or
 #     list policies
@@ -64,6 +65,9 @@ expect "data in PostgreSQL" t "$rows"
 key=$(bao_root read -format=json transit/keys/notaio)
 expect "transit key notaio type" ed25519 "$(jq -r .data.type <<<"$key")"
 expect "transit key notaio exportable" false "$(jq -r .data.exportable <<<"$key")"
+key=$(bao_root read -format=json transit/keys/notaio-mldsa)
+expect "transit key notaio-mldsa type" mldsa-65 "$(jq -r .data.type <<<"$key")"
+expect "transit key notaio-mldsa exportable" false "$(jq -r .data.exportable <<<"$key")"
 
 if ! kubectl get namespace notaio-system >/dev/null 2>&1; then
   kubectl create namespace notaio-system >/dev/null
@@ -102,6 +106,9 @@ if login > /tmp/login; then
   echo "login=ok"
   cat /tmp/login
   echo "sign=$(r bao write transit/sign/notaio input=aGVsbG8=)"
+  echo "sign-mldsa=$(r bao write transit/sign/notaio-mldsa input=aGVsbG8=)"
+  echo "export-mldsa=$(r bao read transit/export/signing-key/notaio-mldsa)"
+  echo "rotate-mldsa=$(r bao write -f transit/keys/notaio-mldsa/rotate)"
   echo "export=$(r bao read transit/export/signing-key/notaio)"
   echo "rotate=$(r bao write -f transit/keys/notaio/rotate)"
   echo "read-key=$(r bao read transit/keys/notaio)"
@@ -176,7 +183,8 @@ out=$(result openbao-check-notaio notaio-system)
 expect "log in (role notaio)" ok "$(field login "$out")"
 echo "        (logged in on attempt $(field attempts "$out"); a new pod waits for the NetworkPolicy)"
 expect "sign with transit/notaio" allowed "$(field sign "$out")"
-for op in export rotate read-key other-key encrypt list-policies; do
+expect "sign with transit/notaio-mldsa" allowed "$(field sign-mldsa "$out")"
+for op in export rotate read-key other-key encrypt list-policies export-mldsa rotate-mldsa; do
   expect "$op" denied "$(field "$op" "$out")"
 done
 echo "other identities"

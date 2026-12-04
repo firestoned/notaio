@@ -47,6 +47,35 @@ keys.insert("notaio:v1", public_key_bytes)?;     // [u8; 32]
 
 During a [key rotation](rotate-the-signing-key.md) you trust two versions for a while.
 
+### Hybrid signatures (ADR-0030)
+
+notaio can sign each bundle twice, Ed25519 and ML-DSA-65 (FIPS 204), so that a quantum computer
+that breaks Ed25519 still cannot forge one
+([ADR-0030](../adr/0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md)). Trust the ML-DSA key
+by its own key id (`notaio-mldsa:v<N>`), with its algorithm; the algorithm comes from your
+configuration, never from the signature:
+
+```rust
+keys.insert("notaio:v1", ed25519_public)?;                    // [u8; 32]
+keys.insert_ml_dsa_65("notaio-mldsa:v1", &ml_dsa_public)?;    // 1952 bytes, FIPS 204
+// or, from configuration that names each key's algorithm:
+keys.insert_key(id, SignatureAlgorithm::parse("ml-dsa-65").unwrap(), &raw)?;
+
+let mut opts = VerifyOptions::at(now);
+opts.signatures = SignatureRequirement::Hybrid;               // both halves required
+let payload = verify_bundle(&envelope, &keys, &opts)?;
+```
+
+`VerifyOptions::at` defaults to `SignatureRequirement::Any`, which accepts one valid signature
+from a trusted key, as every release before did. Under `Hybrid`, an envelope missing a valid
+signature of either algorithm from a trusted key is refused with
+`BundleError::HybridIncomplete { missing }`. A consumer that trusts only the Ed25519 key keeps
+accepting hybrid envelopes: it skips the signature under the key id it does not know. So the order
+is free: notaio can sign hybrid before you trust the ML-DSA key, and you switch to `Hybrid` once
+you do. A later release makes `Hybrid` the default. The `hybrid-vectors.json` conformance suite
+(`conformance::hybrid_suite`, `run_hybrid`) covers both requirements; the policy and audience
+suites are unchanged by it.
+
 ## Verify, record, then act
 
 Keep the highest version accepted per policy across restarts, and write it down before acting on

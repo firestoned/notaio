@@ -162,4 +162,10 @@ fn the_conformance_page_lists_policy_and_audience_vectors() {
     assert!(p.contains("## Audience bundles"), "{p}");
     assert!(p.contains("| `refused-policy-envelope` |"), "{p}");
     assert!(p.contains("| `refused-below-min-version` |"), "{p}");
+    // ADR-0030: the hybrid suite, with its requirement column.
+    assert!(p.contains("## Hybrid signatures"), "{p}");
+    assert!(
+        p.contains("| `refused-ml-dsa-stripped-hybrid` | policy | hybrid |"),
+        "{p}"
+    );
 }

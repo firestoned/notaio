@@ -92,3 +92,30 @@ fn any_other_bundle_schema_stops_the_controller_naming_the_variable() {
         assert!(e.contains("removed"), "{bad:?}: {e}");
     }
 }
+
+// ADR-0031, decision 3: requiring post-quantum key exchange is off unless asked for, and a value
+// that is not a boolean stops the controller rather than being read as either.
+
+#[test]
+fn tls_require_pq_is_off_when_unset_or_empty() {
+    assert!(!tls_require_pq(None).unwrap());
+    assert!(!tls_require_pq(Some("")).unwrap());
+}
+
+#[test]
+fn tls_require_pq_reads_true_and_false() {
+    for raw in ["1", "true"] {
+        assert!(tls_require_pq(Some(raw)).unwrap(), "{raw}");
+    }
+    for raw in ["0", "false"] {
+        assert!(!tls_require_pq(Some(raw)).unwrap(), "{raw}");
+    }
+}
+
+#[test]
+fn tls_require_pq_refuses_anything_else_naming_the_variable() {
+    for raw in ["yes", "TRUE", "on", "2", " true"] {
+        let err = tls_require_pq(Some(raw)).unwrap_err().to_string();
+        assert!(err.contains(ENV_TLS_REQUIRE_PQ), "{raw}: {err}");
+    }
+}

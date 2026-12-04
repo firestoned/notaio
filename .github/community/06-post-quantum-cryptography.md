@@ -3,8 +3,9 @@
 
 # Roadmap 06: post-quantum cryptography, hybrid first, consumers first
 
-- **Status:** Opened 2026-12-03. Phase 0 (design) not started. Nothing in the repository is
-  post-quantum today (section 2).
+- **Status:** Opened 2026-12-03. Phase 0 drafted the same day: ADR-0030 (hybrid signatures),
+  ADR-0031 (post-quantum TLS) and ADR-0032 (SHA-256 stays), Accepted; the open facts are
+  checked (section 3). Nothing in the repository is post-quantum yet (section 2).
 - **Milestone:** M4 in [`ROADMAPS.md`](../../ROADMAPS.md)
 - **Related:** `.claude/rules/post-quantum-cryptography.md` (the rule this roadmap brings the
   repository up to); ADR-0002 (the bundle contract), ADR-0004 (signing key custody in OpenBao
@@ -67,7 +68,30 @@ Constraints the code imposes:
   consumers take a release that verifies both shapes, then notaio signs hybrid, then the
   classical-only shape is refused.
 
-## 3. Decisions to make (phase 0, one ADR each)
+## 3. Decisions (phase 0)
+
+Decisions 1 to 4 are one ADR, ADR-0030, because they are one contract; decision 5 is ADR-0031,
+decision 6 ADR-0032. Facts checked 2026-12-03, in a scratch copy and against upstream release
+notes:
+
+- **OpenBao transit has ML-DSA** from 2.7.0: key types `mldsa-44`, `mldsa-65`, `mldsa-87`, pure
+  ML-DSA signatures (openbao PR 3909). `dev/openbao` runs 2.7.1. OpenBao 2.7 listeners also take
+  `X25519MLKEM768` (PR 3769). Decision 3 is answered: the key stays in OpenBao.
+- **RustCrypto `ml-dsa` 0.1.2**: `Apache-2.0 OR MIT`, pure Rust, passes `deny.toml` and
+  `make bundle-deps-check` (48 crates, none forbidden). Its README: never independently audited.
+  Acceptable inside a hybrid only (the rule, item 6).
+- **`aws-lc-rs` 1.19 and `aws-lc-sys` 0.47** pass `deny.toml` and build on Linux; `kube-client`
+  5.2 has an `aws-lc-rs` feature.
+- **Kubernetes 1.33 and later** negotiate `X25519MLKEM768` by default (built with Go 1.24).
+- **Sigstore** has no released post-quantum signing in cosign, Fulcio or Rekor; ML-DSA work and
+  algorithm agility are in progress upstream. S8 stays an upstream gap.
+- **The rollout is simpler than section 4 first assumed.** `check_signature` accepts an envelope
+  when any signature verifies under a trusted key and skips unknown key ids, so every existing
+  consumer accepts a hybrid envelope on its Ed25519 signature. notaio can sign hybrid before
+  consumers verify it (ADR-0030, decision 7).
+
+The decisions as first listed:
+
 
 1. **The hybrid signature shape.** Two DSSE signatures (Ed25519 and ML-DSA-65, separate key ids)
    or one composite signature (draft-ietf-lamps-pq-composite-sigs). The two-signature shape needs
@@ -155,3 +179,22 @@ OpenBao versions. Adopt each as it ships PQC; until then they stay in the threat
   point of the chain until it can; its ADR must say so.
 - **A C provider in the controller.** `aws-lc-rs` adds a C build to the `notaio` binary. It stays
   out of the bundle crate, and the image scanning of ADR-0012 covers it.
+
+## 7. Revised order, after phase 0
+
+ADR-0030's rollout replaces phases 2 to 6 above, since an old consumer accepts a hybrid envelope:
+
+1. Phase 1 (ADR-0031): the controller's TLS on `aws-lc-rs`, `X25519MLKEM768` preferred.
+   **Done 2026-12-03**: `crates/notaio/src/tls.rs`, `ring` out of the build, the negotiated group
+   logged per server, `NOTAIO_TLS_REQUIRE_PQ`; `e2e_openbao` negotiates `X25519MLKEM768` with
+   OpenBao 2.7. S4 and S5 are post-quantum wherever the server offers it.
+2. Release N: the bundle crate verifies ML-DSA-65 and offers `Hybrid`; notaio can sign with both
+   keys; conformance vectors. **Built 2026-12-03**: typed `TrustedKeys`, `SignatureRequirement`,
+   `HybridIncomplete`, `MlDsa65Signer`, `sign_bundle_with`; `NOTAIO_OPENBAO_ML_DSA_KEY` and its
+   version pin; `hybrid-vectors.json` (12 vectors); `dev/openbao` creates `notaio-mldsa`;
+   `e2e_openbao` signs hybrid through OpenBao 2.7.1 and verifies under `Hybrid`. Ships with the
+   next notaio release.
+3. Operators add the `mldsa-65` transit key; bundles carry both signatures.
+4. Consumers trust the ML-DSA key and switch to `Hybrid`.
+5. Release N+1: `Hybrid` is the default, notaio refuses an Ed25519 key alone.
+6. Phase 7 (external signatures) is unchanged.
