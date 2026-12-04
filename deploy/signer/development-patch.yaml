@@ -2,8 +2,12 @@
 # can sign any bundle, which the threat model forbids for production (T8.2, ADR-0004). The e2e
 # suites never use it: they run the deployment as it ships, with OpenBao.
 #
+# It signs hybrid, as production should (ADR-0030): an Ed25519 seed and an ML-DSA-65 seed, 32 random
+# bytes each, key ids dev and dev-mldsa.
+#
 #   kubectl -n notaio-system create secret generic notaio-dev-signing-key \
-#     --from-literal=seed="$(head -c 32 /dev/urandom | base64)"
+#     --from-literal=seed="$(head -c 32 /dev/urandom | base64)" \
+#     --from-literal=mldsa-seed="$(head -c 32 /dev/urandom | base64)"
 #   kubectl -n notaio-system patch deployment notaio --type strategic \
 #     --patch-file deploy/signer/development-patch.yaml
 #
@@ -22,6 +26,8 @@ spec:
               value: /var/run/notaio/signing/seed
             - name: NOTAIO_KEY_ID
               value: dev
+            - name: NOTAIO_SIGNING_ML_DSA_KEY_FILE
+              value: /var/run/notaio/signing/mldsa-seed
           volumeMounts:
             - mountPath: /var/run/secrets/openbao
               $patch: delete

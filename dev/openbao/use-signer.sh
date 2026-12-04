@@ -47,13 +47,18 @@ case "$MODE" in
     ;;
   development)
     image=$(current_image)
-    "${K[@]}" -n "$NS" get secret notaio-dev-signing-key >/dev/null 2>&1 || \
+    # A Secret from before ADR-0030 has no ML-DSA seed: replace it, the development key is disposable.
+    if [ -z "$("${K[@]}" -n "$NS" get secret notaio-dev-signing-key \
+        -o jsonpath='{.data.mldsa-seed}' 2>/dev/null)" ]; then
+      "${K[@]}" -n "$NS" delete secret notaio-dev-signing-key --ignore-not-found >/dev/null
       "${K[@]}" -n "$NS" create secret generic notaio-dev-signing-key \
-        --from-literal=seed="$(head -c 32 /dev/urandom | base64)" >/dev/null
+        --from-literal=seed="$(head -c 32 /dev/urandom | base64)" \
+        --from-literal=mldsa-seed="$(head -c 32 /dev/urandom | base64)" >/dev/null
+    fi
     "${K[@]}" -n "$NS" patch deployment notaio --type strategic \
       --patch-file "$ROOT/deploy/signer/development-patch.yaml" >/dev/null
     "${K[@]}" -n "$NS" rollout status deployment/notaio --timeout=180s >/dev/null
-    echo "notaio: signing with a development seed ($image); never in production"
+    echo "notaio: signing hybrid with development seeds ($image); never in production"
     ;;
   *)
     echo "mode must be ca, openbao or development" >&2

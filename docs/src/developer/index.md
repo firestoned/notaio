@@ -115,8 +115,9 @@ published and the policy reports `Ready=False, SigningFailed`. Both targets unse
 afterwards.
 
 For a local experiment without OpenBao, `dev/openbao/use-signer.sh <kubeconfig> development`
-switches to a development seed (`deploy/signer/development-patch.yaml`), and `openbao` switches
-back. Never in production: anyone who can read the seed's Secret can sign.
+switches to development seeds (`deploy/signer/development-patch.yaml`), and `openbao` switches
+back. The development signer signs hybrid, an Ed25519 seed and an ML-DSA-65 seed, key ids `dev`
+and `dev-mldsa` (ADR-0030). Never in production: anyone who can read the seeds' Secret can sign.
 
 ## Consuming a bundle
 

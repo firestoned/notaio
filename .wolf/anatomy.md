@@ -1,6 +1,6 @@
 # anatomy.md
 
-> Auto-maintained by OpenWolf. Last scanned: 2026-12-04T01:00:01.470Z
+> Auto-maintained by OpenWolf. Last scanned: 2026-12-04T01:33:09.068Z
 > Files: 115 tracked | Anatomy hits: 0 | Misses: 0
 
 > Project structure index. Auto-maintained by OpenWolf hooks and daemon.
@@ -164,7 +164,7 @@
 
 - `00-namespace.yaml` — K8s Namespace: sicario-system (~101 tok)
 - `10-rbac.yaml` — K8s ServiceAccount: sicario (~558 tok)
-- `20-deployment.yaml` — K8s Deployment: sicario (~546 tok)
+- `20-deployment.yaml` — K8s Deployment (~1850 tok)
 - `30-networkpolicy.yaml` — Sicario takes no inbound connections and makes outbound calls only to DNS and the Kubernetes (~204 tok)
 
 ## deploy/crds/

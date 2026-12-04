@@ -93,6 +93,20 @@ spec:
               value: /var/run/notaio/openbao-ca/ca.crt
             # To stage key rotations, pin the version notaio signs with: add
             # NOTAIO_OPENBAO_KEY_VERSION. Unset, it signs with the latest. See the rotation guide.
+            # Hybrid signatures (ADR-0030): name a second transit key of type mldsa-65 (OpenBao 2.7
+            # or later) and every bundle carries an Ed25519 and an ML-DSA-65 signature; nothing is
+            # published if either fails. The OpenBao policy must allow update on its transit/sign
+            # path too. Consumers that know only the Ed25519 key keep accepting the bundle; give
+            # them the ML-DSA public key (key id <key>:v<N>) so they can require both. Its version
+            # is pinned on its own, with NOTAIO_OPENBAO_ML_DSA_KEY_VERSION. See the OpenBao signer
+            # guide.
+            # - name: NOTAIO_OPENBAO_ML_DSA_KEY
+            #   value: notaio-mldsa
+            # Offer only post-quantum TLS key exchange groups (ADR-0031), once OpenBao (2.7 or
+            # later) and the API server (Kubernetes 1.33 or later) both negotiate X25519MLKEM768:
+            # the controller log names the group each one negotiated at startup.
+            # - name: NOTAIO_TLS_REQUIRE_PQ
+            #   value: "true"
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
