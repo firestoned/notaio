@@ -23,6 +23,10 @@
     },
     "schema": {
       "type": "string"
+    },
+    "traps": {
+      "description": "How the consumer's tripwires treat the audience's routes (ADR-0029). Present only for\n`body: skip`: a bundle without it reads as `match`, and a `match` audience is signed byte\nfor byte as before. A consumer that does not know it matches the body, the stricter\nbehaviour, so it meets the forward rule (ADR-0027, decision 7).",
+      "$ref": "#/$defs/AudienceTraps"
     }
   },
   "required": [
@@ -194,6 +198,17 @@
           "const": "registry"
         }
       ]
+    },
+    "AudienceTraps": {
+      "description": "How the consumer's tripwires treat an audience's routes (ADR-0029). Signed beside the\ndefinition, at the audience bundle payload's top level, and approved per audience by the\nceiling.",
+      "type": "object",
+      "properties": {
+        "body": {
+          "description": "`match` (the default) or `skip`.",
+          "$ref": "#/$defs/TrapsBody",
+          "default": "match"
+        }
+      }
     },
     "Backend": {
       "description": "How the consumer obtains the credential, the vocabulary mediatore implements.",
@@ -436,6 +451,21 @@
       "required": [
         "name",
         "tokenKey"
+      ]
+    },
+    "TrapsBody": {
+      "description": "Whether the consumer's tripwire matcher reads the bodies of requests on an audience's routes\n(ADR-0029; mediatore ADR-0069, decision 6).",
+      "oneOf": [
+        {
+          "description": "Bodies are matched, as on every route. The default.",
+          "type": "string",
+          "const": "match"
+        },
+        {
+          "description": "Bodies are not matched; headers, path and query still are. For an audience that carries\nthe agent's own conversation (a model API). The ceiling must approve it (L014), and a\nregistry audience may not carry it (L039).",
+          "type": "string",
+          "const": "skip"
+        }
       ]
     }
   }

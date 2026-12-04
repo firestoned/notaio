@@ -226,6 +226,20 @@ top-level payload field you do not know: notaio adds one only when ignoring it f
 that builds an `AudienceBundlePayload` in a struct literal writes `ca_sha256`;
 `AudienceBundlePayload::new` leaves it out and `with_ca_sha256` sets it.
 
+The release after v0.11.1 signs a tripwire mark the same way
+([ADR-0029](../adr/0029-a-signed-mark-that-skips-tripwire-body-checks.md)).
+`AudienceBundlePayload` gains `traps: AudienceTraps` (`traps` in JSON, `{"body": "skip"}`), from
+`sandboxpolicy-types`, present only when the audience's request bodies are not to be matched for
+tripwire bait. A payload without it reads as `body: match` (`AudienceTraps::default()`), and a
+`match` audience is signed byte for byte as before. `verify_audience_bundle` refuses `skip` on a
+registry definition, and a `body` that is neither `match` nor `skip` (`Malformed`). A consumer
+that does not know the field matches every body, which is the stricter behaviour. One that knows
+it reads `payload.traps.skips_body()` from the verified payload and matches only headers, path and
+query on that audience's routes. notaio publishes a `skip` audience to a policy only once the
+policy's ceiling approves it, so the consumer does not check the approval again. Adding or
+removing the mark moves the version, not the content digest. Code that builds an
+`AudienceBundlePayload` in a struct literal writes `traps`; `with_traps` sets it.
+
 ## What to enforce
 
 Everything in `payload.content`: every knob's step (all of them are present, grants applied), the

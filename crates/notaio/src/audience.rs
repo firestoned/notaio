@@ -22,6 +22,7 @@ use notaio::refresh;
 use sandboxpolicy_api::{SandboxAudience, SandboxAudienceStatus};
 use sandboxpolicy_core::evaluate::condition;
 use sandboxpolicy_core::{evaluate_audience, AudienceCatalog, AudienceEvalInput};
+use sandboxpolicy_types::{AudienceTraps, TrapsBody};
 use serde_json::json;
 
 use crate::error::Error;
@@ -35,6 +36,10 @@ pub const AUDIENCE_BUNDLE_KEY: &str = "audience.dsse.json";
 /// The annotation recording the `caSha256` the published bundle signs, beside its version and
 /// content digest; absent when it signs none (ADR-0027, decision 6).
 pub const ANN_CA_SHA256: &str = "sandbox.firestoned.io/ca-sha256";
+
+/// The annotation recording the tripwire mark the published bundle signs, beside its version and
+/// content digest; absent for `match` (ADR-0029, decision 6).
+pub const ANN_TRAPS_BODY: &str = "sandbox.firestoned.io/traps-body";
 
 /// How long to wait before trying a refused publication again.
 const REFUSED_REQUEUE: StdDuration = StdDuration::from_secs(300);
@@ -110,18 +115,28 @@ pub async fn reconcile_audience(
     };
     let cm_version: Option<u64> = ann(ANN_VERSION).and_then(|v| v.parse().ok());
     let prev = audience.status.clone().unwrap_or_default();
-    // The CA digest last signed travels with the version and the content digest, from whichever
-    // source holds the higher version (ADR-0027, decision 6).
-    let (prev_version, prev_digest, prev_ca_sha256) = match (prev.bundle_version, cm_version) {
-        (Some(s), Some(c)) if c > s => (Some(c), ann(ANN_DIGEST), ann(ANN_CA_SHA256)),
-        (Some(s), _) => (
-            Some(s),
-            prev.bundle_digest.clone(),
-            prev.bundle_ca_sha256.clone(),
-        ),
-        (None, Some(c)) => (Some(c), ann(ANN_DIGEST), ann(ANN_CA_SHA256)),
-        (None, None) => (None, None, None),
+    // The CA digest and the tripwire mark last signed travel with the version and the content
+    // digest, from whichever source holds the higher version (ADR-0027 and ADR-0029, decision 6).
+    // An annotation that is not a mark reads as `match`, which at worst re-signs once.
+    let ann_traps = || AudienceTraps {
+        body: ann(ANN_TRAPS_BODY)
+            .and_then(|b| TrapsBody::parse(&b))
+            .unwrap_or_default(),
     };
+    let (prev_version, prev_digest, prev_ca_sha256, prev_traps) =
+        match (prev.bundle_version, cm_version) {
+            (Some(s), Some(c)) if c > s => {
+                (Some(c), ann(ANN_DIGEST), ann(ANN_CA_SHA256), ann_traps())
+            }
+            (Some(s), _) => (
+                Some(s),
+                prev.bundle_digest.clone(),
+                prev.bundle_ca_sha256.clone(),
+                prev.bundle_traps,
+            ),
+            (None, Some(c)) => (Some(c), ann(ANN_DIGEST), ann(ANN_CA_SHA256), ann_traps()),
+            (None, None) => (None, None, None, AudienceTraps::default()),
+        };
 
     let all = snapshot(&actx.audiences, Some(&audience));
     let catalog = AudienceCatalog::new(&actx.platform_namespace, &all);
@@ -132,6 +147,7 @@ pub async fn reconcile_audience(
         prev_version,
         prev_digest: prev_digest.as_deref(),
         prev_ca_sha256: prev_ca_sha256.as_deref(),
+        prev_traps,
         prev_conditions: &prev.conditions,
         bundle_lifetime: ctx.bundle_lifetime,
     });
@@ -250,6 +266,13 @@ pub async fn reconcile_audience(
         if let Some(ca) = &bundle.ca_sha256 {
             annotations.insert(ANN_CA_SHA256.to_string(), ca.clone());
         }
+        // Left out for `match`, for the same reason.
+        if !bundle.traps.is_default() {
+            annotations.insert(
+                ANN_TRAPS_BODY.to_string(),
+                bundle.traps.body.as_str().to_string(),
+            );
+        }
         let labels = BTreeMap::from([(
             adopt::MANAGED_BY_LABEL.to_string(),
             adopt::MANAGED_BY.to_string(),
@@ -283,7 +306,8 @@ pub async fn reconcile_audience(
         .patch_status(
             &name,
             &PatchParams::default(),
-            &Patch::Merge(json!({ "status": status })),
+            // Absent fields are sent as null, so a removed CA digest or mark is cleared.
+            &Patch::Merge(status.merge_patch()),
         )
         .await?;
     record(

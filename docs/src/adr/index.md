@@ -34,6 +34,7 @@ code that implements it, and every implemented ADR ends with a full pass over th
 | [ADR-0026](0026-bundle-schema-v4-and-its-rollout.md) | Bundle schema v4 and its rollout: one migration, consumers first, three releases |
 | [ADR-0027](0027-a-signed-digest-for-the-ca-reference.md) | A signed digest for an audience's CA reference |
 | [ADR-0028](0028-a-pull-only-registry-is-outside-the-audience-set.md) | A pull-only registry is outside K5.3's audience set |
+| [ADR-0029](0029-a-signed-mark-that-skips-tripwire-body-checks.md) | A signed mark that skips tripwire body checks on an audience |
 
 ADRs live in [`docs/adr/`](https://github.com/firestoned/notaio/tree/main/docs/adr) in the
 repository and are never renumbered.

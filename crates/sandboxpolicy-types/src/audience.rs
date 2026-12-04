@@ -30,6 +30,68 @@ impl AudienceRole {
     }
 }
 
+/// Whether the consumer's tripwire matcher reads the bodies of requests on an audience's routes
+/// (ADR-0029; mediatore ADR-0069, decision 6).
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TrapsBody {
+    /// Bodies are matched, as on every route. The default.
+    #[default]
+    Match,
+    /// Bodies are not matched; headers, path and query still are. For an audience that carries
+    /// the agent's own conversation (a model API). The ceiling must approve it (L014), and a
+    /// registry audience may not carry it (L039).
+    Skip,
+}
+
+impl TrapsBody {
+    /// The mark as written in YAML and in the published ConfigMap's annotation.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            TrapsBody::Match => "match",
+            TrapsBody::Skip => "skip",
+        }
+    }
+
+    /// The mark written as `s`, if it is one.
+    pub fn parse(s: &str) -> Option<Self> {
+        [TrapsBody::Match, TrapsBody::Skip]
+            .into_iter()
+            .find(|t| t.as_str() == s)
+    }
+}
+
+/// How the consumer's tripwires treat an audience's routes (ADR-0029). Signed beside the
+/// definition, at the audience bundle payload's top level, and approved per audience by the
+/// ceiling.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudienceTraps {
+    /// `match` (the default) or `skip`.
+    #[serde(default)]
+    pub body: TrapsBody,
+}
+
+impl AudienceTraps {
+    /// The mark that skips body checks.
+    pub const SKIP_BODY: AudienceTraps = AudienceTraps {
+        body: TrapsBody::Skip,
+    };
+
+    /// Is this the default (`body: match`)? Used to leave `traps` out of what is signed and
+    /// stored, so an audience that does not skip is signed byte for byte as before ADR-0029.
+    pub fn is_default(&self) -> bool {
+        *self == AudienceTraps::default()
+    }
+
+    /// Does it skip body checks?
+    pub fn skips_body(&self) -> bool {
+        self.body == TrapsBody::Skip
+    }
+}
+
 /// How the consumer obtains the credential, the vocabulary mediatore implements.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

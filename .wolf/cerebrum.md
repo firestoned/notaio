@@ -26,6 +26,8 @@ budget_tokens: 2000
 - [2026-11-07] (obsolete since 2026-11-21, the file is gone) CHANGELOG.md: searching for "### Added" after "## Unreleased" found the released [0.3.6] section's heading, so entries landed in a shipped release. Bound the search to the Unreleased section (up to the next "## ["), and create the heading there when it is missing.
 - [2026-11-07] ROADMAPS.md is pulled into the docs site: link docs and ADRs from it with absolute URLs (GitHub or the Pages site), never repo-relative paths, or `make docs --strict` fails.
 
+- [2026-12-03] Status is written with a JSON merge patch: an Option field with `skip_serializing_if` is never cleared by omitting it. Any status field that can go from Some to None must be sent as explicit `null` (see `SandboxAudienceStatus::merge_patch`).
+
 ## Decision Log
 
 <!-- Significant technical decisions with rationale. Why X was chosen over Y. -->

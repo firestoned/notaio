@@ -75,6 +75,7 @@ fn ceiling_with(audiences: &[(&str, Option<DataScope>)]) -> ExposureCeilingSpec 
                 max_ttl_seconds: 300,
                 endpoints: vec![],
                 data_scope: *scope,
+                traps: Default::default(),
             })
             .collect(),
         egress_hosts: vec![],

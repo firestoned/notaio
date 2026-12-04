@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Erick Bourgeois, notaio
 // SPDX-License-Identifier: Apache-2.0
 use kube::CustomResource;
-use sandboxpolicy_types::{Access, DataScope};
+use sandboxpolicy_types::{Access, AudienceTraps, DataScope};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -25,6 +25,11 @@ pub struct CeilingAudience {
     /// makes on purpose.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data_scope: Option<DataScope>,
+    /// Security's approval of the audience's tripwire mark (ADR-0029): `body: skip` lets a policy
+    /// grant the audience when its definition skips body checks (lint L014). Unset means `match`:
+    /// no skip is approved.
+    #[serde(default, skip_serializing_if = "AudienceTraps::is_default")]
+    pub traps: AudienceTraps,
 }
 
 /// The approved maximum exposure of the SandboxPolicy with the same name and namespace

@@ -85,6 +85,39 @@
       "related_bugs": [],
       "occurrences": 1,
       "last_seen": "2026-11-26T19:41:17.313Z"
+    },
+    {
+      "id": "bug-007",
+      "timestamp": "2026-12-03T23:30:00.000Z",
+      "error_message": "SandboxAudience bundleVersion moves on every reconcile after caSha256 is removed",
+      "file": "crates/notaio/src/audience.rs",
+      "root_cause": "status written with Patch::Merge(json!({status})); bundleCaSha256 is skip_serializing_if None, so a merge patch that omits it never clears the stale value, and evaluate_audience sees a changed CA digest each time",
+      "fix": "SandboxAudienceStatus::merge_patch sends absent bundleCaSha256 and bundleTraps as null (crates/sandboxpolicy-api/src/audience.rs); controller uses it",
+      "tags": [
+        "merge-patch",
+        "status",
+        "audience",
+        "versioning"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-12-03T23:30:00.000Z"
+    },
+    {
+      "id": "bug-008",
+      "timestamp": "2026-12-03T23:23:31.770Z",
+      "error_message": "Significant refactor of e2e_audience.rs",
+      "file": "crates/notaio/tests/e2e_audience.rs",
+      "root_cause": "5 lines replaced/restructured",
+      "fix": "Rewrote 6→10 lines (5 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "rs"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-12-03T23:23:31.770Z"
     }
   ]
 }

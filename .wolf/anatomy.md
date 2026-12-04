@@ -1,7 +1,7 @@
 # anatomy.md
 
-> Auto-maintained by OpenWolf. Last scanned: 2026-12-01T16:00:28.100Z
-> Files: 106 tracked | Anatomy hits: 0 | Misses: 0
+> Auto-maintained by OpenWolf. Last scanned: 2026-12-03T23:53:40.507Z
+> Files: 110 tracked | Anatomy hits: 0 | Misses: 0
 
 > Project structure index. Auto-maintained by OpenWolf hooks and daemon.
 > Run `openwolf scan` to generate, or wait for the first Claude Code session.
@@ -27,6 +27,7 @@
 
 - `architecture-driven-development.md` — Architecture Driven Development (ADD) (~1470 tok)
 - `documentation.md` — Documentation Standards (~944 tok)
+- `post-quantum-cryptography.md` — Post-Quantum Cryptography (~1208 tok)
 - `rust-style.md` — Rust Style Guide (~1226 tok)
 - `testing.md` — Testing Standards (~1179 tok)
 - `threat-modeling.md` — Threat Modeling (~1153 tok)
@@ -43,6 +44,7 @@
 
 - `04-composed-policies.md` — Roadmap 04: a policy composed of others, signed as one bundle (~2897 tok)
 - `05-bundle-schema-v4.md` — Roadmap 05: bundle schema v4, one migration, consumers first (~3537 tok)
+- `06-post-quantum-cryptography.md` — Roadmap 06: post-quantum cryptography, hybrid first, consumers first (~2513 tok)
 
 ## .github/workflows/
 
@@ -51,13 +53,14 @@
 ## crates/notaio/src/
 
 - `audience.rs` — The `SandboxAudience` reconcile (ADR-0020): lint the definition against every other audience, (~2857 tok)
+- `lint.rs` — `notaio lint`: the controller's checks, run on files, for pull requests (ADR-0006). (~6799 tok)
 - `refresh_tests.rs` — SPDX-License-Identifier: Apache-2.0 (~866 tok)
 - `refresh.rs` — When a published bundle is re-signed. A bundle is refreshed once half its lifetime is left (~506 tok)
 
 ## crates/notaio/tests/
 
 - `e2e_admission.rs` — e2e: `deploy/admission/gitops-only.yaml` refuses direct edits to policy objects, lets the GitOps (~3270 tok)
-- `e2e_audience.rs` — e2e: a SandboxAudience goes in, a signed audience bundle comes out (ADR-0020). (~2210 tok)
+- `e2e_audience.rs` — e2e: a SandboxAudience goes in, a signed audience bundle comes out (ADR-0020). (~4554 tok)
 - `e2e_bundle.rs` — e2e: a policy goes in, a signed bundle comes out, and a consumer can verify it. (~2108 tok)
 - `e2e_compose.rs` — e2e: a policy composed of others (ADR-0022), through the deployed controller. (~2707 tok)
 - `e2e_rbac.rs` — e2e: the controller's deployed RBAC is read plus status writes, and nothing more. (~1446 tok)
@@ -127,7 +130,7 @@
 
 ## crates/sandboxpolicy-types/src/
 
-- `audience.rs` — The definition of one audience (ADR-0020): what it is, how the consumer obtains and places its (~1855 tok)
+- `audience.rs` — The definition of one audience (ADR-0020): what it is, how the consumer obtains and places its (~2734 tok)
 - `knob.rs` — A relaxation step for a knob. `R0` is the locked default; higher steps are progressively looser. (~556 tok)
 - `lib.rs` — Pure data types shared by the SandboxPolicy CRDs, the compiler and the signed bundle. (~125 tok)
 - `parts.rs` — Classification of the data a profile may touch. It exists so the toxic-combination rule can be (~683 tok)
@@ -190,6 +193,7 @@
 - `0023-composed-policies.md` — ADR-0023: A policy composed of others, signed as one bundle (~2850 tok)
 - `0026-bundle-schema-v4-and-its-rollout.md` — ADR-0026: Bundle schema v4 and its rollout (~2412 tok)
 - `0027-a-signed-digest-for-the-ca-reference.md` — ADR-0027: A signed digest for an audience's CA reference (~2876 tok)
+- `0029-a-signed-mark-that-skips-tripwire-body-checks.md` — ADR-0029: A signed mark that skips tripwire body checks on an audience (~2777 tok)
 
 ## docs/air/
 

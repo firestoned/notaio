@@ -7,8 +7,9 @@
 //! test cannot: the API server accepts the CRD and the objects, the controller publishes
 //! `<audience>-audience` signed by OpenBao, a consumer verifies it with the audience verifier only,
 //! a finding keeps the last valid bundle, deleting the audience deletes its bundle, a policy that
-//! grants an undefined audience publishes nothing (L027), and a CA digest is signed beside the
-//! content, re-signing at a new version when it is added or rotated (ADR-0027).
+//! grants an undefined audience publishes nothing (L027), a CA digest is signed beside the
+//! content, re-signing at a new version when it is added or rotated (ADR-0027), and so is the
+//! tripwire mark, whose removal the status write clears so the version settles (ADR-0029).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -16,13 +17,14 @@ mod common;
 
 use jiff::Timestamp;
 use k8s_openapi::api::core::v1::ConfigMap;
-use kube::api::{DeleteParams, Patch, PatchParams, PostParams};
+use kube::api::{ApiResource, DeleteParams, DynamicObject, Patch, PatchParams, PostParams};
 use kube::{Api, ResourceExt};
 use sandboxpolicy_api::{SandboxAudience, SandboxPolicy};
 use sandboxpolicy_bundle::{
     verify_audience_bundle, verify_bundle, AudienceBundlePayload, BundleError, Envelope,
     VerifyOptions, AUDIENCE_PAYLOAD_TYPE, AUDIENCE_SCHEMA,
 };
+use sandboxpolicy_types::AudienceTraps;
 use serde_json::{json, Value};
 
 use common::*;
@@ -31,6 +33,11 @@ use common::*;
 /// `crates/notaio/src/audience.rs` and a consumer depends on them.
 const AUDIENCE_BUNDLE_KEY: &str = "audience.dsse.json";
 const ANN_CA_SHA256: &str = "sandbox.firestoned.io/ca-sha256";
+const ANN_TRAPS_BODY: &str = "sandbox.firestoned.io/traps-body";
+
+/// How long a version must hold still after the mark is removed. A stale `bundleTraps` left by the
+/// status write would move it on every reconcile, and each status write triggers the next one.
+const SETTLE: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// A CA digest, 64 lowercase hexadecimal characters. The controller never reads the ConfigMap
 /// (ADR-0027, decision 1), so none needs to exist for the audience to publish.
@@ -314,6 +321,90 @@ async fn a_ca_digest_is_signed_beside_the_content_and_moves_the_version() {
     let v3 = a.status.as_ref().unwrap().bundle_version.unwrap();
     let rotated_payload = verify(&published_envelope(&cms, &name, v3).await);
     assert_eq!(rotated_payload.ca_sha256.as_deref(), Some(rotated.as_str()));
+
+    audiences
+        .delete(&name, &DeleteParams::default())
+        .await
+        .expect("delete SandboxAudience");
+}
+
+#[tokio::test]
+#[ignore = "needs a kind cluster: make kind-e2e-audience"]
+async fn a_skip_mark_is_signed_beside_the_content_and_removing_it_settles() {
+    let client = client().await;
+    let ns = policy_namespace();
+    let keys = trusted_keys();
+    let audiences: Api<SandboxAudience> = Api::namespaced(client.clone(), &ns);
+    let cms: Api<ConfigMap> = Api::namespaced(client.clone(), &ns);
+    let name = unique_name("model");
+    let with_traps = |body: &str| -> SandboxAudience {
+        let mut v = team_audience(&name, &ns, "secret");
+        v["spec"]["traps"] = json!({ "body": body });
+        serde_json::from_value(v).expect("a SandboxAudience")
+    };
+    let verify = |env: &Envelope| {
+        verify_audience_bundle(env, &keys, &VerifyOptions::at(Timestamp::now()))
+            .expect("the audience bundle verifies")
+    };
+    let traps_annotation =
+        |cm: Option<ConfigMap>| cm.and_then(|c| c.annotations().get(ANN_TRAPS_BODY).cloned());
+
+    // 1. The API server refuses a mark that is neither match nor skip: the CRD carries the enum.
+    let mut bad = team_audience(&name, &ns, "secret");
+    bad["spec"]["traps"] = json!({ "body": "sometimes" });
+    // Sent untyped: the typed object cannot hold the value, which is the server's to refuse.
+    let raw: Api<DynamicObject> = Api::namespaced_with(
+        client.clone(),
+        &ns,
+        &ApiResource::erase::<SandboxAudience>(&()),
+    );
+    let bad: DynamicObject = serde_json::from_value(bad).unwrap();
+    let err = raw
+        .create(&PostParams::default(), &bad)
+        .await
+        .expect_err("an unknown mark is refused at admission");
+    assert!(err.to_string().contains("traps"), "{err}");
+
+    // 2. A skip mark is signed beside the content, under the same schema, and annotated.
+    audiences
+        .create(&PostParams::default(), &with_traps("skip"))
+        .await
+        .expect("create SandboxAudience marked skip");
+    let a = wait_ready(&audiences, &name, 0).await;
+    let status = a.status.as_ref().unwrap();
+    let v1 = status.bundle_version.unwrap();
+    assert_eq!(status.bundle_traps, AudienceTraps::SKIP_BODY);
+    let marked = verify(&published_envelope(&cms, &name, v1).await);
+    assert_eq!(marked.traps, AudienceTraps::SKIP_BODY);
+    assert_eq!(marked.schema, AUDIENCE_SCHEMA);
+    assert_eq!(
+        traps_annotation(cms.get_opt(&audience_object_name(&name)).await.unwrap()).as_deref(),
+        Some("skip")
+    );
+
+    // 3. Removing it re-signs at a new version, the content digest unchanged, and clears the
+    //    status field and the annotation.
+    let patch = json!({ "spec": { "traps": null } });
+    audiences
+        .patch(&name, &PatchParams::default(), &Patch::Merge(&patch))
+        .await
+        .expect("patch out the mark");
+    let a = wait_ready(&audiences, &name, v1).await;
+    let status = a.status.as_ref().unwrap();
+    let v2 = status.bundle_version.unwrap();
+    assert!(status.bundle_traps.is_default(), "{status:?}");
+    let unmarked = verify(&published_envelope(&cms, &name, v2).await);
+    assert!(unmarked.traps.is_default());
+    assert_eq!(unmarked.content_digest, marked.content_digest);
+    assert_eq!(
+        traps_annotation(cms.get_opt(&audience_object_name(&name)).await.unwrap()),
+        None
+    );
+
+    // 4. And the version holds still: nothing stale is left to compare against.
+    tokio::time::sleep(SETTLE).await;
+    let a = audiences.get(&name).await.expect("get SandboxAudience");
+    assert_eq!(a.status.as_ref().unwrap().bundle_version, Some(v2));
 
     audiences
         .delete(&name, &DeleteParams::default())

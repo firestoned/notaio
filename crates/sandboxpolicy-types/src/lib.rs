@@ -10,9 +10,9 @@ mod knob;
 mod parts;
 
 pub use audience::{
-    AudienceCredential, AudienceDefinition, AudienceRole, Backend, ConfigMapKeyRef,
+    AudienceCredential, AudienceDefinition, AudienceRole, AudienceTraps, Backend, ConfigMapKeyRef,
     CredentialFormat, CredentialSource, DelegatedRefresh, HeaderPair, OpenBaoSource, Placement,
-    SecretRef,
+    SecretRef, TrapsBody,
 };
 
 pub use knob::{KnobId, Role, Step};

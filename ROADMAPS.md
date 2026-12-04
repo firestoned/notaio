@@ -17,6 +17,7 @@ request that changes a roadmap's state.
 | 03 | Policies delivered as signed OCI artifacts | Done: the test cluster on two signed artifacts, every refusal shown; ADR-0015 and a guide (2026-11-02) | [03-signed-policy-artifacts.md](https://github.com/firestoned/notaio/blob/main/.github/community/03-signed-policy-artifacts.md) |
 | 04 | A policy composed of others, signed as one bundle | In progress: decided in [ADR-0023](https://github.com/firestoned/notaio/blob/main/docs/adr/0023-composed-policies.md), the composition, `notaio lint`, the controller and the threat model pass done (2026-11-25), its includes and the include behind each entry signed in bundle v4 (roadmap 05); next, the policy repository composed and mediatore naming the include: `spec.includes`, one ceiling over the composite; replaces mediatore roadmap 16 | [04-composed-policies.md](https://github.com/firestoned/notaio/blob/main/.github/community/04-composed-policies.md) |
 | 05 | Bundle schema v4, one migration, consumers first | Decided in [ADR-0026](https://github.com/firestoned/notaio/blob/main/docs/adr/0026-bundle-schema-v4-and-its-rollout.md) (2026-11-26), `L034`, the v3 and v4 verifier, the conformance kit and the producer's switch done, release N out as v0.9.0 (2026-11-28) and taken by mediatore, v4 the default in N+1 (v0.9.2), the test cluster on v4 (2026-11-28), mediatore on v0.9.2 there with eligibility in shadow (2026-11-30), the code of N+2 that removes v3 done (2026-11-30), its release next: `subjects` (ADR-0024), `includes` and `from` (ADR-0023), the places for `resources` and `sources` (ADR-0019, ADR-0016); three releases, a switch for the producer | [05-bundle-schema-v4.md](https://github.com/firestoned/notaio/blob/main/.github/community/05-bundle-schema-v4.md) |
+| 06 | Post-quantum cryptography, hybrid first, consumers first | Opened 2026-12-03, phase 0 not started: nothing is post-quantum yet (Ed25519 bundle signatures, TLS key exchange without ML-KEM, Sigstore upstream). The rule is `.claude/rules/post-quantum-cryptography.md` | [06-post-quantum-cryptography.md](https://github.com/firestoned/notaio/blob/main/.github/community/06-post-quantum-cryptography.md) |
 
 ## M0: scaffold and contracts (this repository state)
 
@@ -173,6 +174,16 @@ notaio computes in the cluster.
   payload's `caSha256` (no new schema, backward and forward compatible), lint `L038`, a new version
   on every change of digest, conformance vectors. Open, in mediatore: the broker serves the CA only
   when its bytes match (its ADR-0084).
+- A signed mark that skips tripwire body checks on an audience. Done 2026-12-03
+  ([ADR-0029](https://github.com/firestoned/notaio/blob/main/docs/adr/0029-a-signed-mark-that-skips-tripwire-body-checks.md),
+  issue #141): `spec.traps.body: match | skip`, signed beside the content as the payload's `traps`
+  (no new schema), approved per audience by the ceiling (`L014`), refused on a registry (`L039`),
+  a new version on every change of mark, conformance vectors. Open, in mediatore: read the mark
+  into `Tripwires::body_skip` and lift the refusal of `enforce` under bundles (its ADR-0069).
+- Post-quantum cryptography. Opened 2026-12-03 in
+  [roadmap 06](https://github.com/firestoned/notaio/blob/main/.github/community/06-post-quantum-cryptography.md):
+  bundles signed Ed25519 and ML-DSA-65 with consumers requiring both, `X25519MLKEM768` on every TLS
+  connection notaio opens, and the Sigstore, Flux and server-side pieces tracked upstream.
 - Policies composed of others, signed as one bundle. In progress in
   [roadmap 04](https://github.com/firestoned/notaio/blob/main/.github/community/04-composed-policies.md):
   `spec.includes`, the composite under its own ceiling, so a sandbox that needs several

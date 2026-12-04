@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Erick Bourgeois, notaio
 // SPDX-License-Identifier: Apache-2.0
 //! Audience definitions (ADR-0020): the lint rules on a `SandboxAudience` (L017 on its endpoints
-//! and rules, L022 to L026, L029, L037, L038), on the policy grants that name one (L027, L028), and the
-//! definition's half of the ceiling check (L014). Pure, like the rest of this crate.
+//! and rules, L022 to L026, L029, L037, L038, L039), on the policy grants that name one (L027,
+//! L028), and the definition's half of the ceiling check (L014). Pure, like the rest of this crate.
 //!
 //! None of this applies until the platform audience namespace is configured: the caller passes no
 //! [`AudienceCatalog`], and policies behave as before ADR-0020 (decision 2, opt-in).
@@ -15,8 +15,8 @@ use sandboxpolicy_bundle::{
     ca_sha256_problem, AudienceBundleContent, AudienceBundlePayload, AudienceRef, BundleMeta,
 };
 use sandboxpolicy_types::{
-    AudienceDefinition, AudienceGrant, AudienceRole, Backend, CredentialSource, EndpointRule,
-    Placement,
+    AudienceDefinition, AudienceGrant, AudienceRole, AudienceTraps, Backend, CredentialSource,
+    EndpointRule, Placement,
 };
 
 use crate::evaluate::{condition, next_version, REASON_VERSION_EXHAUSTED, VERSION_EXHAUSTED};
@@ -253,7 +253,7 @@ fn registry_rule_problem(r: &EndpointRule) -> Option<&'static str> {
 }
 
 /// The rules on one `SandboxAudience`, given every audience in `catalog`: L017 on its endpoints
-/// and rules, L022 to L026, L037, L038, and the L029 warning.
+/// and rules, L022 to L026, L037, L038, L039, and the L029 warning.
 pub fn lint_audience(a: &SandboxAudience, catalog: &AudienceCatalog<'_>) -> Vec<Finding> {
     let mut out = Vec::new();
     let d = &a.spec.definition;
@@ -310,6 +310,16 @@ pub fn lint_audience(a: &SandboxAudience, catalog: &AudienceCatalog<'_>) -> Vec<
             }
         }
         (None, None) => {}
+    }
+
+    // L039: a registry serves the image puller, which carries no conversation, so skipping its
+    // body checks would widen them for nothing (ADR-0029, decision 4).
+    if d.role == AudienceRole::Registry && a.spec.traps.skips_body() {
+        out.push(Finding::err(
+            "L039",
+            "spec.traps.body",
+            "a registry audience carries no conversation: its bodies are always matched",
+        ));
     }
 
     // L022: minting, refreshing or exchanging uses the consumer's own material.
@@ -501,7 +511,9 @@ pub fn lint_grants(
 
 /// The definitions of the granted audiences against the policy's ceiling (ADR-0020, decision 8):
 /// every definition endpoint and its `maxTtlSeconds` must be approved, so a team cannot open
-/// egress Security did not approve by writing it into an audience it owns. A missing ceiling, or
+/// egress Security did not approve by writing it into an audience it owns, and so must a
+/// `traps.body: skip` mark, so a team cannot exempt a route from tripwire body checks either
+/// (ADR-0029, decision 3). A missing ceiling, or
 /// an audience missing from it, is reported by `lint_exposure` (L015, L014) and not repeated here,
 /// nor is an unresolved grant (L027).
 pub fn lint_definitions_against_ceiling<'g>(
@@ -544,6 +556,13 @@ pub fn lint_definitions_against_ceiling<'g>(
                 ),
             ));
         }
+        if a.spec.traps.skips_body() && !approved.traps.skips_body() {
+            out.push(Finding::err(
+                "L014",
+                format!("audiences[{}].definition.traps.body", g.name),
+                "the audience's definition skips tripwire body checks; the ceiling does not approve traps.body: skip",
+            ));
+        }
     }
     out
 }
@@ -559,6 +578,8 @@ pub struct AudienceEvalInput<'a> {
     pub prev_digest: Option<&'a str>,
     /// The `caSha256` the last published bundle signs, if any (ADR-0027, decision 6).
     pub prev_ca_sha256: Option<&'a str>,
+    /// The tripwire mark the last published bundle signs (ADR-0029, decision 6).
+    pub prev_traps: AudienceTraps,
     pub prev_conditions: &'a [Condition],
     /// How long a bundle stays valid: the policy bundle's lifetime (ADR-0018).
     pub bundle_lifetime: SignedDuration,
@@ -575,8 +596,9 @@ pub struct AudienceEvalOutput {
 
 /// The whole decision for one `SandboxAudience` (ADR-0020, decisions 9 and 11): its findings, its
 /// status, and, when it has no error, the payload to sign. The version moves only with the
-/// content digest or the signed CA digest (ADR-0027, decision 6). A finding publishes nothing new and keeps the last version and digest in
-/// status, because the last valid bundle is what consumers still hold until it expires.
+/// content digest, the signed CA digest (ADR-0027, decision 6) or the signed tripwire mark
+/// (ADR-0029, decision 6). A finding publishes nothing new and keeps the last version and digest
+/// in status, because the last valid bundle is what consumers still hold until it expires.
 pub fn evaluate_audience(input: &AudienceEvalInput<'_>) -> AudienceEvalOutput {
     let now = input.now;
     let generation = input.audience.metadata.generation;
@@ -588,6 +610,7 @@ pub fn evaluate_audience(input: &AudienceEvalInput<'_>) -> AudienceEvalOutput {
         bundle_version: input.prev_version,
         bundle_digest: input.prev_digest.map(str::to_string),
         bundle_ca_sha256: input.prev_ca_sha256.map(str::to_string),
+        bundle_traps: input.prev_traps,
         ..Default::default()
     };
     let requeue = (input.bundle_lifetime / 2).max(SignedDuration::from_secs(MIN_REQUEUE_SECONDS));
@@ -621,8 +644,10 @@ pub fn evaluate_audience(input: &AudienceEvalInput<'_>) -> AudienceEvalOutput {
     };
     let ca_sha256 = input.audience.spec.ca_sha256.clone();
     let same_ca = input.prev_ca_sha256 == ca_sha256.as_deref();
+    let traps = input.audience.spec.traps;
+    let same_traps = input.prev_traps == traps;
     let version = match (input.prev_digest, input.prev_version) {
-        (Some(d), Some(v)) if d == digest && same_ca => v,
+        (Some(d), Some(v)) if d == digest && same_ca && same_traps => v,
         (_, v) => match next_version(v) {
             Some(next) => next,
             None => {
@@ -649,12 +674,13 @@ pub fn evaluate_audience(input: &AudienceEvalInput<'_>) -> AudienceEvalOutput {
         },
         content,
     ) {
-        Ok(b) => b.with_ca_sha256(ca_sha256.clone()),
+        Ok(b) => b.with_ca_sha256(ca_sha256.clone()).with_traps(traps),
         Err(e) => return not_canonical(status, findings, requeue, &e.to_string(), cond),
     };
     status.bundle_version = Some(version);
     status.bundle_digest = Some(digest);
     status.bundle_ca_sha256 = ca_sha256;
+    status.bundle_traps = traps;
     status.bundle_not_after = Some(not_after);
     status.conditions = vec![
         cond("Valid", true, "Valid", &valid_msg),

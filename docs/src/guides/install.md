@@ -211,3 +211,13 @@ ConfigMap's annotation.
     the count changes, and only where the audience definitions are read
     (`NOTAIO_AUDIENCE_PLATFORM_NAMESPACE` set): no bundle, schema or version moves on the upgrade.
     Pin `notaio lint` in CI to the same release, or it still reports `L005` on such a policy.
+
+!!! note "A tripwire mark on an audience (ADR-0029)"
+    From the release after v0.11.1 a `SandboxAudience` may say `traps: {body: skip}`, and an
+    `ExposureCeiling` audience entry may approve it with the same field. Nothing has to happen
+    before the upgrade: every audience is signed exactly as before until its author marks it,
+    which moves that audience's version once. Update the ceilings of the policies that grant a
+    marked audience first, or those policies stop publishing (`L014`). A consumer that predates
+    the field still matches the body. The upgrade also fixes a status write: a `caSha256` removed
+    from an audience left a stale `status.bundleCaSha256`, which moved its version on every
+    reconcile; it is now cleared.

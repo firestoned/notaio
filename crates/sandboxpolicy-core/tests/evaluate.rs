@@ -96,6 +96,7 @@ fn covering_ceiling(policy: &SandboxPolicy) -> ExposureCeiling {
                     endpoints: a.endpoints.clone(),
                     // A lab policy may expose lab audiences only (ADR-0017, L020).
                     data_scope: (spec.profile_ref == "lab").then_some(DataScope::LabOnly),
+                    traps: Default::default(),
                 })
                 .collect(),
             egress_hosts: spec.egress.iter().map(|e| e.endpoint.clone()).collect(),
@@ -482,7 +483,7 @@ fn rules_table_matches_the_documented_codes() {
             "{code} differs between RULES and the documented table"
         );
     }
-    assert_eq!(sandboxpolicy_core::lint::RULES.len(), 35);
+    assert_eq!(sandboxpolicy_core::lint::RULES.len(), 36);
 }
 
 fn ready_reason(o: &EvalOutput) -> Option<&str> {
@@ -889,6 +890,7 @@ fn definition_of(name: &str, ns: &str, endpoint: &str) -> SandboxAudience {
                 ca_ref: None,
             },
             ca_sha256: None,
+            traps: Default::default(),
         },
     );
     a.metadata.namespace = Some(ns.into());

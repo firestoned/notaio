@@ -1,0 +1,1 @@
+--8<-- "adr/0029-a-signed-mark-that-skips-tripwire-body-checks.md"

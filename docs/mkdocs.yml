@@ -203,6 +203,7 @@ nav:
       - "ADR-0026: Bundle schema v4 and its rollout": adr/0026-bundle-schema-v4-and-its-rollout.md
       - "ADR-0027: A signed digest for the CA reference": adr/0027-a-signed-digest-for-the-ca-reference.md
       - "ADR-0028: A pull-only registry is outside the audience set": adr/0028-a-pull-only-registry-is-outside-the-audience-set.md
+      - "ADR-0029: A signed mark that skips tripwire body checks": adr/0029-a-signed-mark-that-skips-tripwire-body-checks.md
   - Reference:
       - Glossary: glossary.md
       - CRD API: reference/crds.md
