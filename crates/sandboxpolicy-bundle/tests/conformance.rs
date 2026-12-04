@@ -245,3 +245,40 @@ fn the_policy_suite_refuses_an_audience_envelope() {
         }
     );
 }
+
+// ADR-0030: the hybrid signature vectors, a suite of their own.
+
+#[test]
+fn every_hybrid_vector_gets_its_verdict() {
+    let s = sandboxpolicy_bundle::conformance::hybrid_suite().unwrap();
+    let failures: Vec<String> = s
+        .vectors
+        .iter()
+        .filter_map(|v| sandboxpolicy_bundle::conformance::run_hybrid(&s, v).err())
+        .collect();
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[test]
+fn the_hybrid_suite_covers_every_case_a_consumer_can_see() {
+    let s = sandboxpolicy_bundle::conformance::hybrid_suite().unwrap();
+    let names: BTreeSet<&str> = s.vectors.iter().map(|v| v.name.as_str()).collect();
+    for name in [
+        "accepted-hybrid-any",
+        "accepted-hybrid-old-consumer",
+        "accepted-hybrid-required",
+        "accepted-ml-dsa-alone-any",
+        "refused-ed25519-alone-hybrid",
+        "refused-ml-dsa-stripped-hybrid",
+        "refused-ml-dsa-forged-hybrid",
+        "refused-ed25519-forged-hybrid",
+        "refused-ml-dsa-untrusted-hybrid",
+        "refused-ml-dsa-under-ed25519-key-id",
+        "accepted-audience-hybrid-required",
+        "refused-audience-ed25519-alone-hybrid",
+    ] {
+        assert!(names.contains(name), "no hybrid vector {name}");
+    }
+    let algorithms: BTreeSet<&str> = s.keys.iter().map(|k| k.algorithm.as_str()).collect();
+    assert_eq!(algorithms, BTreeSet::from(["ed25519", "ml-dsa-65"]));
+}

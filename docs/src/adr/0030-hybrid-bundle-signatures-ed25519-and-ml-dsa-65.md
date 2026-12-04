@@ -1,0 +1,1 @@
+--8<-- "adr/0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md"

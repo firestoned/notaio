@@ -1,0 +1,1 @@
+--8<-- "adr/0031-post-quantum-key-exchange-for-the-controller.md"

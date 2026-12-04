@@ -13,10 +13,12 @@
 #      Shamir key, migrate it to the static seal with that key, which becomes the recovery key
 #   4. check the audit device (declared in openbao.hcl) is active: every signature request is
 #      logged outside notaio
-#   5. transit: a non-exportable ed25519 key `notaio`
-#   6. Kubernetes auth: policy notaio-sign (update on transit/sign/notaio, nothing else) and a
-#      role for notaio-system/notaio, audience openbao, 15 minute tokens
-#   7. print the public key consumers trust (key id notaio:v<N>)
+#   5. transit: a non-exportable ed25519 key `notaio`, and a non-exportable mldsa-65 key
+#      `notaio-mldsa` for the second half of a hybrid (ADR-0030; OpenBao 2.7 or later)
+#   6. Kubernetes auth: policy notaio-sign (update on transit/sign/notaio and
+#      transit/sign/notaio-mldsa, nothing else) and a role for notaio-system/notaio, audience
+#      openbao, 15 minute tokens
+#   7. print the public keys consumers trust (key ids notaio:v<N> and notaio-mldsa:v<N>)
 #
 # The recovery key and root token are written to <state dir>/init.json, mode 600, on the machine
 # that runs this. They never go into the repository or the cluster. (For a migrated instance the
@@ -110,6 +112,12 @@ bao_root read -format=json transit/keys/notaio \
   | jq -e '.data.type == "ed25519" and .data.exportable == false' >/dev/null \
   || { echo "openbao: transit key notaio is not a non-exportable ed25519 key" >&2; exit 1; }
 echo "openbao: transit key notaio (ed25519, not exportable)"
+bao_root read transit/keys/notaio-mldsa >/dev/null 2>&1 \
+  || bao_root write -f transit/keys/notaio-mldsa type=mldsa-65 exportable=false >/dev/null
+bao_root read -format=json transit/keys/notaio-mldsa \
+  | jq -e '.data.type == "mldsa-65" and .data.exportable == false' >/dev/null \
+  || { echo "openbao: transit key notaio-mldsa is not a non-exportable mldsa-65 key" >&2; exit 1; }
+echo "openbao: transit key notaio-mldsa (mldsa-65, not exportable; ADR-0030)"
 
 bao_root auth list -format=json | jq -e '."kubernetes/"' >/dev/null 2>&1 \
   || bao_root auth enable kubernetes >/dev/null
@@ -118,6 +126,7 @@ bao_root write auth/kubernetes/config kubernetes_host=https://kubernetes.default
 bao_root_stdin policy write notaio-sign - >/dev/null <<'HCL'
 # notaio may request signatures from its key and do nothing else (ADR-0004, decision 2).
 path "transit/sign/notaio" { capabilities = ["update"] }
+path "transit/sign/notaio-mldsa" { capabilities = ["update"] }
 HCL
 bao_root write auth/kubernetes/role/notaio \
   bound_service_account_names=notaio \
@@ -131,3 +140,7 @@ bao_root read -format=json transit/keys/notaio \
   | jq -r '.data.keys | to_entries | max_by(.key | tonumber) | "notaio:v\(.key) \(.value.public_key)"' \
   > "$STATE/notaio-public-key.txt"
 echo "openbao: consumers trust key $(cut -d' ' -f1 "$STATE/notaio-public-key.txt"), public key in $STATE/notaio-public-key.txt"
+bao_root read -format=json transit/keys/notaio-mldsa \
+  | jq -r '.data.keys | to_entries | max_by(.key | tonumber) | "notaio-mldsa:v\(.key) \(.value.public_key)"' \
+  > "$STATE/notaio-mldsa-public-key.txt"
+echo "openbao: consumers trust ML-DSA-65 key $(cut -d' ' -f1 "$STATE/notaio-mldsa-public-key.txt"), public key in $STATE/notaio-mldsa-public-key.txt"

@@ -27,19 +27,24 @@ mod verify;
 
 pub use audience::{
     audience_envelope, audience_signing_input, ca_sha256_problem, sign_audience_bundle,
-    verify_audience_bundle, AudienceBundleContent, AudienceBundlePayload, AudienceRef,
-    AUDIENCE_PAYLOAD_TYPE, AUDIENCE_SCHEMA, AUDIENCE_SCHEMA_V2, SHA256_HEX_LEN,
+    sign_audience_bundle_with, verify_audience_bundle, AudienceBundleContent,
+    AudienceBundlePayload, AudienceRef, AUDIENCE_PAYLOAD_TYPE, AUDIENCE_SCHEMA, AUDIENCE_SCHEMA_V2,
+    SHA256_HEX_LEN,
 };
 pub use content::{
     BundleContent, BundleMeta, BundlePayload, PolicyRef, ProfileRef, SchemaVersion, SCHEMA,
     SCHEMA_V4,
 };
 pub use dsse::{
-    envelope, sign_bundle, signing_input, Ed25519Signer, Envelope, Signature, Signer, SigningInput,
-    PAYLOAD_TYPE, PAYLOAD_TYPE_V4,
+    envelope, sign_bundle, sign_bundle_with, signing_input, Ed25519Signer, Envelope, MlDsa65Signer,
+    Signature, Signer, SigningInput, PAYLOAD_TYPE, PAYLOAD_TYPE_V4,
 };
 pub use error::BundleError;
 pub use members::{
     BundleAudience, BundleEgress, BundleTool, IncludeRef, Resources, Sources, Subjects,
 };
-pub use verify::{verify_bundle, TrustedKeys, VerifyOptions, MAX_BUNDLE_LIFETIME_SECONDS};
+pub use verify::{
+    verify_bundle, SignatureAlgorithm, SignatureRequirement, TrustedKeys, VerifyOptions,
+    ED25519_PUBLIC_KEY_LEN, MAX_BUNDLE_LIFETIME_SECONDS, ML_DSA_65_PUBLIC_KEY_LEN,
+    ML_DSA_65_SIGNATURE_LEN,
+};

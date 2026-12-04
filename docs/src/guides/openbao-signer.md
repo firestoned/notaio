@@ -29,12 +29,27 @@ bao secrets enable transit          # if it is not already
 bao write -f transit/keys/notaio type=ed25519 exportable=false
 ```
 
+For hybrid signatures
+([ADR-0030](../adr/0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md)), a second key of type
+`mldsa-65` (OpenBao 2.7 or later), also not exportable:
+
+```sh
+bao write -f transit/keys/notaio-mldsa type=mldsa-65 exportable=false
+```
+
+Then set `NOTAIO_OPENBAO_ML_DSA_KEY=notaio-mldsa` on the controller (and, to stage a rotation,
+`NOTAIO_OPENBAO_ML_DSA_KEY_VERSION`). Every bundle then carries both signatures, and nothing is
+published if either fails. Give consumers its public key as well
+(`bao read -format=json transit/keys/notaio-mldsa`, key id `notaio-mldsa:v<N>`).
+
 ## 2. The policy
 
 ```sh
 bao policy write notaio-sign - <<'HCL'
 # notaio may request signatures from its key and do nothing else (ADR-0004, decision 2).
 path "transit/sign/notaio" { capabilities = ["update"] }
+# The ML-DSA-65 half of a hybrid, if you created it (ADR-0030).
+path "transit/sign/notaio-mldsa" { capabilities = ["update"] }
 HCL
 ```
 
@@ -79,6 +94,20 @@ Once notaio is installed:
 kubectl -n notaio-system logs deploy/notaio | grep 'signing bundles'
 # {"message":"signing bundles","signer":"OpenBao transit key \"notaio\""}
 ```
+
+The controller also logs the TLS key exchange group OpenBao negotiated
+([ADR-0031](../adr/0031-post-quantum-key-exchange-for-the-controller.md)). From OpenBao 2.7 it is
+the post-quantum hybrid `X25519MLKEM768`:
+
+```sh
+kubectl -n notaio-system logs deploy/notaio | grep 'TLS key exchange'
+# INFO notaio::tls: TLS key exchange is post-quantum (ADR-0031) server="openbao" group=X25519MLKEM768
+```
+
+A `warn` line saying the key exchange is classical means the server offers no post-quantum group:
+upgrade it, or set OpenBao's listener `tls_key_exchange_preferences` to put `X25519MLKEM768`
+first. To make the controller refuse a classical key exchange, set `NOTAIO_TLS_REQUIRE_PQ=true`
+on its Deployment; it then cannot reach a server that offers none.
 
 After the first policy publishes, OpenBao's audit log shows a `transit/sign/notaio` request from
 the `notaio` role, and the bundle's signature key id is `notaio:v1`.

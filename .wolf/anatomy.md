@@ -1,7 +1,7 @@
 # anatomy.md
 
-> Auto-maintained by OpenWolf. Last scanned: 2026-12-03T23:53:40.507Z
-> Files: 110 tracked | Anatomy hits: 0 | Misses: 0
+> Auto-maintained by OpenWolf. Last scanned: 2026-12-04T01:00:01.470Z
+> Files: 115 tracked | Anatomy hits: 0 | Misses: 0
 
 > Project structure index. Auto-maintained by OpenWolf hooks and daemon.
 > Run `openwolf scan` to generate, or wait for the first Claude Code session.
@@ -56,6 +56,7 @@
 - `lint.rs` — `notaio lint`: the controller's checks, run on files, for pull requests (ADR-0006). (~6799 tok)
 - `refresh_tests.rs` — SPDX-License-Identifier: Apache-2.0 (~866 tok)
 - `refresh.rs` — When a published bundle is re-signed. A bundle is refreshed once half its lifetime is left (~506 tok)
+- `tls.rs` — Post-quantum key exchange for every TLS connection the controller opens (ADR-0031): to OpenBao (~1251 tok)
 
 ## crates/notaio/tests/
 
@@ -101,6 +102,7 @@
 
 - `audience.rs` — ".into(), (~2584 tok)
 - `bundle.rs` (~1688 tok)
+- `hybrid.rs` — Hybrid signatures (ADR-0030): an envelope signed by Ed25519 and ML-DSA-65, verified under (~2839 tok)
 - `v4.rs` — Bundle schema v4 beside v3 (ADR-0026): the v4 members, the pairing of payload type and schema, (~3293 tok)
 
 ## crates/sandboxpolicy-core/
@@ -194,6 +196,9 @@
 - `0026-bundle-schema-v4-and-its-rollout.md` — ADR-0026: Bundle schema v4 and its rollout (~2412 tok)
 - `0027-a-signed-digest-for-the-ca-reference.md` — ADR-0027: A signed digest for an audience's CA reference (~2876 tok)
 - `0029-a-signed-mark-that-skips-tripwire-body-checks.md` — ADR-0029: A signed mark that skips tripwire body checks on an audience (~2777 tok)
+- `0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md` — ADR-0030: Hybrid bundle signatures, Ed25519 and ML-DSA-65 (~1905 tok)
+- `0031-post-quantum-key-exchange-for-the-controller.md` — ADR-0031: Post-quantum key exchange for every TLS connection the controller opens (~1085 tok)
+- `0032-sha-256-stays-for-digests.md` — ADR-0032: SHA-256 stays the digest for content, CA and image pins (~409 tok)
 
 ## docs/air/
 

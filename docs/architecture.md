@@ -173,6 +173,14 @@ sequenceDiagram
   signing key sits in OpenBao transit, where it cannot be exported: notaio may only ask for
   signatures, and every request is audited outside the cluster
   ([ADR-0004](adr/0004-signing-key-custody.md)).
+- **What notaio sends is post-quantum where the server allows.** Every TLS connection the
+  controller opens, to OpenBao and to the API server, offers the hybrid key exchange
+  `X25519MLKEM768` first, from one `aws-lc-rs` provider; the group each server negotiates is
+  logged, and `NOTAIO_TLS_REQUIRE_PQ` refuses a classical one
+  ([ADR-0031](adr/0031-post-quantum-key-exchange-for-the-controller.md)). Bundle signatures can be
+  hybrid, Ed25519 and ML-DSA-65 from two OpenBao transit keys, verified as both under
+  `SignatureRequirement::Hybrid`; it is opt-in on both sides until release N+1
+  ([ADR-0030](adr/0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md), roadmap 06).
 - **The guest decides nothing.** mediatore-guest renders what the bundle says. It never evaluates
   policy and never talks to a Kubernetes API server, so a compromised guest can at worst break its
   own sandbox, which the controls outside the guest (host and gateway) still contain.

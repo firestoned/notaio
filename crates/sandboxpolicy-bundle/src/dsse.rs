@@ -25,8 +25,22 @@ pub struct Envelope {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Signature {
     pub keyid: String,
-    /// Standard base64 of the raw 64 byte signature.
+    /// Standard base64 of the raw signature: 64 bytes for Ed25519, 3309 for ML-DSA-65. Which one
+    /// it is comes from the trusted key `keyid` names, never from this length (ADR-0030).
     pub sig: String,
+}
+
+impl Envelope {
+    /// The same envelope with one more signature over the same payload: the second half of a
+    /// hybrid (ADR-0030, decision 1), for a signer that signs out of band.
+    #[must_use]
+    pub fn with_signature(mut self, key_id: &str, signature: &[u8]) -> Self {
+        self.signatures.push(Signature {
+            keyid: key_id.to_string(),
+            sig: STANDARD.encode(signature),
+        });
+        self
+    }
 }
 
 /// DSSE pre-authentication encoding. Signatures cover this, never the bare payload.
@@ -77,6 +91,60 @@ impl Ed25519Signer {
 
     pub fn verifying_key_bytes(&self) -> [u8; 32] {
         self.key.verifying_key().to_bytes()
+    }
+}
+
+/// An in-process ML-DSA-65 signer (ADR-0030), for development and tests, like [`Ed25519Signer`]:
+/// production signs with a non-exportable OpenBao transit key of type `mldsa-65` (ADR-0004).
+/// Deterministic, pure ML-DSA with an empty context, which is what [`crate::verify_bundle`] checks.
+pub struct MlDsa65Signer {
+    key_id: String,
+    key: ml_dsa::SigningKey<ml_dsa::MlDsa65>,
+}
+
+impl MlDsa65Signer {
+    /// The key FIPS 204 `ML-DSA.KeyGen_internal` derives from the 32-byte `seed`.
+    pub fn from_seed(key_id: &str, seed: [u8; 32]) -> Self {
+        MlDsa65Signer {
+            key_id: key_id.to_string(),
+            key: ml_dsa::SigningKey::from_seed(&seed.into()),
+        }
+    }
+
+    /// Seed as standard base64 of 32 bytes, for example the content of a mounted file.
+    ///
+    /// # Errors
+    /// `BundleError::Key` for anything but 32 bytes of standard base64.
+    pub fn from_seed_b64(key_id: &str, b64: &str) -> Result<Self, BundleError> {
+        let raw = STANDARD
+            .decode(b64.trim())
+            .map_err(|e| BundleError::Key(e.to_string()))?;
+        let seed: [u8; 32] = raw
+            .try_into()
+            .map_err(|_| BundleError::Key("seed must be 32 bytes".to_string()))?;
+        Ok(Self::from_seed(key_id, seed))
+    }
+
+    /// The FIPS 204 encoding of the public key, what a consumer trusts with
+    /// [`crate::TrustedKeys::insert_ml_dsa_65`].
+    pub fn verifying_key_bytes(&self) -> Vec<u8> {
+        ml_dsa::signature::Keypair::verifying_key(&self.key)
+            .encode()
+            .to_vec()
+    }
+}
+
+impl Signer for MlDsa65Signer {
+    fn key_id(&self) -> &str {
+        &self.key_id
+    }
+
+    fn sign(&self, message: &[u8]) -> Result<Vec<u8>, BundleError> {
+        let sig = self
+            .key
+            .try_sign(message)
+            .map_err(|e| BundleError::Signing(e.to_string()))?;
+        Ok(sig.encode().to_vec())
     }
 }
 
@@ -152,4 +220,35 @@ pub fn sign_bundle(payload: &BundlePayload, signer: &dyn Signer) -> Result<Envel
     let input = signing_input(payload)?;
     let sig = signer.sign(&input.message)?;
     Ok(envelope(&input, signer.key_id(), &sig))
+}
+
+/// Signs `payload` with every signer, in order, into one envelope: a hybrid when `signers` holds an
+/// Ed25519 and an ML-DSA-65 signer (ADR-0030, decision 1).
+///
+/// # Errors
+/// `BundleError::Signing` for no signer, and as [`sign_bundle`] for any of them: no envelope
+/// carries half a hybrid.
+pub fn sign_bundle_with(
+    payload: &BundlePayload,
+    signers: &[&dyn Signer],
+) -> Result<Envelope, BundleError> {
+    let input = signing_input(payload)?;
+    sign_all(input.payload_type, &input.payload, &input.message, signers)
+}
+
+/// One envelope of `payload_type` over `payload`, signed by each of `signers` over `message`.
+pub(crate) fn sign_all(
+    payload_type: &str,
+    payload: &[u8],
+    message: &[u8],
+    signers: &[&dyn Signer],
+) -> Result<Envelope, BundleError> {
+    let Some((first, rest)) = signers.split_first() else {
+        return Err(BundleError::Signing("no signer".to_string()));
+    };
+    let mut env = signed_envelope(payload_type, payload, first.key_id(), &first.sign(message)?);
+    for s in rest {
+        env = env.with_signature(s.key_id(), &s.sign(message)?);
+    }
+    Ok(env)
 }

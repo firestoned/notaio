@@ -1,40 +1,181 @@
 // Copyright (c) 2026 Erick Bourgeois, notaio
 // SPDX-License-Identifier: Apache-2.0
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use ed25519_dalek::Verifier as _;
 use jiff::{SignedDuration, Timestamp};
+use ml_dsa::signature::Verifier as _;
+use serde::{Deserialize, Serialize};
 
 use crate::content::sha256_digest;
 use crate::dsse::pae;
 use crate::{jcs, BundleError, BundleMeta, BundlePayload, Envelope, SchemaVersion};
 
-/// The set of public keys a consumer trusts, by key id.
+/// Length of an Ed25519 public key.
+pub const ED25519_PUBLIC_KEY_LEN: usize = 32;
+/// Length of an encoded ML-DSA-65 public key (FIPS 204, table 2).
+pub const ML_DSA_65_PUBLIC_KEY_LEN: usize = 1952;
+/// Length of an encoded ML-DSA-65 signature (FIPS 204, table 2).
+pub const ML_DSA_65_SIGNATURE_LEN: usize = 3309;
+
+/// A signature algorithm a trusted key is for (ADR-0030, decision 4). The algorithm belongs to the
+/// key a consumer configures, never to a signature: a signature is checked only with its key's
+/// algorithm, and its length decides nothing.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
+)]
+pub enum SignatureAlgorithm {
+    /// RFC 8032. Every key before ADR-0030.
+    #[default]
+    #[serde(rename = "ed25519")]
+    Ed25519,
+    /// FIPS 204, ML-DSA-65 (NIST category 3), pure, empty context.
+    #[serde(rename = "ml-dsa-65")]
+    MlDsa65,
+}
+
+impl SignatureAlgorithm {
+    /// Every algorithm a hybrid requires, in order.
+    pub const HYBRID: [SignatureAlgorithm; 2] =
+        [SignatureAlgorithm::Ed25519, SignatureAlgorithm::MlDsa65];
+
+    /// The stable name, as in configuration and in errors.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            SignatureAlgorithm::Ed25519 => "ed25519",
+            SignatureAlgorithm::MlDsa65 => "ml-dsa-65",
+        }
+    }
+
+    /// The algorithm named `s`, exactly.
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::HYBRID.into_iter().find(|a| a.as_str() == s)
+    }
+}
+
+/// Which signatures an envelope must carry to verify (ADR-0030, decision 5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SignatureRequirement {
+    /// One valid signature from a trusted key, of either algorithm: what every consumer did before
+    /// ADR-0030. The default until release N+1.
+    #[default]
+    Any,
+    /// A valid Ed25519 signature **and** a valid ML-DSA-65 signature, each from a trusted key. A
+    /// missing, forged or untrusted half is refused.
+    Hybrid,
+}
+
+impl SignatureRequirement {
+    /// Is this the default (`Any`)?
+    pub fn is_any(&self) -> bool {
+        *self == SignatureRequirement::Any
+    }
+}
+
+enum TrustedKey {
+    Ed25519(ed25519_dalek::VerifyingKey),
+    MlDsa65(Box<ml_dsa::VerifyingKey<ml_dsa::MlDsa65>>),
+}
+
+impl TrustedKey {
+    fn algorithm(&self) -> SignatureAlgorithm {
+        match self {
+            TrustedKey::Ed25519(_) => SignatureAlgorithm::Ed25519,
+            TrustedKey::MlDsa65(_) => SignatureAlgorithm::MlDsa65,
+        }
+    }
+
+    /// Does `sig` verify `message` under this key, with this key's algorithm?
+    fn verifies(&self, message: &[u8], sig: &[u8]) -> bool {
+        match self {
+            TrustedKey::Ed25519(key) => ed25519_dalek::Signature::from_slice(sig)
+                .is_ok_and(|s| ed25519_dalek::Verifier::verify(key, message, &s).is_ok()),
+            TrustedKey::MlDsa65(key) => ml_dsa::Signature::<ml_dsa::MlDsa65>::try_from(sig)
+                .is_ok_and(|s| key.verify(message, &s).is_ok()),
+        }
+    }
+}
+
+/// The set of public keys a consumer trusts, by key id, each with its algorithm.
 #[derive(Default)]
-pub struct TrustedKeys(BTreeMap<String, ed25519_dalek::VerifyingKey>);
+pub struct TrustedKeys(BTreeMap<String, TrustedKey>);
 
 impl TrustedKeys {
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Trust `public` under `key_id`.
+    /// Trust the Ed25519 key `public` under `key_id`.
     ///
     /// # Errors
     /// `BundleError::Key` when `public` is not an Ed25519 public key, or when `key_id` is already
-    /// trusted: a second key under the same id would silently replace the first, and which one a
-    /// consumer trusts would depend on the order its configuration lists them.
+    /// trusted, under any algorithm: a second key under the same id would silently replace the
+    /// first, and which one a consumer trusts would depend on the order its configuration lists
+    /// them.
     pub fn insert(&mut self, key_id: &str, public: [u8; 32]) -> Result<(), BundleError> {
+        let key = ed25519_dalek::VerifyingKey::from_bytes(&public)
+            .map_err(|e| BundleError::Key(e.to_string()))?;
+        self.add(key_id, TrustedKey::Ed25519(key))
+    }
+
+    /// Trust the ML-DSA-65 key `public` (its FIPS 204 encoding) under `key_id` (ADR-0030).
+    ///
+    /// # Errors
+    /// `BundleError::Key` when `public` is not [`ML_DSA_65_PUBLIC_KEY_LEN`] bytes, or when
+    /// `key_id` is already trusted.
+    pub fn insert_ml_dsa_65(&mut self, key_id: &str, public: &[u8]) -> Result<(), BundleError> {
+        let encoded =
+            ml_dsa::EncodedVerifyingKey::<ml_dsa::MlDsa65>::try_from(public).map_err(|_| {
+                BundleError::Key(format!(
+                    "an ML-DSA-65 public key is {ML_DSA_65_PUBLIC_KEY_LEN} bytes, not {}",
+                    public.len()
+                ))
+            })?;
+        let key = ml_dsa::VerifyingKey::<ml_dsa::MlDsa65>::decode(&encoded);
+        self.add(key_id, TrustedKey::MlDsa65(Box::new(key)))
+    }
+
+    /// Trust `public` under `key_id` as a key of `algorithm`: for a consumer whose configuration
+    /// names the algorithm of each key.
+    ///
+    /// # Errors
+    /// As [`TrustedKeys::insert`] and [`TrustedKeys::insert_ml_dsa_65`], and `BundleError::Key`
+    /// for an Ed25519 key that is not [`ED25519_PUBLIC_KEY_LEN`] bytes.
+    pub fn insert_key(
+        &mut self,
+        key_id: &str,
+        algorithm: SignatureAlgorithm,
+        public: &[u8],
+    ) -> Result<(), BundleError> {
+        match algorithm {
+            SignatureAlgorithm::Ed25519 => {
+                let raw: [u8; ED25519_PUBLIC_KEY_LEN] = public.try_into().map_err(|_| {
+                    BundleError::Key(format!(
+                        "an Ed25519 public key is {ED25519_PUBLIC_KEY_LEN} bytes, not {}",
+                        public.len()
+                    ))
+                })?;
+                self.insert(key_id, raw)
+            }
+            SignatureAlgorithm::MlDsa65 => self.insert_ml_dsa_65(key_id, public),
+        }
+    }
+
+    fn add(&mut self, key_id: &str, key: TrustedKey) -> Result<(), BundleError> {
         if self.0.contains_key(key_id) {
             return Err(BundleError::Key(format!(
                 "key id {key_id} is already trusted"
             )));
         }
-        let key = ed25519_dalek::VerifyingKey::from_bytes(&public)
-            .map_err(|e| BundleError::Key(e.to_string()))?;
         self.0.insert(key_id.to_string(), key);
         Ok(())
+    }
+
+    /// The algorithm of the key trusted under `key_id`, if any.
+    pub fn algorithm(&self, key_id: &str) -> Option<SignatureAlgorithm> {
+        self.0.get(key_id).map(TrustedKey::algorithm)
     }
 
     /// The trusted key ids, in order.
@@ -69,6 +210,9 @@ pub struct VerifyOptions {
     /// by a compromised or misconfigured signer, would otherwise stay valid for as long as it says.
     /// A consumer may lower it, never usefully raise it past what notaio signs.
     pub max_lifetime: SignedDuration,
+    /// Which signatures must verify (ADR-0030, decision 5). `Any` from [`VerifyOptions::at`],
+    /// until release N+1 makes `Hybrid` the default.
+    pub signatures: SignatureRequirement,
 }
 
 impl VerifyOptions {
@@ -78,6 +222,7 @@ impl VerifyOptions {
             min_version: None,
             max_clock_skew: SignedDuration::from_secs(DEFAULT_MAX_CLOCK_SKEW_SECONDS),
             max_lifetime: SignedDuration::from_secs(MAX_BUNDLE_LIFETIME_SECONDS),
+            signatures: SignatureRequirement::Any,
         }
     }
 }
@@ -104,7 +249,7 @@ pub fn verify_bundle(
     let bytes = STANDARD
         .decode(&env.payload)
         .map_err(|e| BundleError::Malformed(e.to_string()))?;
-    check_signature(env, &bytes, keys)?;
+    check_signature(env, &bytes, keys, opts.signatures)?;
 
     let raw: serde_json::Value =
         serde_json::from_slice(&bytes).map_err(|e| BundleError::Malformed(e.to_string()))?;
@@ -156,24 +301,36 @@ pub(crate) fn check_signature(
     env: &Envelope,
     bytes: &[u8],
     keys: &TrustedKeys,
+    required: SignatureRequirement,
 ) -> Result<(), BundleError> {
     let message = pae(&env.payload_type, bytes);
-    let verified = env.signatures.iter().any(|s| {
-        let Some(key) = keys.0.get(&s.keyid) else {
-            return false;
-        };
-        let Ok(raw) = STANDARD.decode(&s.sig) else {
-            return false;
-        };
-        let Ok(sig) = ed25519_dalek::Signature::from_slice(&raw) else {
-            return false;
-        };
-        key.verify(&message, &sig).is_ok()
-    });
-    if !verified {
+    // The algorithms with at least one valid signature from a trusted key. A signature under an
+    // unknown key id, or one that does not decode, counts for nothing.
+    let verified: BTreeSet<SignatureAlgorithm> = env
+        .signatures
+        .iter()
+        .filter_map(|s| {
+            let key = keys.0.get(&s.keyid)?;
+            let raw = STANDARD.decode(&s.sig).ok()?;
+            key.verifies(&message, &raw).then(|| key.algorithm())
+        })
+        .collect();
+    if verified.is_empty() {
         return Err(BundleError::NoValidSignature);
     }
-    Ok(())
+    if required.is_any() {
+        return Ok(());
+    }
+    // Hybrid: name the first algorithm, in `HYBRID` order, with no valid signature.
+    let missing = SignatureAlgorithm::HYBRID
+        .into_iter()
+        .find(|a| !verified.contains(a));
+    match missing {
+        None => Ok(()),
+        Some(a) => Err(BundleError::HybridIncomplete {
+            missing: a.as_str().to_string(),
+        }),
+    }
 }
 
 /// The lifetime, the validity window and the minimum version, shared by every bundle kind.

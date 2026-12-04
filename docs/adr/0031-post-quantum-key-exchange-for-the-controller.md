@@ -1,0 +1,78 @@
+# ADR-0031: Post-quantum key exchange for every TLS connection the controller opens
+
+- **Status:** Accepted
+- **Date:** 2026-12-03
+- **Deciders:** Erick Bourgeois
+- **Related:** Roadmap 06 (decision 5); `.claude/rules/post-quantum-cryptography.md`; ADR-0004
+  (notaio's TLS 1.3 connection to OpenBao), ADR-0010 (the controller's only listener, plain HTTP),
+  ADR-0012 (image scanning). Threat model T8.2.
+
+## Context
+
+The controller opens two kinds of TLS connection: to OpenBao, to log in and request signatures
+(`crates/notaio/src/openbao.rs`), and to the Kubernetes API server (through `kube`). Both use
+rustls 0.23 with the `ring` crypto provider: `openbao.rs` builds its client with
+`rustls::crypto::ring::default_provider()`, and `kube` 5.2 is built with its `ring` feature. The
+`ring` provider offers X25519, P-256 and P-384 key exchange and no ML-KEM group. A recording of
+today's traffic (the OpenBao login, its token, every API response) can be decrypted once a
+quantum computer exists ("harvest now, decrypt later").
+
+Facts checked 2026-12-03:
+
+- rustls 0.23.48's `aws-lc-rs` provider implements `X25519MLKEM768`, and its
+  `prefer-post-quantum` feature offers it first.
+- `kube-client` 5.2 has an `aws-lc-rs` feature, the counterpart of the `ring` one it uses now.
+- In a scratch copy, the switch builds on Linux, and `aws-lc-sys` 0.47 and `aws-lc-rs` 1.19 pass
+  `deny.toml` (`licenses ok`). `aws-lc-sys` builds C.
+- Servers: OpenBao 2.7 listeners accept `X25519MLKEM768` and can be made to require it
+  (`tls_key_exchange_preferences`, openbao PR 3769). The Kubernetes API server negotiates it by
+  default from Kubernetes 1.33, the first release built with Go 1.24.
+
+## Decision
+
+1. **One crypto provider for the controller, `aws-lc-rs`, with post-quantum key exchange
+   preferred.** `rustls` takes `aws_lc_rs` and `prefer-post-quantum` in place of `ring`;
+   `hyper-rustls` and `kube` take their `aws-lc-rs` features. The OpenBao client builds its
+   config from the `aws-lc-rs` provider, TLS 1.3 only as before. The binary installs it as the
+   process default before any client is built, so nothing falls back to another provider.
+2. **Preferred, not required, at first.** The client offers `X25519MLKEM768` first and still
+   accepts a classical group, because the API server of a cluster older than 1.33, or an OpenBao
+   older than 2.7, offers none. The negotiated group is logged at startup for each server.
+3. **Required later, per server, by configuration.** `NOTAIO_TLS_REQUIRE_PQ` (default off): when
+   set, the controller offers only post-quantum groups and fails to start if a server cannot
+   negotiate one. Roadmap 06 turns it on by default once the supported OpenBao and Kubernetes
+   versions all offer it.
+4. **The bundle crate is untouched.** `sandboxpolicy-bundle` and `sandboxpolicy-types` have no TLS
+   and no C (ADR-0014); `aws-lc-rs` is in the `notaio` binary only, and
+   `make bundle-deps-check` keeps it so.
+5. **The health and metrics listener stays plain HTTP** (ADR-0010). It is in-cluster, carries no
+   secret and changes nothing; this ADR adds no TLS to it.
+
+Implemented 2026-12-03 (`crates/notaio/src/tls.rs`; threat model pass done the same day). The
+startup probe runs in the background with a five-second timeout and only logs.
+
+The CALM step is deferred: notaio has no CALM model yet, so `docs/architecture.md` takes the change
+(ADD rule, step 2).
+
+## Security analysis
+
+| Threat | STRIDE | Control |
+| --- | --- | --- |
+| Recorded controller traffic decrypted later by a quantum attacker | I | `X25519MLKEM768` negotiated where the server offers it (decision 1) |
+| A flaw in ML-KEM | I | Hybrid group: X25519 must fall too |
+| A classical-only server silently accepted | I | Logged (decision 2); refused when `NOTAIO_TLS_REQUIRE_PQ` is set (decision 3) |
+| A C provider widens the controller's attack surface | E | Confined to the binary (decision 4); the image is scanned (ADR-0012) |
+
+## Consequences
+
+- The controller image builds C (`aws-lc-sys`); the build needs a C compiler, which the build
+  images already carry.
+- One crypto provider instead of two in the binary.
+- `make deny` keeps checking the new crates.
+
+## Alternatives rejected
+
+- **Keep `ring` and add a separate ML-KEM implementation.** rustls's `ring` provider has no
+  hybrid group; plugging one in means maintaining a key exchange of our own.
+- **Require post-quantum key exchange now.** Clusters before Kubernetes 1.33 and OpenBao before
+  2.7 would stop the controller at startup.

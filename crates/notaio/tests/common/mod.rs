@@ -52,6 +52,21 @@ pub fn openbao_key() -> (String, [u8; 32]) {
     (key_id.to_string(), raw)
 }
 
+/// OpenBao's ML-DSA-65 transit key (ADR-0030), as dev/openbao/setup.sh printed it,
+/// `notaio-mldsa:v<N> <base64 public key>`, passed by the Makefile.
+pub fn openbao_ml_dsa_key() -> (String, Vec<u8>) {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    let line = std::env::var("NOTAIO_E2E_OPENBAO_ML_DSA_PUBLIC_KEY").unwrap_or_default();
+    let (key_id, b64) = line.trim().split_once(' ').expect(
+        "NOTAIO_E2E_OPENBAO_ML_DSA_PUBLIC_KEY is not `<key id> <base64>`: run dev/openbao/setup.sh \
+         (OpenBao 2.7 or later) through make kind-e2e-<suite>",
+    );
+    (
+        key_id.to_string(),
+        STANDARD.decode(b64).expect("base64 public key"),
+    )
+}
+
 /// What a consumer trusts: OpenBao's public key and nothing else.
 pub fn trusted_keys() -> sandboxpolicy_bundle::TrustedKeys {
     let (key_id, public) = openbao_key();

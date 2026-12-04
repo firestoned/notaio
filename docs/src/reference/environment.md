@@ -11,6 +11,11 @@ What `notaio controller` reads from its environment, with the default when it is
 | `NOTAIO_BUNDLE_SCHEMA` | unset | Removed with bundle schema v3 (ADR-0026): the controller signs v4 only. Leave it unset. `v4` still starts, with a warning to delete it; any other value, `v3` included, stops the controller, so an operator relying on the v3 rollback never silently gets v4. |
 | `NOTAIO_HTTP_ADDR` | `0.0.0.0:8080` | The health and metrics listener's address. |
 | `NOTAIO_LOG_JSON` | unset | `1` for JSON logs. `RUST_LOG` sets the level, `info` by default. |
+| `NOTAIO_OPENBAO_ML_DSA_KEY` | unset | The OpenBao transit key of type `mldsa-65` that signs the second half of a hybrid (ADR-0030). Set, every bundle carries an Ed25519 and an ML-DSA-65 signature, and nothing is published if either fails. Unset, Ed25519 alone. Must not name the Ed25519 key; needs OpenBao 2.7 or later. |
+| `NOTAIO_OPENBAO_ML_DSA_KEY_VERSION` | unset (latest) | Pins the ML-DSA key's version, as `NOTAIO_OPENBAO_KEY_VERSION` pins the Ed25519 one, so a rotation is staged at every consumer first. Requires `NOTAIO_OPENBAO_ML_DSA_KEY`. |
+| `NOTAIO_SIGNING_ML_DSA_KEY_FILE` | unset | Development only, with `NOTAIO_SIGNING_KEY_FILE`: a file holding a base64 32-byte ML-DSA-65 seed, so the development signer signs hybrid (ADR-0030). Refused without the development signer or beside OpenBao. |
+| `NOTAIO_ML_DSA_KEY_ID` | `dev-mldsa` | The key id of the development ML-DSA-65 key. |
+| `NOTAIO_TLS_REQUIRE_PQ` | unset (off) | `true` or `1` to offer only post-quantum TLS key exchange groups (`X25519MLKEM768` and the other ML-KEM groups), so the controller cannot reach an OpenBao or API server that offers none (ADR-0031). Off, `X25519MLKEM768` is offered first and a classical group is the fallback; the group each server negotiates is logged at startup. Any other value stops the controller. |
 | `NOTAIO_POD_NAME` | unset; required | The pod's name, from the downward API: this replica's identity in leader election and in Events. |
 | `NOTAIO_NAMESPACE` | `notaio-system` | The namespace holding the leader Lease: the pod's own, from the downward API. |
 | `NOTAIO_OPENBAO_ADDR` | unset | OpenBao's `https://` address. Selects the OpenBao signer. |

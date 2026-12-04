@@ -28,6 +28,7 @@ use notaio::cli::{
     audience_platform_namespace, bundle_lifetime_seconds, removed_bundle_schema, Cli, Command,
     Format, LintArgs, DEFAULT_NAMESPACE, ENV_AUDIENCE_PLATFORM_NAMESPACE, ENV_BUNDLE_LIFETIME,
     ENV_BUNDLE_SCHEMA, ENV_HTTP_ADDR, ENV_LOG_JSON, ENV_NAMESPACE, ENV_POD_NAME,
+    ENV_TLS_REQUIRE_PQ,
 };
 use notaio::http::Observed;
 use notaio::include::related;
@@ -158,6 +159,16 @@ async fn run_controller() -> anyhow::Result<()> {
         tracing_subscriber::fmt().with_env_filter(filter).init();
     }
 
+    // Before any TLS client is built, kube's included: one provider, post-quantum key exchange
+    // first, or only (ADR-0031).
+    let require_pq =
+        notaio::cli::tls_require_pq(std::env::var(ENV_TLS_REQUIRE_PQ).ok().as_deref())?;
+    notaio::tls::install(require_pq)?;
+    tracing::info!(
+        require_pq,
+        "TLS: aws-lc-rs, X25519MLKEM768 preferred (ADR-0031)"
+    );
+
     let lifetime_secs =
         bundle_lifetime_seconds(std::env::var(ENV_BUNDLE_LIFETIME).ok().as_deref())?;
     if removed_bundle_schema(std::env::var(ENV_BUNDLE_SCHEMA).ok().as_deref())? {
@@ -183,7 +194,11 @@ async fn run_controller() -> anyhow::Result<()> {
     }
     let signer = signer::from_env()?;
     match &signer {
-        Some(s) => tracing::info!(signer = %s.describe(), "signing bundles"),
+        Some(s) => tracing::info!(
+            signer = %s.describe(),
+            hybrid = s.is_hybrid(),
+            "signing bundles"
+        ),
         None => tracing::warn!(
             "no signing key configured: policies are validated but no bundle is published"
         ),
@@ -197,7 +212,9 @@ async fn run_controller() -> anyhow::Result<()> {
     })?;
     let namespace = std::env::var(ENV_NAMESPACE).unwrap_or_else(|_| DEFAULT_NAMESPACE.to_string());
 
-    let client = Client::try_default().await?;
+    let kube_config = kube::Config::infer().await?;
+    spawn_tls_probes(&kube_config, signer.clone());
+    let client = Client::try_from(kube_config)?;
     // Every audience definition, cached for both controllers, only when audiences are on.
     let audiences_api: Api<SandboxAudience> = Api::all(client.clone());
     let audience_cache = platform_namespace
@@ -468,4 +485,43 @@ async fn shutdown_signal() {
         _ = tokio::signal::ctrl_c() => {}
         () = term => {}
     }
+}
+
+/// Log the TLS key exchange group the API server and OpenBao negotiate (ADR-0031, decision 2), in
+/// the background: a probe only logs, and must not delay or stop the controller.
+fn spawn_tls_probes(config: &kube::Config, signer: Option<signer::SharedSigner>) {
+    let api = config.cluster_url.clone();
+    let name = config.tls_server_name.clone();
+    let roots = api_server_roots(config);
+    tokio::spawn(async move {
+        match roots {
+            Some(roots) => {
+                let result =
+                    notaio::tls::probe_uri(&api, name.as_deref(), roots, notaio::tls::current())
+                        .await;
+                notaio::tls::report("kubernetes-api", &result);
+            }
+            None => tracing::debug!("no API server CA to probe the TLS key exchange with"),
+        }
+        if let Some(result) = match &signer {
+            Some(s) => s.probe_tls().await,
+            None => None,
+        } {
+            notaio::tls::report("openbao", &result);
+        }
+    });
+}
+
+/// The API server's CA from the kube configuration, when it has one and checks certificates.
+fn api_server_roots(config: &kube::Config) -> Option<rustls::RootCertStore> {
+    if config.accept_invalid_certs || config.cluster_url.scheme_str() != Some("https") {
+        return None;
+    }
+    let mut roots = rustls::RootCertStore::empty();
+    for der in config.root_cert.as_ref()? {
+        roots
+            .add(rustls::pki_types::CertificateDer::from(der.clone()))
+            .ok()?;
+    }
+    (!roots.is_empty()).then_some(roots)
 }

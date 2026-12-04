@@ -156,7 +156,7 @@ RELEASE_IMAGE  = ghcr.io/$(ORG)/$(BINARY)
 # in every sandbox VM (roadmap 00 phase 3), and mediatore bans ring outright, so its own
 # dependency tree stays free of Kubernetes, schema generation, async runtimes, networking and TLS.
 BUNDLE_FORBIDDEN_DEPS = schemars schemars_derive kube kube-client kube-core kube-runtime k8s-openapi \
-	tokio hyper hyper-util reqwest rustls ring openssl openssl-sys
+	tokio hyper hyper-util reqwest rustls ring openssl openssl-sys aws-lc-rs aws-lc-sys
 
 bundle-deps-check: ## Fail if sandboxpolicy-bundle's own dependency tree pulls in BUNDLE_FORBIDDEN_DEPS
 	@deps=$$(cargo tree -q -p sandboxpolicy-bundle -e normal --prefix none | sed 's/ v[0-9].*//' | sort -u); \
@@ -536,7 +536,8 @@ E2E_PLATFORM_NAMESPACE ?= notaio-e2e-platform
 E2E_ENV = KUBECONFIG=$(KIND_KUBECONFIG) \
 	NOTAIO_E2E_NAMESPACE=$(NAMESPACE) \
 	NOTAIO_E2E_POLICY_NAMESPACE=$(E2E_POLICY_NAMESPACE) \
-	NOTAIO_E2E_OPENBAO_PUBLIC_KEY="$$(cat $(KIND_OPENBAO_STATE)/notaio-public-key.txt)"
+	NOTAIO_E2E_OPENBAO_PUBLIC_KEY="$$(cat $(KIND_OPENBAO_STATE)/notaio-public-key.txt)" \
+	NOTAIO_E2E_OPENBAO_ML_DSA_PUBLIC_KEY="$$(cat $(KIND_OPENBAO_STATE)/notaio-mldsa-public-key.txt 2>/dev/null)"
 
 define run-e2e-suite
 	@echo "Running $(1) against kind-$(KIND_CLUSTER_NAME)..."

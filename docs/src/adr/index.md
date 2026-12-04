@@ -21,20 +21,23 @@ code that implements it, and every implemented ADR ends with a full pass over th
 | [ADR-0013](0013-bundle-v3-routes-and-v1alpha2.md) | Bundle v3, routes per audience, and API v1alpha2 |
 | [ADR-0014](0014-consumer-distribution.md) | How consumers get the bundle crates |
 | [ADR-0015](0015-signed-policy-delivery.md) | Policies delivered as signed OCI artifacts |
-| [ADR-0016](0016-source-in-the-bundle.md) | The source of a policy, recorded in its bundle (proposed) |
+| [ADR-0016](0016-source-in-the-bundle.md) | The source of a policy, recorded in its bundle |
 | [ADR-0017](0017-audience-classification.md) | Audience classification, so Lab policies reach lab audiences only |
 | [ADR-0018](0018-tightening-latency.md) | Tightening latency: a shorter, bounded bundle lifetime |
-| [ADR-0019](0019-resource-sizes.md) | Resource sizes for K2.4 (proposed) |
+| [ADR-0019](0019-resource-sizes.md) | Resource sizes for K2.4 |
 | [ADR-0020](0020-sandbox-audience.md) | SandboxAudience, an audience defined by the platform or by a team, signed like a policy |
 | [ADR-0021](0021-status-written-only-by-notaio.md) | Status is written only by notaio |
 | [ADR-0022](0022-a-registry-audience-marked-by-role.md) | A registry audience, marked by `role` on the definition |
 | [ADR-0023](0023-composed-policies.md) | A policy composed of others, signed as one bundle |
 | [ADR-0024](0024-subjects-in-the-signed-bundle.md) | The policy's subjects in the signed bundle, in schema v4 |
-| [ADR-0025](0025-a-ceiling-shared-by-several-policies.md) | A ceiling shared by several policies, in a namespace of its own (proposed) |
+| [ADR-0025](0025-a-ceiling-shared-by-several-policies.md) | A ceiling shared by several policies, in a namespace of its own |
 | [ADR-0026](0026-bundle-schema-v4-and-its-rollout.md) | Bundle schema v4 and its rollout: one migration, consumers first, three releases |
 | [ADR-0027](0027-a-signed-digest-for-the-ca-reference.md) | A signed digest for an audience's CA reference |
 | [ADR-0028](0028-a-pull-only-registry-is-outside-the-audience-set.md) | A pull-only registry is outside K5.3's audience set |
 | [ADR-0029](0029-a-signed-mark-that-skips-tripwire-body-checks.md) | A signed mark that skips tripwire body checks on an audience |
+| [ADR-0030](0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md) | Hybrid bundle signatures, Ed25519 and ML-DSA-65 |
+| [ADR-0031](0031-post-quantum-key-exchange-for-the-controller.md) | Post-quantum key exchange for the controller |
+| [ADR-0032](0032-sha-256-stays-for-digests.md) | SHA-256 stays for digests |
 
 ADRs live in [`docs/adr/`](https://github.com/firestoned/notaio/tree/main/docs/adr) in the
 repository and are never renumbered.

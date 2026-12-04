@@ -17,4 +17,5 @@ pub mod metrics;
 pub mod openbao;
 pub mod reference;
 pub mod refresh;
+pub mod tls;
 pub mod watch;

@@ -7,8 +7,8 @@
 //! runs the deployment as written; the Makefile passes OpenBao's public key as
 //! `NOTAIO_E2E_OPENBAO_PUBLIC_KEY` (`notaio:v<N> <base64>`, from setup.sh).
 //!
-//! One test, in order, because its second half takes OpenBao away: the Makefile unseals it again
-//! afterwards.
+//! The signing test runs in order, because its second half takes OpenBao away: the Makefile
+//! unseals it again afterwards. The TLS test reads the controller's startup log, and runs first.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -17,10 +17,13 @@ mod common;
 use jiff::Timestamp;
 use k8s_openapi::api::apps::v1::Deployment;
 use k8s_openapi::api::core::v1::{ConfigMap, Pod};
-use kube::api::{DeleteParams, ListParams, Patch, PatchParams, PostParams};
+use kube::api::{DeleteParams, ListParams, LogParams, Patch, PatchParams, PostParams};
 use kube::{Api, Client};
 use sandboxpolicy_api::{ExposureCeiling, SandboxPolicy};
-use sandboxpolicy_bundle::{verify_bundle, Envelope, VerifyOptions};
+use sandboxpolicy_bundle::{
+    verify_bundle, Envelope, SignatureAlgorithm, SignatureRequirement, TrustedKeys, VerifyOptions,
+    ML_DSA_65_SIGNATURE_LEN,
+};
 use serde_json::json;
 
 use common::*;
@@ -53,10 +56,15 @@ async fn delete_capped_policy(client: &Client, ns: &str, name: &str) {
 /// Sets, or with None removes, NOTAIO_OPENBAO_KEY_VERSION on the controller, and waits for the
 /// rollout to finish.
 async fn pin_key_version(client: &Client, version: Option<&str>) {
+    set_controller_env(client, "NOTAIO_OPENBAO_KEY_VERSION", version).await;
+}
+
+/// Sets, or with None removes, `name` on the controller, and waits for the rollout to finish.
+async fn set_controller_env(client: &Client, name: &str, value: Option<&str>) {
     let deployments: Api<Deployment> = Api::namespaced(client.clone(), &controller_namespace());
-    let env = match version {
-        Some(v) => json!([{ "name": "NOTAIO_OPENBAO_KEY_VERSION", "value": v }]),
-        None => json!([{ "name": "NOTAIO_OPENBAO_KEY_VERSION", "$patch": "delete" }]),
+    let env = match value {
+        Some(v) => json!([{ "name": name, "value": v }]),
+        None => json!([{ "name": name, "$patch": "delete" }]),
     };
     deployments
         .patch(
@@ -66,7 +74,7 @@ async fn pin_key_version(client: &Client, version: Option<&str>) {
                 "containers": [{ "name": "notaio", "env": env }] } } } })),
         )
         .await
-        .expect("set the key version on the controller");
+        .expect("set an environment variable on the controller");
     wait_for("the controller's rollout", || {
         let deployments = deployments.clone();
         async move {
@@ -246,4 +254,89 @@ async fn signs_through_openbao_and_fails_closed_without_it() {
     );
     delete_capped_policy(&client, &ns, &refused).await;
     delete_capped_policy(&client, &ns, &signed).await;
+}
+
+/// ADR-0031, decision 2: the controller probes each server it reaches and logs the key exchange
+/// group. dev/openbao (OpenBao 2.7) offers `X25519MLKEM768`, so the controller's provider, which
+/// offers it first, negotiates it. The API server's group depends on the kind node's Kubernetes
+/// version, so only that a line for it was logged is checked.
+#[tokio::test]
+#[ignore = "needs a cluster with dev/openbao: make kind-e2e-openbao"]
+async fn a_controller_negotiates_x25519mlkem768_with_openbao() {
+    let client = client().await;
+    let pods: Api<Pod> = Api::namespaced(client.clone(), &controller_namespace());
+    let pod = running_controller_pods(&client)
+        .await
+        .into_iter()
+        .next()
+        .expect("a running controller pod");
+    let logs = wait_for(&format!("TLS probe lines in {pod}'s log"), || async {
+        let logs = pods.logs(&pod, &LogParams::default()).await.ok()?;
+        let has = |server: &str| {
+            logs.lines()
+                .any(|l| l.contains(server) && l.contains("TLS key exchange"))
+        };
+        (has("\"openbao\"") && has("\"kubernetes-api\"")).then_some(logs)
+    })
+    .await;
+    let openbao = logs
+        .lines()
+        .find(|l| l.contains("\"openbao\"") && l.contains("TLS key exchange"))
+        .unwrap();
+    assert!(openbao.contains("X25519MLKEM768"), "{openbao}");
+    assert!(openbao.contains("post-quantum (ADR-0031)"), "{openbao}");
+}
+
+/// ADR-0030: with `NOTAIO_OPENBAO_ML_DSA_KEY`, every bundle carries an Ed25519 and an ML-DSA-65
+/// signature from OpenBao transit, and verifies under `Hybrid`; a consumer that trusts only the
+/// Ed25519 key, as every consumer before release N, still accepts it. Runs before the signing
+/// test (name order), and leaves the controller as it found it.
+#[tokio::test]
+#[ignore = "needs a cluster with dev/openbao: make kind-e2e-openbao"]
+async fn a_hybrid_controller_signs_with_both_transit_keys() {
+    let client = client().await;
+    let ns = policy_namespace();
+    let (ed_id, ed_public) = openbao_key();
+    let (ml_id, ml_public) = openbao_ml_dsa_key();
+    let ml_name = ml_id.rsplit_once(":v").expect("<key>:v<N>").0.to_string();
+
+    set_controller_env(&client, "NOTAIO_OPENBAO_ML_DSA_KEY", Some(&ml_name)).await;
+    let name = unique_name("hybrid");
+    create_capped_policy(&client, &ns, &name).await;
+    let policies: Api<SandboxPolicy> = Api::namespaced(client.clone(), &ns);
+    wait_ready_reason(&policies, &name, "Published").await;
+    let cms: Api<ConfigMap> = Api::namespaced(client.clone(), &ns);
+    let cm = cms
+        .get(&bundle_object_name(&name))
+        .await
+        .expect("bundle ConfigMap");
+    let env: Envelope =
+        serde_json::from_str(&cm.data.unwrap()[BUNDLE_KEY]).expect("a DSSE envelope");
+
+    let ids: Vec<&str> = env.signatures.iter().map(|s| s.keyid.as_str()).collect();
+    assert_eq!(
+        ids,
+        [ed_id.as_str(), ml_id.as_str()],
+        "Ed25519 first, then ML-DSA-65"
+    );
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    assert_eq!(
+        STANDARD.decode(&env.signatures[1].sig).unwrap().len(),
+        ML_DSA_65_SIGNATURE_LEN
+    );
+
+    let mut both = TrustedKeys::new();
+    both.insert(&ed_id, ed_public).unwrap();
+    both.insert_key(&ml_id, SignatureAlgorithm::MlDsa65, &ml_public)
+        .expect("OpenBao's ML-DSA-65 public key is a FIPS 204 encoding");
+    let mut hybrid = VerifyOptions::at(Timestamp::now());
+    hybrid.signatures = SignatureRequirement::Hybrid;
+    let payload = verify_bundle(&env, &both, &hybrid)
+        .expect("both halves verify: OpenBao's ML-DSA is pure, empty context");
+    assert_eq!(payload.content.policy.name, name);
+    verify_bundle(&env, &trusted_keys(), &VerifyOptions::at(Timestamp::now()))
+        .expect("a consumer trusting only the Ed25519 key still accepts it");
+
+    delete_capped_policy(&client, &ns, &name).await;
+    set_controller_env(&client, "NOTAIO_OPENBAO_ML_DSA_KEY", None).await;
 }
