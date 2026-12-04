@@ -2,6 +2,32 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-04 15:30] - Release prep for v0.12.1
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `Cargo.toml`, `Cargo.lock`: workspace version 0.12.1.
+- `docs/src/guides/consume-a-bundle.md`: the pin example at `v0.12.1`.
+
+### Why
+v0.12.1 carries two changes since v0.12.0:
+- The startup TLS probe retries while it cannot connect (ADR-0031, amended). On a cluster whose
+  network plugin refuses a new pod's connections until it has synced the pod's NetworkPolicy
+  rules (kube-router), the OpenBao probe was refused at every start, so the group OpenBao
+  negotiates was never logged.
+- The shipped manifests show how to switch on hybrid signing and post-quantum-only TLS
+  (ADR-0030, ADR-0031), as comments; the development signer signs hybrid.
+
+A patch release: no public API, CRD or bundle change.
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [x] Requires cluster rollout (CRDs, profiles or controller): a new controller image; the CRDs
+  are unchanged from v0.12.0.
+- [ ] Config or examples change only
+- [ ] Documentation only
+
 ## [2026-12-04 14:30] - The startup TLS probe retries while it cannot connect (ADR-0031)
 
 **Author:** Erick Bourgeois
