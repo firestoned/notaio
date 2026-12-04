@@ -2,6 +2,37 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-04 07:30] - Release prep for v0.12.0
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `Cargo.toml`, `Cargo.lock`: workspace version 0.12.0.
+- `docs/src/guides/consume-a-bundle.md`: the pin example at `v0.12.0`; the tripwire mark named
+  as v0.12.0's.
+- `docs/src/guides/install.md`: the ADR-0029 note names v0.12.0.
+
+### Why
+v0.12.0 carries three changes since v0.11.1:
+- ADR-0029: `SandboxAudience` `spec.traps.body`, signed as the payload's top-level `traps`,
+  approved per audience by the ceiling (`L014`), refused on a registry (`L039`). The audience
+  schemas stay v1 and v2, and an unmarked audience is signed byte for byte as before.
+- ADR-0030, release N: hybrid Ed25519 and ML-DSA-65 signatures, opt-in for the controller;
+  `VerifyOptions::at` still accepts any one valid signature.
+- ADR-0031: the controller offers `X25519MLKEM768` to OpenBao and the API server.
+
+The minor version moves because `AudienceBundlePayload` and `VerifyOptions` gain a public field
+and `BundleError` a variant: a struct literal or an exhaustive match must add them.
+`VerifyOptions::at` and `TrustedKeys::insert` are unchanged, and the signed bundles stay readable
+by v0.11 consumers.
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API): additive, as above.
+- [x] Requires cluster rollout (CRDs, profiles or controller): the `SandboxAudience` CRD and a new
+  controller image.
+- [ ] Config or examples change only
+- [ ] Documentation only
+
 ## [2026-12-03 23:45] - Hybrid bundle signatures, release N (ADR-0030, roadmap 06)
 
 **Author:** Erick Bourgeois
