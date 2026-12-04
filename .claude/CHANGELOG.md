@@ -2,6 +2,34 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-03 20:05] - Post-quantum rule and roadmap 06
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `.claude/rules/post-quantum-cryptography.md`: new rule. All cryptography is post-quantum or
+  hybrid: signatures Ed25519 and ML-DSA-65 (both verified), TLS key exchange `X25519MLKEM768`,
+  digests SHA-256 or stronger; no new classical-only path; the bundle crate's verifier stays pure
+  Rust (ADR-0014).
+- `CLAUDE.md`: points at the rule.
+- `.github/community/06-post-quantum-cryptography.md`: new roadmap, with an audit of every
+  cryptographic site (S1 to S10), the decisions for phase 0, and a consumers-first rollout like
+  roadmap 05.
+- `ROADMAPS.md`: status row 06 and an M4 entry.
+- `docs/threat-model-mapping.md`: a "Not covered yet" row for quantum resistance.
+
+### Why
+Audit, 2026-12-03: nothing is post-quantum. Bundle signatures are Ed25519 only (`ed25519-dalek`,
+OpenBao transit `ed25519`); the controller's TLS to OpenBao and the API server uses rustls's `ring`
+provider, which has no ML-KEM group; Sigstore signs with ECDSA P-256. SHA-256 digests are
+acceptable.
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [ ] Requires cluster rollout (CRDs, profiles or controller)
+- [ ] Config or examples change only
+- [x] Documentation only
+
 ## [2026-12-03 19:18] - A signed mark that skips tripwire body checks on an audience (ADR-0029)
 
 **Author:** Erick Bourgeois

@@ -1,7 +1,7 @@
 # anatomy.md
 
-> Auto-maintained by OpenWolf. Last scanned: 2026-12-03T23:23:31.753Z
-> Files: 108 tracked | Anatomy hits: 0 | Misses: 0
+> Auto-maintained by OpenWolf. Last scanned: 2026-12-03T23:53:40.507Z
+> Files: 110 tracked | Anatomy hits: 0 | Misses: 0
 
 > Project structure index. Auto-maintained by OpenWolf hooks and daemon.
 > Run `openwolf scan` to generate, or wait for the first Claude Code session.
@@ -27,6 +27,7 @@
 
 - `architecture-driven-development.md` — Architecture Driven Development (ADD) (~1470 tok)
 - `documentation.md` — Documentation Standards (~944 tok)
+- `post-quantum-cryptography.md` — Post-Quantum Cryptography (~1208 tok)
 - `rust-style.md` — Rust Style Guide (~1226 tok)
 - `testing.md` — Testing Standards (~1179 tok)
 - `threat-modeling.md` — Threat Modeling (~1153 tok)
@@ -43,6 +44,7 @@
 
 - `04-composed-policies.md` — Roadmap 04: a policy composed of others, signed as one bundle (~2897 tok)
 - `05-bundle-schema-v4.md` — Roadmap 05: bundle schema v4, one migration, consumers first (~3537 tok)
+- `06-post-quantum-cryptography.md` — Roadmap 06: post-quantum cryptography, hybrid first, consumers first (~2513 tok)
 
 ## .github/workflows/
 
