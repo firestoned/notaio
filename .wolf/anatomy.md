@@ -1,7 +1,7 @@
 # anatomy.md
 
-> Auto-maintained by OpenWolf. Last scanned: 2026-12-05T13:11:13.717Z
-> Files: 119 tracked | Anatomy hits: 0 | Misses: 0
+> Auto-maintained by OpenWolf. Last scanned: 2026-12-05T13:22:10.807Z
+> Files: 120 tracked | Anatomy hits: 0 | Misses: 0
 
 > Project structure index. Auto-maintained by OpenWolf hooks and daemon.
 > Run `openwolf scan` to generate, or wait for the first Claude Code session.
@@ -31,6 +31,7 @@
 - `rust-style.md` — Rust Style Guide (~1226 tok)
 - `testing.md` — Testing Standards (~1179 tok)
 - `threat-modeling.md` — Threat Modeling (~1153 tok)
+- `vex-review.md` — VEX Review (~997 tok)
 
 ## .git/hooks/
 

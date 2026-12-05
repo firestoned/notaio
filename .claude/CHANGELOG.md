@@ -2,6 +2,28 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-05 14:10] - Rule: review VEX statements against what is available now
+
+**Author:** Erick Bourgeois
+
+### Added
+- `.claude/rules/vex-review.md`: at every release, base image bump, `.vex/` change and
+  `make image-gate` failure, compare the statements with a scan that applies no VEX and with the
+  base tag's current digest. A statement that covers a finding whose fix is in a published base
+  means bump the base; a statement no scan matches is removed with its evidence entry.
+- `CLAUDE.md`: the rule in the list.
+
+### Why
+`make vex-evidence` proves a statement is still true of the binary, not that it is still needed
+or that its finding still has no fix. The 13 OpenSSL statements of 2026-12-05 wait on a rebuilt
+base image, and nothing would have said when that base arrived.
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [ ] Requires cluster rollout (CRDs, profiles or controller)
+- [ ] Config or examples change only
+- [x] Documentation only
+
 ## [2026-12-05 13:30] - VEX for 13 OpenSSL findings in the base image
 
 **Author:** Erick Bourgeois
