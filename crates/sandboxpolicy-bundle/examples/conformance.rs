@@ -11,8 +11,10 @@
 //! make conformance-check    # what CI runs: fails if the checked-in files differ
 //! ```
 //!
-//! Everything is fixed: the seeds, the clocks, the content. Ed25519 signatures are deterministic,
-//! so the output is byte for byte reproducible. The keys are for these vectors only.
+//! Everything is fixed: the seeds, the clocks, the content. Every envelope is hybrid, Ed25519 and
+//! ML-DSA-65 (ADR-0030), but for the hybrid suite's Ed25519-only and ML-DSA-only cases. Both
+//! signatures are deterministic (ML-DSA-65 in its deterministic variant), so the output is byte for
+//! byte reproducible. The keys are for these vectors only.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -187,8 +189,21 @@ fn overlong() -> Result<BundlePayload, String> {
     .map_err(|e| e.to_string())
 }
 
+/// The ML-DSA-65 seed signed beside Ed25519 `seed`: the trusted one beside the trusted one, an
+/// untrusted one beside any other, so an untrusted envelope has no trusted half.
+fn ml_seed_for(seed: [u8; 32]) -> [u8; 32] {
+    if seed == TRUSTED_SEED {
+        ML_TRUSTED_SEED
+    } else {
+        ML_UNTRUSTED_SEED
+    }
+}
+
+/// `p` signed hybrid, as notaio signs every bundle (ADR-0030): Ed25519 with `seed`, then ML-DSA-65.
 fn sign(p: &BundlePayload, seed: [u8; 32]) -> Result<Envelope, String> {
-    sign_bundle(p, &Ed25519Signer::from_seed(KEY_ID, seed)).map_err(|e| e.to_string())
+    let ed = Ed25519Signer::from_seed(KEY_ID, seed);
+    let ml = MlDsa65Signer::from_seed(ML_KEY_ID, ml_seed_for(seed));
+    sign_bundle_with(p, &[&ed, &ml]).map_err(|e| e.to_string())
 }
 
 /// An envelope of `payload_type` around exactly `bytes`, signed by the trusted key: what a
@@ -202,16 +217,21 @@ fn forge(payload_type: &str, bytes: &[u8]) -> Result<Envelope, String> {
     )
     .into_bytes();
     message.extend_from_slice(bytes);
-    let sig = Ed25519Signer::from_seed(KEY_ID, TRUSTED_SEED)
-        .sign(&message)
-        .map_err(|e| e.to_string())?;
+    let sig = ed_signer().sign(&message).map_err(|e| e.to_string())?;
+    let ml_sig = ml_signer().sign(&message).map_err(|e| e.to_string())?;
     Ok(Envelope {
         payload_type: payload_type.into(),
         payload: STANDARD.encode(bytes),
-        signatures: vec![Signature {
-            keyid: KEY_ID.into(),
-            sig: STANDARD.encode(sig),
-        }],
+        signatures: vec![
+            Signature {
+                keyid: KEY_ID.into(),
+                sig: STANDARD.encode(sig),
+            },
+            Signature {
+                keyid: ML_KEY_ID.into(),
+                sig: STANDARD.encode(ml_sig),
+            },
+        ],
     })
 }
 
@@ -385,9 +405,9 @@ fn suite() -> Result<Suite, String> {
             at(12, 0), Some(entry(UID, 4, at(11, 30))), env.clone(), "Downgrade"),
         refused("refused-stale-incarnation", "Another incarnation, issued no later than the floor's bundle: a replay from before a recreation, refused.",
             at(12, 0), Some(entry(other_uid, 1, at(11, 30))), env.clone(), "StaleIncarnation"),
-        refused("refused-forged-signature", "One bit of the signature flipped: refused.",
-            at(12, 0), None, forged, "NoValidSignature"),
-        refused("refused-untrusted-key", "Signed by a key nobody trusts, under the trusted key's id: refused.",
+        refused("refused-forged-signature", "One bit of the Ed25519 signature flipped, the ML-DSA-65 one intact: refused, a hybrid needs both halves (ADR-0030).",
+            at(12, 0), None, forged, "HybridIncomplete"),
+        refused("refused-untrusted-key", "Signed by keys nobody trusts, under the trusted keys' ids: refused.",
             at(12, 0), None, sign(&good, UNTRUSTED_SEED)?, "NoValidSignature"),
         refused("refused-expired", "The consumer's clock at notAfter exactly: refused.",
             at(13, 0), None, env.clone(), "Expired"),
@@ -412,11 +432,7 @@ fn suite() -> Result<Suite, String> {
     Ok(Suite {
         schema: "sandbox.firestoned.io/conformance/v1".into(),
         bundle_schema: SCHEMA.into(),
-        trusted_keys: vec![TrustedKey {
-            key_id: KEY_ID.into(),
-            public_key: STANDARD
-                .encode(Ed25519Signer::from_seed(KEY_ID, TRUSTED_SEED).verifying_key_bytes()),
-        }],
+        trusted_keys: trusted_keys(),
         policy: PolicyCoordinates {
             namespace: NAMESPACE.into(),
             name: NAME.into(),
@@ -480,8 +496,11 @@ fn audience_payload(
     .map_err(|e| e.to_string())
 }
 
+/// `p` signed hybrid, as [`sign`].
 fn sign_audience(p: &AudienceBundlePayload, seed: [u8; 32]) -> Result<Envelope, String> {
-    sign_audience_bundle(p, &Ed25519Signer::from_seed(KEY_ID, seed)).map_err(|e| e.to_string())
+    let ed = Ed25519Signer::from_seed(KEY_ID, seed);
+    let ml = MlDsa65Signer::from_seed(ML_KEY_ID, ml_seed_for(seed));
+    sign_audience_bundle_with(p, &[&ed, &ml]).map_err(|e| e.to_string())
 }
 
 /// DSSE pre-authentication encoding, written out because the crate's is private.
@@ -503,11 +522,14 @@ fn sign_audience_with_extra(p: &AudienceBundlePayload, seed: [u8; 32]) -> Result
     let mut json = serde_json::to_value(p).map_err(|e| e.to_string())?;
     json["futureFact"] = json!("ignored by every consumer that does not know it");
     let body = serde_json::to_vec(&json).map_err(|e| e.to_string())?;
-    let signer = Ed25519Signer::from_seed(KEY_ID, seed);
-    let sig = signer
-        .sign(&pae(AUDIENCE_PAYLOAD_TYPE, &body))
+    let message = pae(AUDIENCE_PAYLOAD_TYPE, &body);
+    let sig = Ed25519Signer::from_seed(KEY_ID, seed)
+        .sign(&message)
         .map_err(|e| e.to_string())?;
-    Ok(audience_envelope(&body, KEY_ID, &sig))
+    let ml_sig = MlDsa65Signer::from_seed(ML_KEY_ID, ml_seed_for(seed))
+        .sign(&message)
+        .map_err(|e| e.to_string())?;
+    Ok(audience_envelope(&body, KEY_ID, &sig).with_signature(ML_KEY_ID, &ml_sig))
 }
 
 fn audience_suite() -> Result<AudienceSuite, String> {
@@ -626,9 +648,9 @@ fn audience_suite() -> Result<AudienceSuite, String> {
             at(12, 0), Some(entry(other_uid, 1, at(11, 30))), env.clone(), "StaleIncarnation"),
         refused("refused-policy-envelope", "A valid policy bundle, signed by the trusted key: refused by its payload type, never read as an audience.",
             at(12, 0), None, sign(&payload(UID, 3, at(11, 0))?, TRUSTED_SEED)?, "PayloadType"),
-        refused("refused-forged-signature", "One bit of the signature flipped: refused.",
-            at(12, 0), None, forged, "NoValidSignature"),
-        refused("refused-untrusted-key", "Signed by a key nobody trusts, under the trusted key's id: refused.",
+        refused("refused-forged-signature", "One bit of the Ed25519 signature flipped, the ML-DSA-65 one intact: refused, a hybrid needs both halves (ADR-0030).",
+            at(12, 0), None, forged, "HybridIncomplete"),
+        refused("refused-untrusted-key", "Signed by keys nobody trusts, under the trusted keys' ids: refused.",
             at(12, 0), None, sign_audience(&good, UNTRUSTED_SEED)?, "NoValidSignature"),
         refused("refused-digest-mismatch", "Validly signed, but contentDigest is not the digest of the content: refused.",
             at(12, 0), None, sign_audience(&digest, TRUSTED_SEED)?, "DigestMismatch"),
@@ -649,11 +671,7 @@ fn audience_suite() -> Result<AudienceSuite, String> {
     Ok(AudienceSuite {
         schema: "sandbox.firestoned.io/conformance/v1".into(),
         bundle_schema: AUDIENCE_SCHEMA.into(),
-        trusted_keys: vec![TrustedKey {
-            key_id: KEY_ID.into(),
-            public_key: STANDARD
-                .encode(Ed25519Signer::from_seed(KEY_ID, TRUSTED_SEED).verifying_key_bytes()),
-        }],
+        trusted_keys: trusted_keys(),
         audience: PolicyCoordinates {
             namespace: AUDIENCE_NAMESPACE.into(),
             name: AUDIENCE_NAME.into(),
@@ -668,6 +686,24 @@ fn audience_suite() -> Result<AudienceSuite, String> {
 const ML_KEY_ID: &str = "conformance-mldsa:v1";
 /// The trusted ML-DSA-65 seed. Test only.
 const ML_TRUSTED_SEED: [u8; 32] = [0x33; 32];
+/// An ML-DSA-65 key nobody trusts, under the trusted key's id.
+const ML_UNTRUSTED_SEED: [u8; 32] = [0x44; 32];
+
+/// The keys both the policy and the audience suites trust: one of each algorithm.
+fn trusted_keys() -> Vec<TrustedKey> {
+    vec![
+        TrustedKey {
+            key_id: KEY_ID.into(),
+            algorithm: SignatureAlgorithm::Ed25519,
+            public_key: STANDARD.encode(ed_signer().verifying_key_bytes()),
+        },
+        TrustedKey {
+            key_id: ML_KEY_ID.into(),
+            algorithm: SignatureAlgorithm::MlDsa65,
+            public_key: STANDARD.encode(ml_signer().verifying_key_bytes()),
+        },
+    ]
+}
 
 fn ed_signer() -> Ed25519Signer {
     Ed25519Signer::from_seed(KEY_ID, TRUSTED_SEED)
@@ -717,7 +753,7 @@ fn hybrid_suite() -> Result<HybridSuite, String> {
     let good = payload(UID, 3, at(11, 0))?;
     let hybrid =
         sign_bundle_with(&good, &[&ed_signer(), &ml_signer()]).map_err(|e| e.to_string())?;
-    let ed_alone = sign(&good, TRUSTED_SEED)?;
+    let ed_alone = sign_bundle(&good, &ed_signer()).map_err(|e| e.to_string())?;
     let ml_alone = sign_bundle(&good, &ml_signer()).map_err(|e| e.to_string())?;
     let mut stripped = hybrid.clone();
     stripped.signatures.retain(|s| s.keyid != ML_KEY_ID);
@@ -728,7 +764,7 @@ fn hybrid_suite() -> Result<HybridSuite, String> {
     let audience = audience_payload(AUDIENCE_UID, 3, at(11, 0))?;
     let audience_hybrid = sign_audience_bundle_with(&audience, &[&ed_signer(), &ml_signer()])
         .map_err(|e| e.to_string())?;
-    let audience_ed = sign_audience(&audience, TRUSTED_SEED)?;
+    let audience_ed = sign_audience_bundle(&audience, &ed_signer()).map_err(|e| e.to_string())?;
     let vectors = vec![
         hybrid_vector("accepted-hybrid-any", "An Ed25519 and an ML-DSA-65 signature, both keys trusted, requirement any: accepted.",
             Policy, Any, &both, hybrid.clone(), ok.clone()),

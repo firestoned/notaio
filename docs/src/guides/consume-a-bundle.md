@@ -75,13 +75,18 @@ against this release: add the ML-DSA key to your trust store **before** you move
 `SignatureRequirement::Any`, one valid signature from a trusted key of either algorithm, is what
 every release before did. It is still there, asked for by name
 (`VerifyOptions::at(now).with_signatures(SignatureRequirement::Any)`, with `floor::accept_with`
-and `floor::accept_audience_with`), for a consumer whose signer is not hybrid yet. A bundle
-accepted that way is one a quantum attacker could forge from the Ed25519 public key, so do not
-leave it on.
+and `floor::accept_audience_with`), for a consumer whose signer is not hybrid yet, and as the way
+back: while you require `Hybrid`, notaio must not return to Ed25519 alone, so a rollback moves
+your consumers to `Any` first and notaio second
+([ADR-0030](../adr/0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md), amended 2026-12-05).
+A bundle accepted under `Any` is one a quantum attacker could forge from the Ed25519 public key,
+so do not leave it on.
 
 The `hybrid-vectors.json` conformance suite (`conformance::hybrid_suite`, `run_hybrid`) covers
-both requirements. The policy and audience suites are signed with one Ed25519 key and exercise
-everything else, so run them under `Any`, as `conformance::run` and `run_audience` do.
+both requirements. The policy and audience suites are signed hybrid, like every bundle notaio
+publishes, and are verified under the default `Hybrid`, as `conformance::run` and
+`run_audience` do. Their `trustedKeys` list one key of each algorithm, each with an `algorithm`
+(`ed25519` when absent): load each key as its algorithm, never by its length.
 
 ## Verify, record, then act
 
@@ -180,7 +185,7 @@ and come with the crate:
 use sandboxpolicy_bundle::conformance::{suite, Expect};
 
 let s = suite()?;
-let keys = s.keys()?;                       // the vectors' own, test-only key
+let keys = s.keys()?;                       // the vectors' own, test-only keys, one per algorithm
 for v in &s.vectors {
     // Your verifier and your floor, seeded with v.floor for s.policy, at clock v.now.
     let got = your_verify_and_record(&v.envelope, &keys, v.now, v.floor.clone());

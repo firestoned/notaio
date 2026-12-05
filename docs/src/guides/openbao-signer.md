@@ -106,10 +106,11 @@ kubectl -n notaio-system logs deploy/notaio | grep 'TLS key exchange'
 # INFO notaio::tls: TLS key exchange is post-quantum (ADR-0031) server="openbao" group=X25519MLKEM768
 ```
 
-A `warn` line saying the key exchange is classical means the server offers no post-quantum group:
-upgrade it, or set OpenBao's listener `tls_key_exchange_preferences` to put `X25519MLKEM768`
-first. To make the controller refuse a classical key exchange, set `NOTAIO_TLS_REQUIRE_PQ=true`
-on its Deployment; it then cannot reach a server that offers none.
+The controller offers only post-quantum groups by default, so against a server that offers none
+the probe and every request fail: upgrade the server (OpenBao 2.7 or later), or set OpenBao's
+listener `tls_key_exchange_preferences` to put `X25519MLKEM768` first. Until you can, set
+`NOTAIO_TLS_REQUIRE_PQ=false` on the controller's Deployment: it then falls back to a classical
+group, and a `warn` line names it.
 
 After the first policy publishes, OpenBao's audit log shows a `transit/sign/notaio` request from
 the `notaio` role, and the bundle's signature key id is `notaio:v1`.

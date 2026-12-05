@@ -8,7 +8,7 @@
 # that team's GitOps identity there, and keep the ceilings Security's alone.
 #
 # Needs Kubernetes 1.30 or later (ValidatingAdmissionPolicy is GA). Tested by the `e2e_admission`
-# suite (`make kind-e2e-admission`) on kind (1.31) and on k0s (1.36).
+# suite (`make kind-e2e-admission`) on kind (1.36) and on k0s (1.36).
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:

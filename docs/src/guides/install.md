@@ -7,8 +7,11 @@ NetworkPolicy, and the built-in profiles. It takes about fifteen minutes once Op
 
 - **The management cluster.** notaio is part of AgentSandbox's trusted control plane, next to
   banlieue and mediatore. Never install it in a general-purpose cluster that runs other workloads.
-- **Kubernetes 1.30 or later.** The GitOps-only admission policy is a ValidatingAdmissionPolicy,
-  GA in 1.30. notaio is tested on kind (1.31) and k0s (1.36).
+- **Kubernetes 1.33 or later.** The controller offers only post-quantum TLS key exchange by
+  default ([ADR-0031](../adr/0031-post-quantum-key-exchange-for-the-controller.md)), and an API
+  server negotiates `X25519MLKEM768` from 1.33. On 1.30 to 1.32 (the GitOps-only admission
+  policy is a ValidatingAdmissionPolicy, GA in 1.30), set `NOTAIO_TLS_REQUIRE_PQ=false` on the
+  Deployment. notaio is tested on kind (1.36) and k0s (1.36).
 - **An OpenBao for the signer**, reachable from the cluster over TLS, set up as in
   [Set up the OpenBao signer](openbao-signer.md). The controller does not start without its CA.
 - **A GitOps reconciler** (Flux, Argo CD) that will apply your policy repository. You need its

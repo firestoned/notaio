@@ -524,8 +524,8 @@ pub fn environment_variables() -> Vec<(&'static str, String, &'static str)> {
         ),
         (
             cli::ENV_TLS_REQUIRE_PQ,
-            "unset (off)".to_string(),
-            "`true` or `1` to offer only post-quantum TLS key exchange groups (`X25519MLKEM768` and the other ML-KEM groups), so the controller cannot reach an OpenBao or API server that offers none (ADR-0031). Off, `X25519MLKEM768` is offered first and a classical group is the fallback; the group each server negotiates is logged at startup. Any other value stops the controller.",
+            "unset (on)".to_string(),
+            "On (unset, empty, `true` or `1`), only post-quantum TLS key exchange groups are offered (`X25519MLKEM768` and the other ML-KEM groups), so the controller cannot reach an OpenBao or API server that offers none: one before OpenBao 2.7 or Kubernetes 1.33 (ADR-0031, as amended 2026-12-05). `false` or `0` offers `X25519MLKEM768` first with a classical group as the fallback, for such a server; the group each server negotiates is logged at startup. Any other value stops the controller.",
         ),
         (
             cli::ENV_POD_NAME,
@@ -622,16 +622,18 @@ and the gateway test against these files, which notaio's own verifier passes in 
     let _ = writeln!(
         out,
         "\nBundle schema `{}`, the only one since v3 was removed ([ADR-0026](../adr/0026-bundle-schema-v4-and-its-rollout.md)); \
-`v3-refused` is a validly signed v3 bundle, refused by its payload type. Trusted key, for these vectors only: \
-`{}`. Every vector concerns the policy `{}/{}`; its floor is the consumer's floor for that policy \
+`v3-refused` is a validly signed v3 bundle, refused by its payload type. Every envelope is signed \
+hybrid, Ed25519 and ML-DSA-65, and verified under the defaults, which require both \
+([ADR-0030](../adr/0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md)). Trusted keys, for these vectors only: \
+{}. Every vector concerns the policy `{}/{}`; its floor is the consumer's floor for that policy \
 before the envelope.\n",
         suite.bundle_schema,
         suite
             .trusted_keys
             .iter()
-            .map(|k| k.key_id.as_str())
+            .map(|k| format!("`{}` ({})", k.key_id, k.algorithm.as_str()))
             .collect::<Vec<_>>()
-            .join("`, `"),
+            .join(", "),
         suite.policy.namespace,
         suite.policy.name
     );
@@ -645,7 +647,7 @@ before the envelope.\n",
         out,
         "\n## Audience bundles\n\nIn `audience-vectors.json`, with `audience-bundle-v1.schema.json` and `audience-bundle-v2.schema.json`, through \
 `conformance::audience_suite` and `run_audience` ([ADR-0020](../adr/0020-sandbox-audience.md)). Bundle \
-schema `{}`, the same trusted key. Every vector concerns the audience `{}/{}`, its floor kept under \
+schema `{}`, the same trusted keys, signed hybrid. Every vector concerns the audience `{}/{}`, its floor kept under \
 the name `audience/{}`. A vector with a minimum version is verified with it before the floor. \
 A consumer ignores a top-level payload field it does not know, such as `caSha256` \
 ([ADR-0027](../adr/0027-a-signed-digest-for-the-ca-reference.md)) or `traps` \
@@ -665,14 +667,12 @@ A consumer ignores a top-level payload field it does not know, such as `caSha256
     let _ = writeln!(
         out,
         "\n## Hybrid signatures\n\nIn `hybrid-vectors.json`, through `conformance::hybrid_suite` and \
-`run_hybrid` ([ADR-0030](../adr/0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md)). A file of \
-its own, so the suites above are unchanged by it. Each vector names the keys the consumer trusts, \
+`run_hybrid` ([ADR-0030](../adr/0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md)). Each vector names the keys the consumer trusts, \
 from {}, each with its algorithm, and the requirement it verifies under: `hybrid` (a valid \
 Ed25519 **and** ML-DSA-65 signature, the verifier's default) or `any` (one valid signature, what \
 every consumer did before ADR-0030, now asked for by name). No floor is involved.\n\nThe policy and \
-audience suites above are signed with one Ed25519 key and exercise everything but this \
-requirement, so a runner verifies them under `any`, as `conformance::run` and `run_audience` do. \
-This suite is where a consumer proves it requires both halves.\n",
+audience suites above are signed hybrid and verified under the default requirement; this suite \
+is where a consumer proves each requirement, and each half missing, forged or untrusted.\n",
         hybrid
             .keys
             .iter()

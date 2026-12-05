@@ -173,10 +173,11 @@ sequenceDiagram
   signing key sits in OpenBao transit, where it cannot be exported: notaio may only ask for
   signatures, and every request is audited outside the cluster
   ([ADR-0004](adr/0004-signing-key-custody.md)).
-- **What notaio sends is post-quantum where the server allows.** Every TLS connection the
-  controller opens, to OpenBao and to the API server, offers the hybrid key exchange
-  `X25519MLKEM768` first, from one `aws-lc-rs` provider; the group each server negotiates is
-  logged, and `NOTAIO_TLS_REQUIRE_PQ` refuses a classical one
+- **What notaio sends is post-quantum.** Every TLS connection the controller opens, to OpenBao
+  and to the API server, offers only post-quantum key exchange groups, `X25519MLKEM768` first,
+  from one `aws-lc-rs` provider, and a server that offers none is refused; the group each server
+  negotiates is logged, and `NOTAIO_TLS_REQUIRE_PQ=false` allows a classical fallback for an
+  older server
   ([ADR-0031](adr/0031-post-quantum-key-exchange-for-the-controller.md)). Bundle signatures are
   hybrid, Ed25519 and ML-DSA-65 from two OpenBao transit keys: the controller does not start
   with an Ed25519 key alone, and the verifier requires both by default

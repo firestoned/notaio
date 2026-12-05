@@ -97,9 +97,10 @@ fn any_other_bundle_schema_stops_the_controller_naming_the_variable() {
 // that is not a boolean stops the controller rather than being read as either.
 
 #[test]
-fn tls_require_pq_is_off_when_unset_or_empty() {
-    assert!(!tls_require_pq(None).unwrap());
-    assert!(!tls_require_pq(Some("")).unwrap());
+fn tls_require_pq_is_on_when_unset_or_empty() {
+    // ADR-0031 as amended 2026-12-05: a classical key exchange is refused unless asked for.
+    assert!(tls_require_pq(None).unwrap());
+    assert!(tls_require_pq(Some("")).unwrap());
 }
 
 #[test]

@@ -102,11 +102,12 @@ spec:
             # NOTAIO_OPENBAO_ML_DSA_KEY_VERSION. See the OpenBao signer guide.
             - name: NOTAIO_OPENBAO_ML_DSA_KEY
               value: notaio-mldsa
-            # Offer only post-quantum TLS key exchange groups (ADR-0031), once OpenBao (2.7 or
-            # later) and the API server (Kubernetes 1.33 or later) both negotiate X25519MLKEM768:
-            # the controller log names the group each one negotiated at startup.
+            # The controller offers only post-quantum TLS key exchange groups by default
+            # (ADR-0031), so it needs OpenBao 2.7 or later and Kubernetes 1.33 or later. Against
+            # an older server, allow a classical fallback; the controller log names the group
+            # each server negotiated at startup.
             # - name: NOTAIO_TLS_REQUIRE_PQ
-            #   value: "true"
+            #   value: "false"
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

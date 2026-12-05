@@ -57,14 +57,14 @@ on:
         description: 'kind node image (pins the Kubernetes version under test)'
         required: false
         type: string
-        default: 'kindest/node:v1.31.0'
+        default: 'kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed'
   workflow_dispatch:
     inputs:
       kind_node_image:
         description: 'kind node image (pins the Kubernetes version under test)'
         required: false
         type: string
-        default: 'kindest/node:v1.31.0'
+        default: 'kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed'
 
 permissions:
   contents: read
@@ -122,7 +122,7 @@ jobs:
       # Each job gets its own cluster name so nothing is ever shared.
       - name: Run e2e suite ${{ matrix.suite }}
         env:
-          KIND_NODE_IMAGE: ${{ inputs.kind_node_image || 'kindest/node:v1.31.0' }}
+          KIND_NODE_IMAGE: ${{ inputs.kind_node_image || 'kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed' }}
           KIND_CLUSTER_NAME: notaio-e2e-${{ matrix.suite }}
           E2E_SUITE: ${{ matrix.suite }}
         run: make kind-e2e-ci

@@ -4,7 +4,7 @@
 
 Signed bundles, each with the verdict every consumer must reach: mediatore, mediatore-guest and the gateway test against these files, which notaio's own verifier passes in CI. They live in `crates/sandboxpolicy-bundle/conformance/` (`vectors.json`, and the payload's JSON Schema, `bundle-v4.schema.json`) and in `sandboxpolicy_bundle::conformance`. How to use them is in [Consume a Bundle](../guides/consume-a-bundle.md).
 
-Bundle schema `sandbox.firestoned.io/bundle/v4`, the only one since v3 was removed ([ADR-0026](../adr/0026-bundle-schema-v4-and-its-rollout.md)); `v3-refused` is a validly signed v3 bundle, refused by its payload type. Trusted key, for these vectors only: `conformance:v1`. Every vector concerns the policy `conformance/agent`; its floor is the consumer's floor for that policy before the envelope.
+Bundle schema `sandbox.firestoned.io/bundle/v4`, the only one since v3 was removed ([ADR-0026](../adr/0026-bundle-schema-v4-and-its-rollout.md)); `v3-refused` is a validly signed v3 bundle, refused by its payload type. Every envelope is signed hybrid, Ed25519 and ML-DSA-65, and verified under the defaults, which require both ([ADR-0030](../adr/0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md)). Trusted keys, for these vectors only: `conformance:v1` (ed25519), `conformance-mldsa:v1` (ml-dsa-65). Every vector concerns the policy `conformance/agent`; its floor is the consumer's floor for that policy before the envelope.
 
 | Vector | Floor before | Verdict | What it checks |
 | --- | --- | --- | --- |
@@ -14,8 +14,8 @@ Bundle schema `sandbox.firestoned.io/bundle/v4`, the only one since v3 was remov
 | `accepted-new-incarnation` | v9 of `0002` | accepted, v3 | A recreated policy (new uid) issued after the floor's bundle: accepted, the floor moves to it. |
 | `refused-downgrade` | v4 of `0001` | refused: `Downgrade` | A lower version of the incarnation the floor holds: refused. |
 | `refused-stale-incarnation` | v1 of `0002` | refused: `StaleIncarnation` | Another incarnation, issued no later than the floor's bundle: a replay from before a recreation, refused. |
-| `refused-forged-signature` | none | refused: `NoValidSignature` | One bit of the signature flipped: refused. |
-| `refused-untrusted-key` | none | refused: `NoValidSignature` | Signed by a key nobody trusts, under the trusted key's id: refused. |
+| `refused-forged-signature` | none | refused: `HybridIncomplete` | One bit of the Ed25519 signature flipped, the ML-DSA-65 one intact: refused, a hybrid needs both halves (ADR-0030). |
+| `refused-untrusted-key` | none | refused: `NoValidSignature` | Signed by keys nobody trusts, under the trusted keys' ids: refused. |
 | `refused-expired` | none | refused: `Expired` | The consumer's clock at notAfter exactly: refused. |
 | `refused-not-yet-valid` | none | refused: `NotYetValid` | Issued five minutes after the consumer's clock, beyond the 60 seconds of skew: refused. |
 | `refused-digest-mismatch` | none | refused: `DigestMismatch` | Validly signed, but contentDigest is not the digest of the content: refused. |
@@ -34,7 +34,7 @@ Bundle schema `sandbox.firestoned.io/bundle/v4`, the only one since v3 was remov
 
 ## Audience bundles
 
-In `audience-vectors.json`, with `audience-bundle-v1.schema.json` and `audience-bundle-v2.schema.json`, through `conformance::audience_suite` and `run_audience` ([ADR-0020](../adr/0020-sandbox-audience.md)). Bundle schema `sandbox.firestoned.io/audience-bundle/v1`, the same trusted key. Every vector concerns the audience `conformance/artifactory`, its floor kept under the name `audience/artifactory`. A vector with a minimum version is verified with it before the floor. A consumer ignores a top-level payload field it does not know, such as `caSha256` ([ADR-0027](../adr/0027-a-signed-digest-for-the-ca-reference.md)) or `traps` ([ADR-0029](../adr/0029-a-signed-mark-that-skips-tripwire-body-checks.md)); a payload without `traps` reads as `body: match`.
+In `audience-vectors.json`, with `audience-bundle-v1.schema.json` and `audience-bundle-v2.schema.json`, through `conformance::audience_suite` and `run_audience` ([ADR-0020](../adr/0020-sandbox-audience.md)). Bundle schema `sandbox.firestoned.io/audience-bundle/v1`, the same trusted keys, signed hybrid. Every vector concerns the audience `conformance/artifactory`, its floor kept under the name `audience/artifactory`. A vector with a minimum version is verified with it before the floor. A consumer ignores a top-level payload field it does not know, such as `caSha256` ([ADR-0027](../adr/0027-a-signed-digest-for-the-ca-reference.md)) or `traps` ([ADR-0029](../adr/0029-a-signed-mark-that-skips-tripwire-body-checks.md)); a payload without `traps` reads as `body: match`.
 
 | Vector | Floor before | Verdict | What it checks |
 | --- | --- | --- | --- |
@@ -56,8 +56,8 @@ In `audience-vectors.json`, with `audience-bundle-v1.schema.json` and `audience-
 | `refused-downgrade` | v4 of `0011` | refused: `Downgrade` | A lower version of the incarnation the floor holds: refused. |
 | `refused-stale-incarnation` | v1 of `0012` | refused: `StaleIncarnation` | Another incarnation, issued no later than the floor's bundle: a replay from before a recreation, refused. |
 | `refused-policy-envelope` | none | refused: `PayloadType` | A valid policy bundle, signed by the trusted key: refused by its payload type, never read as an audience. |
-| `refused-forged-signature` | none | refused: `NoValidSignature` | One bit of the signature flipped: refused. |
-| `refused-untrusted-key` | none | refused: `NoValidSignature` | Signed by a key nobody trusts, under the trusted key's id: refused. |
+| `refused-forged-signature` | none | refused: `HybridIncomplete` | One bit of the Ed25519 signature flipped, the ML-DSA-65 one intact: refused, a hybrid needs both halves (ADR-0030). |
+| `refused-untrusted-key` | none | refused: `NoValidSignature` | Signed by keys nobody trusts, under the trusted keys' ids: refused. |
 | `refused-digest-mismatch` | none | refused: `DigestMismatch` | Validly signed, but contentDigest is not the digest of the content: refused. |
 | `refused-policy-schema` | none | refused: `Schema` | Validly signed under the audience payload type, but the policy bundle's schema: refused. |
 | `refused-expired` | none | refused: `Expired` | The consumer's clock at notAfter exactly: refused. |
@@ -69,9 +69,9 @@ In `audience-vectors.json`, with `audience-bundle-v1.schema.json` and `audience-
 
 ## Hybrid signatures
 
-In `hybrid-vectors.json`, through `conformance::hybrid_suite` and `run_hybrid` ([ADR-0030](../adr/0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md)). A file of its own, so the suites above are unchanged by it. Each vector names the keys the consumer trusts, from `conformance:v1` (ed25519) and `conformance-mldsa:v1` (ml-dsa-65), each with its algorithm, and the requirement it verifies under: `hybrid` (a valid Ed25519 **and** ML-DSA-65 signature, the verifier's default) or `any` (one valid signature, what every consumer did before ADR-0030, now asked for by name). No floor is involved.
+In `hybrid-vectors.json`, through `conformance::hybrid_suite` and `run_hybrid` ([ADR-0030](../adr/0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md)). Each vector names the keys the consumer trusts, from `conformance:v1` (ed25519) and `conformance-mldsa:v1` (ml-dsa-65), each with its algorithm, and the requirement it verifies under: `hybrid` (a valid Ed25519 **and** ML-DSA-65 signature, the verifier's default) or `any` (one valid signature, what every consumer did before ADR-0030, now asked for by name). No floor is involved.
 
-The policy and audience suites above are signed with one Ed25519 key and exercise everything but this requirement, so a runner verifies them under `any`, as `conformance::run` and `run_audience` do. This suite is where a consumer proves it requires both halves.
+The policy and audience suites above are signed hybrid and verified under the default requirement; this suite is where a consumer proves each requirement, and each half missing, forged or untrusted.
 
 | Vector | Bundle | Requirement | Trusted | Verdict | What it checks |
 | --- | --- | --- | --- | --- | --- |
