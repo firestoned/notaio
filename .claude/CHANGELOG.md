@@ -2,6 +2,37 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-05 14:40] - VEX review: 15 statements removed
+
+**Author:** Erick Bourgeois
+
+### Removed
+- `.vex/`, `.vex/.evidence.json`: the statements for CVE-2026-5435, CVE-2026-6238,
+  CVE-2026-6368, CVE-2026-6791, CVE-2026-18374, CVE-2026-19499, CVE-2026-19542, CVE-2026-27171,
+  CVE-2026-76844, CVE-2026-77117, CVE-2026-80489, CVE-2026-85091, CVE-2026-86805, CVE-2026-95818
+  and CVE-2026-97399, with their evidence entries. 19 statements remain.
+
+### Why
+The first review under `.claude/rules/vex-review.md`, against
+`ghcr.io/firestoned/notaio@sha256:6ceff9cc05beca484a4f5f2c60d54b29de44c37a4f53946c73bd159514584c7c`
+(the image built from `main` on 2026-12-05) with the Grype database built 2026-12-05:
+- The base tag `distroless/cc-debian13:nonroot` still resolves to the digest in the `Dockerfile`:
+  nothing to bump.
+- A scan with no VEX applied matches none of the 15: twelve are fixed by the base's glibc
+  2.41-12+deb13u5, two by its zlib, and the database no longer lists CVE-2026-76844 (zlib) for
+  Debian 13. Earlier base bumps took the fixes; the statements hid nothing.
+- The 13 OpenSSL statements cover findings with a fix (3.5.10) that no published base has yet:
+  they stay until the base moves. The six others (glibc, libstdc++) cover findings Debian has not
+  fixed.
+
+`make vex-evidence` holds with 19 statements and `make image-gate` passes on that image.
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [ ] Requires cluster rollout (CRDs, profiles or controller)
+- [x] Config or examples change only: the VEX document goes from 34 statements to 19.
+- [ ] Documentation only
+
 ## [2026-12-05 14:10] - Rule: review VEX statements against what is available now
 
 **Author:** Erick Bourgeois

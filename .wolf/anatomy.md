@@ -1,6 +1,6 @@
 # anatomy.md
 
-> Auto-maintained by OpenWolf. Last scanned: 2026-12-05T13:22:10.807Z
+> Auto-maintained by OpenWolf. Last scanned: 2026-12-05T13:24:19.093Z
 > Files: 120 tracked | Anatomy hits: 0 | Misses: 0
 
 > Project structure index. Auto-maintained by OpenWolf hooks and daemon.
@@ -21,7 +21,7 @@
 
 ## .claude/
 
-- `CHANGELOG.md` — Changelog (~45189 tok)
+- `CHANGELOG.md` — Changelog (~45843 tok)
 
 ## .claude/rules/
 
