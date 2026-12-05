@@ -17,7 +17,7 @@ RUST_LOG         ?= info
         kind-e2e-install kind-e2e-bundle kind-e2e-rbac kind-e2e-admission kind-e2e-leader kind-e2e-compose kind-e2e-schema-v4 kind-e2e-traps kind-e2e-openbao \
         kind-cert-manager kind-openbao cluster-deploy cluster-undeploy cluster-smoke openbao-e2e \
         docs docs-serve docs-clean docs-linkcheck docs-reference docs-reference-check policy-lint openbao-dev openbao-dev-check \
-        license-check bundle-deps-check conformance conformance-check cargo-auditable release-binary release-version sbom-check grype-install vexctl-install vex-evidence vex-evidence-test vex-assemble vex-review vex-review-test image-scan image-gate release-manifest release-manifest-sign release-manifest-test release-binary-assets release-binary-sign release-binary-assets-test set-version set-version-test
+        license-check bundle-deps-check conformance conformance-check cargo-auditable release-binary release-version sbom-check grype-install vexctl-install python-tools vex-evidence vex-evidence-test vex-assemble vex-review vex-review-test image-scan image-gate release-manifest release-manifest-sign release-manifest-test release-tests release-binary-assets release-binary-sign release-binary-assets-test set-version set-version-test
 
 help: ## Show this help
 	@echo 'Usage: make [target] [VAR=value ...]'
@@ -84,12 +84,35 @@ policy-lint: ## Run `notaio lint` on examples/ and deploy/profiles/ (dogfooding 
 	cargo run -q -p notaio --bin notaio -- lint --now $(EXAMPLES_NOW) \
 	  --platform-audience-namespace $(EXAMPLES_PLATFORM_NAMESPACE) examples/ deploy/profiles/
 
-# docs/framework-mapping.md is generated from docs/air/*.yaml. Edit the YAML, then run `make air`.
-air: ## Regenerate docs/framework-mapping.md from docs/air/*.yaml
-	python3 scripts/check_air_mapping.py
+# The scripts that read YAML import PyYAML, which a stock python3 may not have (macOS). Where
+# python3 already has it (the build host, a GitHub runner) that python3 is used. Where it does
+# not, `python-tools` creates a virtualenv under .tools/ from a hash-pinned file and the scripts
+# run from it, so these targets work on any machine. Bump the pin by hand:
+#   uv pip compile --generate-hashes --output-file=.github/requirements/scripts.txt .github/requirements/scripts.in
+PY_VENV      ?= $(CURDIR)/.tools/venv
+SCRIPTS_REQS  = .github/requirements/scripts.txt
+HAVE_PYYAML  := $(shell python3 -c 'import yaml' 2>/dev/null && echo yes)
+ifeq ($(HAVE_PYYAML),yes)
+PYTHON       ?= python3
+PY_TOOLS_DEP  =
+else
+PYTHON       ?= $(PY_VENV)/bin/python
+PY_TOOLS_DEP  = $(PY_VENV)/.installed
+endif
 
-air-check: ## Fail if docs/framework-mapping.md drifted from docs/air/*.yaml
-	python3 scripts/check_air_mapping.py --check
+$(PY_VENV)/.installed: $(SCRIPTS_REQS)
+	@python3 -m venv $(PY_VENV) || { echo "python3 -m venv failed: install the venv module (Debian and Ubuntu: python3-venv), or PyYAML for python3"; exit 1; }
+	@$(PY_VENV)/bin/python -m pip install --quiet --disable-pip-version-check --require-hashes -r $(SCRIPTS_REQS)
+	@touch $@
+
+python-tools: $(PY_TOOLS_DEP) ## A python3 with PyYAML for scripts/: the system one if it has it, else .tools/venv (hash-pinned)
+
+# docs/framework-mapping.md is generated from docs/air/*.yaml. Edit the YAML, then run `make air`.
+air: python-tools ## Regenerate docs/framework-mapping.md from docs/air/*.yaml
+	$(PYTHON) scripts/check_air_mapping.py
+
+air-check: python-tools ## Fail if docs/framework-mapping.md drifted from docs/air/*.yaml
+	$(PYTHON) scripts/check_air_mapping.py --check
 
 # ----- docs ------------------------------------------------------------------
 #
@@ -329,13 +352,18 @@ set-version: check-version ## Set [workspace.package] version in VERSION_FILE to
 	  if [ "$$got" != "$(VERSION)" ]; then echo "$(VERSION_FILE): workspace version is '$$got', expected '$(VERSION)'"; exit 1; fi; \
 	  echo "$(VERSION_FILE): workspace version $(VERSION)"
 
-release-manifest-test: ## Prove release-manifest pins the image by digest, once, and keeps every kind
+# Everything the Build workflow tests about the release path that needs no cluster, image or
+# registry. Run it after a change to deploy/, a CRD type or the release targets: `make test` does
+# not cover these, and a failure here stops a release build before it publishes anything.
+release-tests: release-manifest-test release-binary-assets-test check-version-test set-version-test ## Every offline test of the release path, as the Build workflow runs them
+
+release-manifest-test: python-tools ## Prove release-manifest pins the image by digest, once, and keeps every kind
 	@tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
 	  digest=sha256:$$(printf 'release-manifest-test' | shasum -a 256 | cut -d' ' -f1); \
 	  $(MAKE) --no-print-directory -s release-manifest VERSION=0.0.0-test \
 	    IMAGE_DIGEST=$$digest RELEASE_DIR="$$tmp" >/dev/null && \
 	  out="$$tmp/notaio-0.0.0-test.yaml" && \
-	  python3 scripts/check_release_manifest.py "$$out" "$$tmp/notaio-0.0.0-test-crds.yaml" \
+	  $(PYTHON) scripts/check_release_manifest.py "$$out" "$$tmp/notaio-0.0.0-test-crds.yaml" \
 	    "ghcr.io/$(ORG)/$(BINARY)@$$digest" && \
 	  echo "release-manifest-test: ok"
 

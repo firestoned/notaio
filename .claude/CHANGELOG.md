@@ -2,6 +2,43 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-05 20:40] - The script targets run on any machine: a pinned virtualenv for PyYAML
+
+**Author:** Erick Bourgeois
+
+### Added
+- `.github/requirements/scripts.in`, `scripts.txt`: PyYAML, hash-pinned, for the scripts under
+  `scripts/` that read YAML.
+- `Makefile`: `python-tools` uses the system `python3` when it already has PyYAML, and otherwise
+  creates `.tools/venv` from that file (`--require-hashes`);
+  `release-tests` runs every offline test of the release path in one command
+  (`release-manifest-test`, `release-binary-assets-test`, `check-version-test`,
+  `set-version-test`).
+
+### Changed
+- `Makefile`: `air`, `air-check` and `release-manifest-test` run their script with the Python
+  `python-tools` chose.
+
+### Why
+`make release-manifest-test` and `make air-check` failed on a stock Python with
+`ModuleNotFoundError: No module named 'yaml'`: they only ran where PyYAML happened to be
+installed (the build host, a GitHub runner). So the release check could not be run on a laptop
+before a release, and the five-against-six CRD failure of v0.13.0 was first seen in the release
+build itself. The workflow rule is that a target works the same locally and in CI
+(`.claude/rules/github-workflows.md`); these two did not.
+
+### Tests
+On macOS with a Python that has no PyYAML (the virtualenv), on the build host (system PyYAML,
+no virtualenv created) and in a `python:3.11-slim` container (the virtualenv):
+`make release-tests`, `make air-check`, the two VEX checker suites and `license-check` pass, and
+`release-manifest-test` fails when the expected CRD count is set wrong.
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [ ] Requires cluster rollout (CRDs, profiles or controller)
+- [x] Config or examples change only: build tooling.
+- [ ] Documentation only
+
 ## [2026-12-05 18:40] - The release manifest check expects six CRDs
 
 **Author:** Erick Bourgeois
