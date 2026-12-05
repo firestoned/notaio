@@ -2,6 +2,36 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-05 12:50] - Release prep for v0.13.0
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `Cargo.toml`, `Cargo.lock`: workspace version 0.13.0.
+- `docs/src/guides/consume-a-bundle.md`: the pin example at `v0.13.0`.
+- `.github/community/06-post-quantum-cryptography.md`, `ROADMAPS.md`, ADR-0030: release N+1 is
+  shipped in v0.13.0, no longer "built, to merge once consumers require `Hybrid`".
+
+### Why
+v0.13.0 is release N+1 of ADR-0030 (decision 7, step 4): `SignatureRequirement::Hybrid` is the
+default of the bundle crate's verifier, and the controller refuses to start with an Ed25519 key
+alone. A minor release because it breaks both sides on purpose.
+
+Before upgrading (the install guide has the order):
+- The controller needs the `mldsa-65` transit key and `NOTAIO_OPENBAO_ML_DSA_KEY` (the shipped
+  deployment sets it to `notaio-mldsa`), or the ML-DSA seed with the development signer. Without
+  it the controller does not start, and names the missing variable.
+- A consumer trusts the ML-DSA public key before it pins v0.13.0. One that trusts the Ed25519
+  key alone refuses every bundle (`HybridIncomplete`) unless it asks for `Any` by name.
+
+### Impact
+- [x] Breaking change (CRD schema, bundle schema, public API): the verifier's default and the
+  controller's required configuration. The bundle format and the CRDs are unchanged.
+- [x] Requires cluster rollout (CRDs, profiles or controller): a new controller image, after the
+  ML-DSA key is in place.
+- [ ] Config or examples change only
+- [ ] Documentation only
+
 ## [2026-12-04 20:45] - Hybrid signatures required: release N+1 (ADR-0030, roadmap 06)
 
 **Author:** Erick Bourgeois

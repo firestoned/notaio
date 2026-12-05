@@ -115,7 +115,8 @@ Release N+1 built 2026-12-04 (decision 7, step 4), with these choices made at im
 - **The shipped deployment names the ML-DSA key** (`notaio-mldsa`), and the development patch
   already carried both seeds.
 
-It merges after step 3: a consumer that moves its pin without the ML-DSA key refuses every bundle.
+Shipped in v0.13.0 (2026-12-05). A consumer that moves its pin to it without the ML-DSA key
+refuses every bundle, so it trusts the key first (step 3).
 
 The CALM step is deferred: notaio has no CALM model yet, so `docs/architecture.md` takes the change
 (ADD rule, step 2).
