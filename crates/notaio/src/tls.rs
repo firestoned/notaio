@@ -62,12 +62,16 @@ pub fn install(require_pq: bool) -> Result<(), TlsError> {
         .map_err(|_| TlsError::Config("a crypto provider is already installed".to_string()))
 }
 
-/// The process default provider, or [`provider`] without the requirement if none is installed
-/// (a test, or a tool that never called [`install`]).
+/// The process default provider, or, if none is installed (a test, or a tool that never called
+/// [`install`]), [`provider`] with the requirement: the fallback fails closed, offering only
+/// post-quantum groups (ADR-0031, the post-quantum rule).
 pub fn current() -> Arc<CryptoProvider> {
-    CryptoProvider::get_default()
-        .cloned()
-        .unwrap_or_else(|| Arc::new(provider(false)))
+    or_fail_closed(CryptoProvider::get_default().cloned())
+}
+
+/// `installed`, or the post-quantum-only [`provider`] when there is none.
+fn or_fail_closed(installed: Option<Arc<CryptoProvider>>) -> Arc<CryptoProvider> {
+    installed.unwrap_or_else(|| Arc::new(provider(true)))
 }
 
 /// Open one TLS 1.3 handshake to `addr` (`host:port`) and return the key exchange group the

@@ -22,8 +22,8 @@ use crate::floor::{
     VersionFloor,
 };
 use crate::{
-    verify_audience_bundle, BundleError, Envelope, SignatureAlgorithm, SignatureRequirement,
-    TrustedKeys, VerifyOptions,
+    verify_audience_bundle, verify_trap_catalogue_bundle, BundleError, Envelope,
+    SignatureAlgorithm, SignatureRequirement, TrustedKeys, VerifyOptions,
 };
 
 /// The vectors, as generated: the [`Suite`] in JSON.
@@ -73,8 +73,8 @@ pub struct Suite {
 pub struct TrustedKey {
     pub key_id: String,
     /// The key's algorithm, configured with the key and never read from a signature (ADR-0030,
-    /// decision 4). Absent is `ed25519`, as in every kit before both suites were signed hybrid.
-    #[serde(default)]
+    /// decision 4). Required: a key without it does not parse, so the algorithm is never inferred
+    /// from its absence (the post-quantum rule, item 3).
     pub algorithm: SignatureAlgorithm,
     /// Standard base64 of the public key: 32 bytes for Ed25519, the FIPS 204 encoding for
     /// ML-DSA-65.
@@ -343,12 +343,14 @@ pub struct HybridKey {
 
 /// Which bundle verifier a vector goes through.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "camelCase")]
 pub enum BundleKind {
     /// `verify_bundle`.
     Policy,
     /// `verify_audience_bundle`.
     Audience,
+    /// `verify_trap_catalogue_bundle` (ADR-0033).
+    TrapCatalogue,
 }
 
 /// One case: an envelope, the keys and requirement the consumer verifies it with, and the verdict.
@@ -421,6 +423,9 @@ pub fn run_hybrid(suite: &HybridSuite, vector: &HybridVector) -> Result<(), Stri
         }
         BundleKind::Audience => {
             verify_audience_bundle(&vector.envelope, &keys, &opts).map(|p| p.meta.version)
+        }
+        BundleKind::TrapCatalogue => {
+            verify_trap_catalogue_bundle(&vector.envelope, &keys, &opts).map(|p| p.meta.version)
         }
     };
     match (&vector.expect, outcome) {

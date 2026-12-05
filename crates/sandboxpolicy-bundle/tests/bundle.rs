@@ -88,7 +88,7 @@ fn trusted(s: &Ed25519Signer) -> TrustedKeys {
 #[test]
 fn round_trip_verifies() {
     let s = signer();
-    let env = sign_bundle(&payload(3), &s).unwrap();
+    let env = sign_bundle_with(&payload(3), &[&s]).unwrap();
     let out = verify_bundle(&env, &trusted(&s), &any_at(now())).unwrap();
     assert_eq!(out.meta.version, 3);
     assert_eq!(out.content.policy.name, "agent-default");
@@ -114,7 +114,7 @@ fn content_change_changes_digest() {
 #[test]
 fn tampered_payload_is_rejected() {
     let s = signer();
-    let mut env = sign_bundle(&payload(3), &s).unwrap();
+    let mut env = sign_bundle_with(&payload(3), &[&s]).unwrap();
     let mut raw = STANDARD.decode(&env.payload).unwrap();
     let pos = raw.len() / 2;
     raw[pos] ^= 0x01;
@@ -126,7 +126,7 @@ fn tampered_payload_is_rejected() {
 #[test]
 fn unknown_key_is_rejected() {
     let s = signer();
-    let env = sign_bundle(&payload(3), &s).unwrap();
+    let env = sign_bundle_with(&payload(3), &[&s]).unwrap();
     let other = Ed25519Signer::from_seed("other", [9u8; 32]);
     let mut keys = TrustedKeys::new();
     keys.insert("other", other.verifying_key_bytes()).unwrap();
@@ -152,7 +152,7 @@ fn a_key_id_is_trusted_once() {
     assert_eq!(keys.ids().collect::<Vec<_>>(), ["notaio:v1", "notaio:v2"]);
     assert_eq!(format!("{keys:?}"), r#"{"notaio:v1", "notaio:v2"}"#);
     // The first key is still the one trusted under its id.
-    let env = sign_bundle(&payload(3), &s).unwrap();
+    let env = sign_bundle_with(&payload(3), &[&s]).unwrap();
     let mut only_v1 = TrustedKeys::new();
     only_v1.insert("test-key", s.verifying_key_bytes()).unwrap();
     assert!(verify_bundle(&env, &only_v1, &any_at(now())).is_ok());
@@ -161,7 +161,7 @@ fn a_key_id_is_trusted_once() {
 #[test]
 fn right_keyid_wrong_key_is_rejected() {
     let s = signer();
-    let env = sign_bundle(&payload(3), &s).unwrap();
+    let env = sign_bundle_with(&payload(3), &[&s]).unwrap();
     let other = Ed25519Signer::from_seed("test-key", [9u8; 32]);
     assert_eq!(
         verify_bundle(&env, &trusted(&other), &any_at(now())).unwrap_err(),
@@ -172,7 +172,7 @@ fn right_keyid_wrong_key_is_rejected() {
 #[test]
 fn expired_bundle_is_rejected() {
     let s = signer();
-    let env = sign_bundle(&payload(3), &s).unwrap();
+    let env = sign_bundle_with(&payload(3), &[&s]).unwrap();
     let later = now() + SignedDuration::from_hours(2);
     assert!(matches!(
         verify_bundle(&env, &trusted(&s), &any_at(later)).unwrap_err(),
@@ -191,7 +191,7 @@ fn lasting(lifetime: SignedDuration) -> Envelope {
         content(),
     )
     .unwrap();
-    sign_bundle(&p, &signer()).unwrap()
+    sign_bundle_with(&p, &[&signer()]).unwrap()
 }
 
 #[test]
@@ -233,7 +233,7 @@ fn a_consumer_may_lower_the_maximum_lifetime() {
 #[test]
 fn future_bundle_is_rejected() {
     let s = signer();
-    let env = sign_bundle(&payload(3), &s).unwrap();
+    let env = sign_bundle_with(&payload(3), &[&s]).unwrap();
     let earlier = now() - SignedDuration::from_hours(1);
     assert!(matches!(
         verify_bundle(&env, &trusted(&s), &any_at(earlier)).unwrap_err(),
@@ -244,7 +244,7 @@ fn future_bundle_is_rejected() {
 #[test]
 fn downgrade_is_rejected() {
     let s = signer();
-    let env = sign_bundle(&payload(3), &s).unwrap();
+    let env = sign_bundle_with(&payload(3), &[&s]).unwrap();
     let mut opts = any_at(now());
     opts.min_version = Some(4);
     assert_eq!(
@@ -261,7 +261,7 @@ fn consistent_signature_over_inconsistent_digest_is_rejected() {
     let s = signer();
     let mut p = payload(3);
     p.content_digest = "sha256:deadbeef".into();
-    let env = sign_bundle(&p, &s).unwrap();
+    let env = sign_bundle_with(&p, &[&s]).unwrap();
     assert_eq!(
         verify_bundle(&env, &trusted(&s), &any_at(now())).unwrap_err(),
         BundleError::DigestMismatch
@@ -271,7 +271,7 @@ fn consistent_signature_over_inconsistent_digest_is_rejected() {
 #[test]
 fn wrong_payload_type_is_rejected() {
     let s = signer();
-    let mut env = sign_bundle(&payload(3), &s).unwrap();
+    let mut env = sign_bundle_with(&payload(3), &[&s]).unwrap();
     env.payload_type = "text/plain".into();
     assert!(matches!(
         verify_bundle(&env, &trusted(&s), &any_at(now())).unwrap_err(),
@@ -336,7 +336,7 @@ fn verification_refuses_content_without_a_canonical_form() {
     let s = signer();
     let mut p = payload(3);
     p.content.budgets.max_egress_bytes = 1 << 53;
-    let env = sign_bundle(&p, &s).unwrap();
+    let env = sign_bundle_with(&p, &[&s]).unwrap();
     assert!(matches!(
         verify_bundle(&env, &trusted(&s), &any_at(now())),
         Err(BundleError::NonCanonical(_))
@@ -346,13 +346,13 @@ fn verification_refuses_content_without_a_canonical_form() {
 #[test]
 fn split_signing_produces_the_same_envelope() {
     // An async signer (OpenBao transit, ADR-0004) signs the message out of band and assembles the
-    // envelope afterwards. That must be byte for byte what sign_bundle produces.
+    // envelope afterwards. That must be byte for byte what sign_bundle_with produces.
     let s = signer();
     let p = payload(3);
     let input = signing_input(&p).unwrap();
     let sig = s.sign(&input.message).unwrap();
     let env = envelope(&input, s.key_id(), &sig);
-    assert_eq!(env, sign_bundle(&p, &s).unwrap());
+    assert_eq!(env, sign_bundle_with(&p, &[&s]).unwrap());
     verify_bundle(&env, &trusted(&s), &any_at(now())).unwrap();
 }
 

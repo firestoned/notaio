@@ -181,10 +181,15 @@ pub fn audience_envelope(payload: &[u8], key_id: &str, signature: &[u8]) -> Enve
     signed_envelope(AUDIENCE_PAYLOAD_TYPE, payload, key_id, signature)
 }
 
-/// Signs an audience `payload` with an in-process signer.
+/// Signs an audience `payload` with one in-process signer. Deprecated: sign with
+/// [`sign_audience_bundle_with`] and both signers (ADR-0030).
 ///
 /// # Errors
 /// From [`audience_signing_input`] and from the signer.
+#[deprecated(
+    since = "0.14.0",
+    note = "signs with one key; use the _with variant with both signers (ADR-0030)"
+)]
 pub fn sign_audience_bundle(
     payload: &AudienceBundlePayload,
     signer: &dyn Signer,

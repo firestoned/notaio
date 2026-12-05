@@ -185,7 +185,7 @@ fn new_and_new_v4_write_the_same_v4_payload() {
 fn a_v4_bundle_round_trips_and_says_it_is_v4() {
     let p = BundlePayload::new(meta(4), content_v4()).unwrap();
     assert_eq!(p.schema, SCHEMA_V4);
-    let env = sign_bundle(&p, &signer()).unwrap();
+    let env = sign_bundle_with(&p, &[&signer()]).unwrap();
     assert_eq!(env.payload_type, PAYLOAD_TYPE_V4);
     let out = verify(&env).unwrap();
     assert_eq!(out.schema_version(), Some(SchemaVersion::V4));
@@ -209,7 +209,7 @@ fn nobody_is_a_signed_empty_group_list_not_an_absent_member() {
         payload_json(&p)["content"]["subjects"],
         json!({ "groups": [] })
     );
-    let out = verify(&sign_bundle(&p, &signer()).unwrap()).unwrap();
+    let out = verify(&sign_bundle_with(&p, &[&signer()]).unwrap()).unwrap();
     assert!(out.content.subjects.groups.is_empty());
 }
 
@@ -223,7 +223,7 @@ fn the_payload_type_travels_with_the_payload_through_out_of_band_signing() {
     assert_eq!(input.payload_type, PAYLOAD_TYPE_V4);
     let sig = s.sign(&input.message).unwrap();
     let env = envelope(&input, s.key_id(), &sig);
-    assert_eq!(env, sign_bundle(&p, &s).unwrap());
+    assert_eq!(env, sign_bundle_with(&p, &[&s]).unwrap());
     assert_eq!(
         verify(&env).unwrap().schema_version(),
         Some(SchemaVersion::V4)

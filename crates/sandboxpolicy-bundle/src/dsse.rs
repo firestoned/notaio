@@ -212,10 +212,16 @@ pub(crate) fn signed_envelope(
     }
 }
 
-/// Signs `payload` with an in-process signer.
+/// Signs `payload` with one in-process signer: an envelope with one signature, which a consumer's
+/// default (`SignatureRequirement::Hybrid`) refuses. Deprecated: sign with [`sign_bundle_with`] and
+/// both an Ed25519 and an ML-DSA-65 signer (ADR-0030).
 ///
 /// # Errors
 /// From [`signing_input`] and from the signer.
+#[deprecated(
+    since = "0.14.0",
+    note = "signs with one key; use the _with variant with both signers (ADR-0030)"
+)]
 pub fn sign_bundle(payload: &BundlePayload, signer: &dyn Signer) -> Result<Envelope, BundleError> {
     let input = signing_input(payload)?;
     let sig = signer.sign(&input.message)?;
@@ -226,7 +232,7 @@ pub fn sign_bundle(payload: &BundlePayload, signer: &dyn Signer) -> Result<Envel
 /// Ed25519 and an ML-DSA-65 signer (ADR-0030, decision 1).
 ///
 /// # Errors
-/// `BundleError::Signing` for no signer, and as [`sign_bundle`] for any of them: no envelope
+/// `BundleError::Signing` for no signer, and from [`signing_input`] and each signer: no envelope
 /// carries half a hybrid.
 pub fn sign_bundle_with(
     payload: &BundlePayload,

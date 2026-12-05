@@ -694,6 +694,7 @@ is where a consumer proves each requirement, and each half missing, forged or un
         let kind = match v.kind {
             sandboxpolicy_bundle::conformance::BundleKind::Policy => "policy",
             sandboxpolicy_bundle::conformance::BundleKind::Audience => "audience",
+            sandboxpolicy_bundle::conformance::BundleKind::TrapCatalogue => "trap catalogue",
         };
         let required = match v.signatures {
             sandboxpolicy_bundle::SignatureRequirement::Any => "any",

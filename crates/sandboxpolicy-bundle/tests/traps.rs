@@ -11,7 +11,8 @@ use base64::engine::general_purpose::STANDARD as STANDARD_SIG;
 use base64::Engine as _;
 use jiff::{SignedDuration, Timestamp};
 use sandboxpolicy_bundle::floor::{
-    accept_trap_catalogue, trap_catalogue_floor_name, MemoryFloor, VersionFloor,
+    accept_trap_catalogue, accept_trap_catalogue_with, trap_catalogue_floor_name, MemoryFloor,
+    VersionFloor,
 };
 use sandboxpolicy_bundle::*;
 use sandboxpolicy_types::{
@@ -210,8 +211,8 @@ const GOLDEN_DIGEST: &str =
 fn a_policy_or_audience_bundle_never_verifies_as_a_catalogue() {
     let s = signer();
     for env in [
-        sign_bundle(&policy_payload(), &s).unwrap(),
-        sign_audience_bundle(&audience_payload(), &s).unwrap(),
+        sign_bundle_with(&policy_payload(), &[&s]).unwrap(),
+        sign_audience_bundle_with(&audience_payload(), &[&s]).unwrap(),
     ] {
         let err = verify_trap_catalogue_bundle(&env, &trusted(&s), &opts()).unwrap_err();
         assert!(matches!(err, BundleError::PayloadType(_)), "{err}");
@@ -233,8 +234,8 @@ fn a_catalogue_bundle_never_verifies_as_a_policy_or_audience_bundle() {
 fn a_relabelled_envelope_has_no_valid_signature() {
     let s = signer();
     for mut env in [
-        sign_bundle(&policy_payload(), &s).unwrap(),
-        sign_audience_bundle(&audience_payload(), &s).unwrap(),
+        sign_bundle_with(&policy_payload(), &[&s]).unwrap(),
+        sign_audience_bundle_with(&audience_payload(), &[&s]).unwrap(),
     ] {
         env.payload_type = TRAP_CATALOGUE_PAYLOAD_TYPE.to_string();
         let err = verify_trap_catalogue_bundle(&env, &trusted(&s), &opts()).unwrap_err();
@@ -246,7 +247,7 @@ fn a_relabelled_envelope_has_no_valid_signature() {
 fn an_untrusted_key_or_a_tampered_catalogue_is_refused() {
     let s = signer();
     let other = Ed25519Signer::from_seed("test-key", [9u8; 32]);
-    let env = sign_trap_catalogue_bundle(&payload(1), &other).unwrap();
+    let env = sign_trap_catalogue_bundle_with(&payload(1), &[&other]).unwrap();
     let err = verify_trap_catalogue_bundle(&env, &trusted(&s), &opts()).unwrap_err();
     assert_eq!(err, BundleError::NoValidSignature);
 
@@ -384,6 +385,7 @@ fn the_floor_refuses_an_older_version_another_subject_and_a_stale_incarnation() 
 /// The catalogue is under the same requirement as every bundle (ADR-0030, release N+1): the
 /// defaults refuse an envelope with one half, whichever half it is.
 #[test]
+#[allow(deprecated)] // an Ed25519-only envelope is the point
 fn the_default_refuses_a_catalogue_with_one_half_of_the_hybrid() {
     let ed = signer();
     let keys = trusted(&ed);
@@ -414,6 +416,7 @@ fn a_consumer_without_the_ml_dsa_key_refuses_the_catalogue() {
 /// The floor's entry point uses the defaults: an Ed25519-only catalogue is refused and the floor
 /// is not touched.
 #[test]
+#[allow(deprecated)] // an Ed25519-only envelope is the point
 fn accept_refuses_an_ed25519_only_catalogue_and_keeps_the_floor() {
     let ed = signer();
     let keys = trusted(&ed);
@@ -434,9 +437,75 @@ fn accept_refuses_an_ed25519_only_catalogue_and_keeps_the_floor() {
 
 /// `Any` is still there for a rollback, asked for by name (ADR-0030).
 #[test]
+#[allow(deprecated)] // an Ed25519-only envelope is the point
 fn any_takes_an_ed25519_only_catalogue_when_asked_by_name() {
     let ed = signer();
     let ed_only = sign_trap_catalogue_bundle(&payload(1), &ed).unwrap();
     let any = opts().with_signatures(SignatureRequirement::Any);
     assert!(verify_trap_catalogue_bundle(&ed_only, &trusted(&ed), &any).is_ok());
+}
+
+/// `accept_trap_catalogue_with` is the floor's rollback path, as `accept_with` and
+/// `accept_audience_with` are (ADR-0030): the defaults refuse an Ed25519-only catalogue and leave
+/// the floor alone; `Any`, asked for by name, takes it and records the floor.
+#[test]
+#[allow(deprecated)] // an Ed25519-only envelope is the point
+fn accept_with_takes_an_ed25519_only_catalogue_only_under_any() {
+    let ed = signer();
+    let keys = trusted(&ed);
+    let ed_only = sign_trap_catalogue_bundle(&payload(2), &ed).unwrap();
+
+    let mut floor = MemoryFloor::default();
+    let err = accept_trap_catalogue_with(
+        &ed_only,
+        &keys,
+        &opts(),
+        "notaio-system",
+        "deployment",
+        &mut floor,
+    )
+    .unwrap_err();
+    assert!(matches!(err, BundleError::HybridIncomplete { .. }), "{err}");
+    assert!(floor.get("notaio-system", "traps/deployment").is_none());
+
+    let any = opts().with_signatures(SignatureRequirement::Any);
+    let got = accept_trap_catalogue_with(
+        &ed_only,
+        &keys,
+        &any,
+        "notaio-system",
+        "deployment",
+        &mut floor,
+    )
+    .unwrap();
+    assert_eq!(got.meta.version, 2);
+    assert_eq!(
+        floor
+            .get("notaio-system", "traps/deployment")
+            .unwrap()
+            .version,
+        2
+    );
+}
+
+/// A hybrid catalogue is accepted under either requirement.
+#[test]
+fn accept_with_takes_a_hybrid_catalogue_under_hybrid_and_any() {
+    let ed = signer();
+    let keys = trusted(&ed);
+    let hybrid = sign(&payload(1), &ed);
+    for requirement in [SignatureRequirement::Hybrid, SignatureRequirement::Any] {
+        let mut floor = MemoryFloor::default();
+        let got = accept_trap_catalogue_with(
+            &hybrid,
+            &keys,
+            &opts().with_signatures(requirement),
+            "notaio-system",
+            "deployment",
+            &mut floor,
+        )
+        .unwrap();
+        assert_eq!(got.meta.version, 1, "{requirement:?}");
+        assert!(floor.get("notaio-system", "traps/deployment").is_some());
+    }
 }

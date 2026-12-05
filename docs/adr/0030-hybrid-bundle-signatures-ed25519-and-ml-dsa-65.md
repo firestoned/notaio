@@ -4,7 +4,9 @@
 - **Date:** 2026-12-03
 - **Deciders:** Erick Bourgeois
 - **Amended:** 2026-12-05 (the policy and audience conformance suites signed hybrid and run
-  under the defaults; `Any` kept on purpose, as the rollback path)
+  under the defaults; `Any` kept on purpose, as the rollback path); 2026-12-05 (every signed
+  artifact closed against the post-quantum rule: `accept_trap_catalogue_with`, downgrade vectors
+  for every kind, a conformance key's `algorithm` required, the one-signature helpers deprecated)
 - **Related:** Roadmap 06 (decisions 1 to 4); `.claude/rules/post-quantum-cryptography.md`;
   ADR-0002 (the bundle contract), ADR-0004 (signing key custody), ADR-0008 (the consumer's floor),
   ADR-0014 (what the bundle crate may depend on), ADR-0020 (audience bundles), ADR-0026 (a
@@ -54,7 +56,7 @@ Facts that shape the decision, checked 2026-12-03:
    key id is. A signature is checked only with its key's algorithm; its length decides nothing.
    The payload type and the schemas do not change: what is signed is unchanged, only who signs.
 5. **The verifier gains a signature requirement.** `VerifyOptions` gains `signatures`:
-   - `Any` (the current behaviour, the default until step 9): one valid signature from a trusted
+   - `Any` (the current behaviour, the default until step 4, release N+1): one valid signature from a trusted
      key of either algorithm;
    - `Hybrid`: at least one valid Ed25519 and one valid ML-DSA-65 signature, each from a trusted
      key. A missing or failing half is `BundleError::NoValidSignature` naming the algorithm.
@@ -146,6 +148,24 @@ deployment:
   and choosing it is visible at the call site (`with_signatures`, `accept_with`,
   `accept_audience_with`). This replaces phase 6's last step in roadmap 06.
 
+Amended again 2026-12-05, a pass over every signed artifact against the post-quantum rule:
+
+- **The trap catalogue has the same rollback.** `floor::accept_trap_catalogue_with` takes the
+  consumer's `VerifyOptions`, as `accept_with` and `accept_audience_with` do, so a trap catalogue
+  consumer (ADR-0033) can ask for `Any` by name too. `accept_trap_catalogue` still requires
+  `Hybrid`.
+- **Every signed artifact has a downgrade vector** (rule item 4). The conformance kit gains a
+  trap catalogue kind, with hybrid vectors: accepted, the ML-DSA half stripped, either half
+  forged, and Ed25519 alone. The audience suite gains the stripped and forged-half vectors the
+  policy suite has.
+- **A conformance key's `algorithm` is required**, never defaulted to `ed25519` (rule item 3).
+  This supersedes the default in the first 2026-12-05 amendment above: a kit entry without one
+  is refused when the kit is read, not taken as an Ed25519 key.
+- **The one-signature helpers are deprecated**, not removed, so consumers that call them still
+  build: `sign_bundle`, `sign_audience_bundle` and `sign_trap_catalogue_bundle`. Their `_with`
+  variants, given both signers, are the way to sign (rule item 2): a new caller of a
+  one-signature helper would be a new classical-only path, and the deprecation warns it.
+
 The CALM step is deferred: notaio has no CALM model yet, so `docs/architecture.md` takes the change
 (ADD rule, step 2).
 
@@ -155,7 +175,7 @@ The CALM step is deferred: notaio has no CALM model yet, so `docs/architecture.m
 | --- | --- | --- |
 | A quantum attacker forges a bundle from the Ed25519 public key | S/T | Under `Hybrid` the ML-DSA-65 signature is also required (decisions 1, 5) |
 | A flaw in ML-DSA or in the unaudited `ml-dsa` crate | S/T | The Ed25519 half still has to verify: each algorithm must fall (decision 1) |
-| Stripping the ML-DSA signature (a downgrade) | T | Refused under `Hybrid` (decision 5); before step 3 a consumer accepts Ed25519 alone, as it does today |
+| Stripping the ML-DSA signature (a downgrade) | T | Refused under `Hybrid`, the default since v0.13.0 (decisions 5, 7); Ed25519 alone is accepted only under `Any`, which a consumer asks for by name as its rollback path |
 | A signature checked with the wrong algorithm | T | The algorithm comes from the trusted key, never from the signature (decision 4) |
 | A second key stolen from the cluster | E | It lives in OpenBao transit, non-exportable, sign-only (decision 3, ADR-0004) |
 | An upgrade refuses every bundle | D | Old consumers accept the hybrid envelope; `Hybrid` is opt-in until N+1 (decision 7). At N+1 the controller names the missing key at startup instead of failing signatures, and the upgrade order is in the install guide |

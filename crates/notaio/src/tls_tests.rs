@@ -27,6 +27,23 @@ fn requiring_pq_offers_only_post_quantum_groups() {
     assert!(p.kx_groups.iter().all(|g| is_post_quantum(g.name())));
 }
 
+/// With no provider installed, the fallback fails closed: only post-quantum groups, so a
+/// connection built from it never settles on a classical key exchange (the post-quantum rule).
+#[test]
+fn with_no_provider_installed_the_fallback_offers_only_post_quantum_groups() {
+    let p = or_fail_closed(None);
+    assert!(!p.kx_groups.is_empty());
+    assert!(p.kx_groups.iter().all(|g| is_post_quantum(g.name())));
+}
+
+/// An installed provider is used as it is: the fallback never overrides the operator's choice.
+#[test]
+fn an_installed_provider_is_returned_unchanged() {
+    let installed = Arc::new(provider(false));
+    let got = or_fail_closed(Some(installed.clone()));
+    assert!(Arc::ptr_eq(&got, &installed));
+}
+
 #[test]
 fn hybrid_and_pure_ml_kem_groups_are_post_quantum_and_curves_are_not() {
     for g in [

@@ -459,7 +459,23 @@ pub fn accept_trap_catalogue(
     name: &str,
     floor: &mut dyn VersionFloor,
 ) -> Result<TrapCatalogueBundlePayload, BundleError> {
-    let payload = verify_trap_catalogue_bundle(env, keys, &VerifyOptions::at(now))?;
+    accept_trap_catalogue_with(env, keys, &VerifyOptions::at(now), namespace, name, floor)
+}
+
+/// [`accept_trap_catalogue`] under the consumer's own [`VerifyOptions`], as [`accept_with`]: the
+/// rollback to `SignatureRequirement::Any`, asked for by name, goes through here (ADR-0030).
+///
+/// # Errors
+/// As [`accept_trap_catalogue`].
+pub fn accept_trap_catalogue_with(
+    env: &Envelope,
+    keys: &TrustedKeys,
+    opts: &VerifyOptions,
+    namespace: &str,
+    name: &str,
+    floor: &mut dyn VersionFloor,
+) -> Result<TrapCatalogueBundlePayload, BundleError> {
+    let payload = verify_trap_catalogue_bundle(env, keys, opts)?;
     check_trap_catalogue(&payload, namespace, name)?;
     let catalogue = &payload.content.catalogue;
     let name = trap_catalogue_floor_name(&catalogue.name);

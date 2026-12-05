@@ -28,17 +28,18 @@ use sandboxpolicy_bundle::conformance::{
 };
 use sandboxpolicy_bundle::floor::FloorEntry;
 use sandboxpolicy_bundle::{
-    audience_envelope, sign_audience_bundle, sign_audience_bundle_with, sign_bundle,
-    sign_bundle_with, AudienceBundleContent, AudienceBundlePayload, AudienceRef, BundleContent,
-    BundleMeta, BundlePayload, BundleTool, Ed25519Signer, Envelope, IncludeRef, MlDsa65Signer,
-    PolicyRef, ProfileRef, Signature, SignatureAlgorithm, SignatureRequirement, Signer as _,
-    Subjects, AUDIENCE_PAYLOAD_TYPE, AUDIENCE_SCHEMA, AUDIENCE_SCHEMA_V2,
-    MAX_BUNDLE_LIFETIME_SECONDS, PAYLOAD_TYPE, SCHEMA,
+    audience_envelope, sign_audience_bundle_with, sign_bundle_with,
+    sign_trap_catalogue_bundle_with, AudienceBundleContent, AudienceBundlePayload, AudienceRef,
+    BundleContent, BundleMeta, BundlePayload, BundleTool, Ed25519Signer, Envelope, IncludeRef,
+    MlDsa65Signer, PolicyRef, ProfileRef, Signature, SignatureAlgorithm, SignatureRequirement,
+    Signer as _, Subjects, TrapCatalogueBundlePayload, TrapCatalogueContent, TrapCatalogueRef,
+    AUDIENCE_PAYLOAD_TYPE, AUDIENCE_SCHEMA, AUDIENCE_SCHEMA_V2, MAX_BUNDLE_LIFETIME_SECONDS,
+    PAYLOAD_TYPE, SCHEMA,
 };
 use sandboxpolicy_types::{
     Access, AudienceCredential, AudienceDefinition, AudienceGrant, AudienceRole, AudienceTraps,
     Backend, Budgets, ConfigMapKeyRef, CredentialFormat, CredentialSource, EndpointRule, KnobId,
-    Lease, Placement, SecretRef, Step, ToolRef,
+    Lease, Placement, SecretRef, Step, ToolRef, TrapCatalogue,
 };
 use serde_json::{json, Value};
 
@@ -207,7 +208,7 @@ fn sign(p: &BundlePayload, seed: [u8; 32]) -> Result<Envelope, String> {
 }
 
 /// An envelope of `payload_type` around exactly `bytes`, signed by the trusted key: what a
-/// misbehaving signer could produce, which `sign_bundle` will not. DSSE's pre-authentication
+/// misbehaving signer could produce, which `sign_bundle_with` will not. DSSE's pre-authentication
 /// encoding, written out.
 fn forge(payload_type: &str, bytes: &[u8]) -> Result<Envelope, String> {
     let mut message = format!(
@@ -722,6 +723,45 @@ fn flip(mut env: Envelope, i: usize) -> Result<Envelope, String> {
     Ok(env)
 }
 
+/// The envelope with its ML-DSA-65 signature removed: the downgrade a hybrid verifier refuses.
+fn strip_ml_dsa(mut env: Envelope) -> Envelope {
+    env.signatures.retain(|s| s.keyid != ML_KEY_ID);
+    env
+}
+
+const TRAPS_NAMESPACE: &str = "conformance";
+const TRAPS_NAME: &str = "deployment";
+const TRAPS_UID: &str = "00000000-0000-4000-8000-000000000021";
+/// The one seed port of the catalogue the hybrid vectors sign.
+const TRAP_PORT: u16 = 47311;
+
+/// A trap catalogue (ADR-0033) at version 3, issued at 11:00 with two hours' lifetime: inside the
+/// hybrid vectors' clock of 12:00.
+fn trap_catalogue_payload() -> Result<TrapCatalogueBundlePayload, String> {
+    let issued_at = at(11, 0);
+    TrapCatalogueBundlePayload::new(
+        BundleMeta {
+            version: 3,
+            issued_at,
+            not_after: issued_at + SignedDuration::from_hours(2),
+        },
+        TrapCatalogueContent {
+            catalogue: TrapCatalogueRef {
+                namespace: TRAPS_NAMESPACE.into(),
+                name: TRAPS_NAME.into(),
+                uid: TRAPS_UID.into(),
+            },
+            traps: TrapCatalogue {
+                ports: vec![TRAP_PORT],
+                host_stems: vec!["artifacts".into()],
+                host_suffixes: vec![".internal.foo.io".into()],
+                ..TrapCatalogue::default()
+            },
+        },
+    )
+    .map_err(|e| e.to_string())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn hybrid_vector(
     name: &str,
@@ -745,7 +785,7 @@ fn hybrid_vector(
 }
 
 fn hybrid_suite() -> Result<HybridSuite, String> {
-    use BundleKind::{Audience, Policy};
+    use BundleKind::{Audience, Policy, TrapCatalogue};
     use SignatureRequirement::{Any, Hybrid};
     let both = [KEY_ID, ML_KEY_ID];
     let ok = Verdict::Accepted { version: 3 };
@@ -753,10 +793,9 @@ fn hybrid_suite() -> Result<HybridSuite, String> {
     let good = payload(UID, 3, at(11, 0))?;
     let hybrid =
         sign_bundle_with(&good, &[&ed_signer(), &ml_signer()]).map_err(|e| e.to_string())?;
-    let ed_alone = sign_bundle(&good, &ed_signer()).map_err(|e| e.to_string())?;
-    let ml_alone = sign_bundle(&good, &ml_signer()).map_err(|e| e.to_string())?;
-    let mut stripped = hybrid.clone();
-    stripped.signatures.retain(|s| s.keyid != ML_KEY_ID);
+    let ed_alone = sign_bundle_with(&good, &[&ed_signer()]).map_err(|e| e.to_string())?;
+    let ml_alone = sign_bundle_with(&good, &[&ml_signer()]).map_err(|e| e.to_string())?;
+    let stripped = strip_ml_dsa(hybrid.clone());
     let mut wrong_key_id = ml_alone.clone();
     if let Some(s) = wrong_key_id.signatures.first_mut() {
         s.keyid = KEY_ID.into();
@@ -764,7 +803,14 @@ fn hybrid_suite() -> Result<HybridSuite, String> {
     let audience = audience_payload(AUDIENCE_UID, 3, at(11, 0))?;
     let audience_hybrid = sign_audience_bundle_with(&audience, &[&ed_signer(), &ml_signer()])
         .map_err(|e| e.to_string())?;
-    let audience_ed = sign_audience_bundle(&audience, &ed_signer()).map_err(|e| e.to_string())?;
+    let audience_ed =
+        sign_audience_bundle_with(&audience, &[&ed_signer()]).map_err(|e| e.to_string())?;
+    let catalogue = trap_catalogue_payload()?;
+    let catalogue_hybrid =
+        sign_trap_catalogue_bundle_with(&catalogue, &[&ed_signer(), &ml_signer()])
+            .map_err(|e| e.to_string())?;
+    let catalogue_ed =
+        sign_trap_catalogue_bundle_with(&catalogue, &[&ed_signer()]).map_err(|e| e.to_string())?;
     let vectors = vec![
         hybrid_vector("accepted-hybrid-any", "An Ed25519 and an ML-DSA-65 signature, both keys trusted, requirement any: accepted.",
             Policy, Any, &both, hybrid.clone(), ok.clone()),
@@ -787,9 +833,25 @@ fn hybrid_suite() -> Result<HybridSuite, String> {
         hybrid_vector("refused-ml-dsa-under-ed25519-key-id", "An ML-DSA-65 signature presented under the Ed25519 key id: checked as Ed25519, the key's algorithm, and refused (ADR-0030, decision 4).",
             Policy, Any, &both, wrong_key_id, refused("NoValidSignature")),
         hybrid_vector("accepted-audience-hybrid-required", "A hybrid audience envelope, both keys trusted, requirement hybrid: accepted.",
-            Audience, Hybrid, &both, audience_hybrid, ok),
+            Audience, Hybrid, &both, audience_hybrid.clone(), ok.clone()),
         hybrid_vector("refused-audience-ed25519-alone-hybrid", "An audience envelope with an Ed25519 signature alone, requirement hybrid: refused.",
             Audience, Hybrid, &both, audience_ed, refused("HybridIncomplete")),
+        hybrid_vector("refused-audience-ml-dsa-stripped-hybrid", "The hybrid audience envelope with its ML-DSA-65 signature removed, requirement hybrid: refused (a downgrade).",
+            Audience, Hybrid, &both, strip_ml_dsa(audience_hybrid.clone()), refused("HybridIncomplete")),
+        hybrid_vector("refused-audience-ml-dsa-forged-hybrid", "The hybrid audience envelope with one bit of the ML-DSA-65 signature flipped, requirement hybrid: refused.",
+            Audience, Hybrid, &both, flip(audience_hybrid.clone(), 1)?, refused("HybridIncomplete")),
+        hybrid_vector("refused-audience-ed25519-forged-hybrid", "The hybrid audience envelope with one bit of the Ed25519 signature flipped, requirement hybrid: refused.",
+            Audience, Hybrid, &both, flip(audience_hybrid, 0)?, refused("HybridIncomplete")),
+        hybrid_vector("accepted-trap-catalogue-hybrid-required", "A hybrid trap catalogue envelope, both keys trusted, requirement hybrid: accepted.",
+            TrapCatalogue, Hybrid, &both, catalogue_hybrid.clone(), ok),
+        hybrid_vector("refused-trap-catalogue-ed25519-alone-hybrid", "A trap catalogue envelope with an Ed25519 signature alone, requirement hybrid: refused.",
+            TrapCatalogue, Hybrid, &both, catalogue_ed, refused("HybridIncomplete")),
+        hybrid_vector("refused-trap-catalogue-ml-dsa-stripped-hybrid", "The hybrid trap catalogue envelope with its ML-DSA-65 signature removed, requirement hybrid: refused (a downgrade).",
+            TrapCatalogue, Hybrid, &both, strip_ml_dsa(catalogue_hybrid.clone()), refused("HybridIncomplete")),
+        hybrid_vector("refused-trap-catalogue-ml-dsa-forged-hybrid", "The hybrid trap catalogue envelope with one bit of the ML-DSA-65 signature flipped, requirement hybrid: refused.",
+            TrapCatalogue, Hybrid, &both, flip(catalogue_hybrid.clone(), 1)?, refused("HybridIncomplete")),
+        hybrid_vector("refused-trap-catalogue-ed25519-forged-hybrid", "The hybrid trap catalogue envelope with one bit of the Ed25519 signature flipped, requirement hybrid: refused.",
+            TrapCatalogue, Hybrid, &both, flip(catalogue_hybrid, 0)?, refused("HybridIncomplete")),
     ];
     Ok(HybridSuite {
         schema: "sandbox.firestoned.io/conformance/v1".into(),
