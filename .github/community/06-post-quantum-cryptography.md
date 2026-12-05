@@ -6,8 +6,8 @@
 - **Status:** Opened 2026-12-03. Phase 0 drafted the same day: ADR-0030 (hybrid signatures),
   ADR-0031 (post-quantum TLS) and ADR-0032 (SHA-256 stays), Accepted; the open facts are
   checked (section 3). Section 2 is the survey as it was on 2026-12-03; section 7 says where
-  each site stands now. Release N shipped in v0.12.0; release N+1 is built (2026-12-04) and
-  waits for consumers to require `Hybrid`.
+  each site stands now. Release N shipped in v0.12.0 and release N+1 in v0.13.0
+  (2026-12-05); a consumer requires `Hybrid` when it pins v0.13.0 or asks for it by name.
 - **Milestone:** M4 in [`ROADMAPS.md`](../../ROADMAPS.md)
 - **Related:** `.claude/rules/post-quantum-cryptography.md` (the rule this roadmap brings the
   repository up to); ADR-0002 (the bundle contract), ADR-0004 (signing key custody in OpenBao
@@ -200,15 +200,15 @@ ADR-0030's rollout replaces phases 2 to 6 above, since an old consumer accepts a
    cluster 2026-12-04**: the controller signs with both transit keys and runs with
    `NOTAIO_TLS_REQUIRE_PQ=true`, negotiating `X25519MLKEM768` with OpenBao and the API server.
 4. Consumers trust the ML-DSA key and switch to `Hybrid`. Open: this is each consumer's change
-   (mediatore's is tracked in its own repository).
-5. Release N+1: `Hybrid` is the default, notaio refuses an Ed25519 key alone. **Built
-   2026-12-04, not released**: `SignatureRequirement::Hybrid` is the default of
+   (mediatore's is tracked in its own repository). A consumer that pins v0.13.0 gets `Hybrid` as
+   the default; it must trust the ML-DSA key before it moves its pin.
+5. Release N+1: `Hybrid` is the default, notaio refuses an Ed25519 key alone. **Shipped in
+   v0.13.0** (2026-12-05): `SignatureRequirement::Hybrid` is the default of
    `VerifyOptions::at`, `floor::accept` and `floor::accept_audience`; `Any` is asked for by name
    (`with_signatures`, `accept_with`, `accept_audience_with`); `choose_signer` refuses OpenBao
    without `NOTAIO_OPENBAO_ML_DSA_KEY` and a development seed without its ML-DSA seed, and the
    signer types hold both keys; `deploy/controller/20-deployment.yaml` names the ML-DSA key;
    every e2e suite verifies with the defaults. The policy and audience conformance suites stay
-   signed with one Ed25519 key and are run under `Any` (ADR-0030, release N+1 notes). It merges
-   after step 4, since a consumer that moves its pin without the ML-DSA key refuses every
-   bundle.
+   signed with one Ed25519 key and are run under `Any` (ADR-0030, release N+1 notes). A consumer
+   that moves its pin to v0.13.0 without the ML-DSA key refuses every bundle.
 6. Phase 7 (external signatures) is unchanged.

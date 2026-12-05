@@ -2,6 +2,117 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-05 14:40] - VEX review: 15 statements removed
+
+**Author:** Erick Bourgeois
+
+### Removed
+- `.vex/`, `.vex/.evidence.json`: the statements for CVE-2026-5435, CVE-2026-6238,
+  CVE-2026-6368, CVE-2026-6791, CVE-2026-18374, CVE-2026-19499, CVE-2026-19542, CVE-2026-27171,
+  CVE-2026-76844, CVE-2026-77117, CVE-2026-80489, CVE-2026-85091, CVE-2026-86805, CVE-2026-95818
+  and CVE-2026-97399, with their evidence entries. 19 statements remain.
+
+### Why
+The first review under `.claude/rules/vex-review.md`, against
+`ghcr.io/firestoned/notaio@sha256:6ceff9cc05beca484a4f5f2c60d54b29de44c37a4f53946c73bd159514584c7c`
+(the image built from `main` on 2026-12-05) with the Grype database built 2026-12-05:
+- The base tag `distroless/cc-debian13:nonroot` still resolves to the digest in the `Dockerfile`:
+  nothing to bump.
+- A scan with no VEX applied matches none of the 15: twelve are fixed by the base's glibc
+  2.41-12+deb13u5, two by its zlib, and the database no longer lists CVE-2026-76844 (zlib) for
+  Debian 13. Earlier base bumps took the fixes; the statements hid nothing.
+- The 13 OpenSSL statements cover findings with a fix (3.5.10) that no published base has yet:
+  they stay until the base moves. The six others (glibc, libstdc++) cover findings Debian has not
+  fixed.
+
+`make vex-evidence` holds with 19 statements and `make image-gate` passes on that image.
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [ ] Requires cluster rollout (CRDs, profiles or controller)
+- [x] Config or examples change only: the VEX document goes from 34 statements to 19.
+- [ ] Documentation only
+
+## [2026-12-05 14:10] - Rule: review VEX statements against what is available now
+
+**Author:** Erick Bourgeois
+
+### Added
+- `.claude/rules/vex-review.md`: at every release, base image bump, `.vex/` change and
+  `make image-gate` failure, compare the statements with a scan that applies no VEX and with the
+  base tag's current digest. A statement that covers a finding whose fix is in a published base
+  means bump the base; a statement no scan matches is removed with its evidence entry.
+- `CLAUDE.md`: the rule in the list.
+
+### Why
+`make vex-evidence` proves a statement is still true of the binary, not that it is still needed
+or that its finding still has no fix. The 13 OpenSSL statements of 2026-12-05 wait on a rebuilt
+base image, and nothing would have said when that base arrived.
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [ ] Requires cluster rollout (CRDs, profiles or controller)
+- [ ] Config or examples change only
+- [x] Documentation only
+
+## [2026-12-05 13:30] - VEX for 13 OpenSSL findings in the base image
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `.vex/`: one statement each for CVE-2026-35190, CVE-2026-84785, CVE-2026-84786,
+  CVE-2026-88822, CVE-2026-88823, CVE-2026-95691, CVE-2026-95692, CVE-2026-107493,
+  CVE-2026-107494, CVE-2026-107496, CVE-2026-120666, CVE-2026-121482 and CVE-2026-124709, all in
+  the base image's `libssl3t64` (OpenSSL 3.5.9, fixed in 3.5.10).
+- `.vex/.evidence.json`: each rests on `libraries_not_linked`: `libssl.so.3` and
+  `libcrypto.so.3`. `make vex-evidence` holds with 34 statements.
+
+### Why
+The Build workflow on `main` failed at `make image-gate`: Debian published OpenSSL 3.5.10, so ten
+High findings in the base image became fixable. The `distroless/cc-debian13:nonroot` tag still
+resolves to the pinned digest, so there is no rebuilt base to bump to yet. notaio does not load
+OpenSSL: its TLS is rustls with `aws-lc-rs` compiled in (ADR-0031), its signatures are pure Rust,
+and the binary's `DT_NEEDED` has neither library, which CI re-checks on every pull request
+(ADR-0012). The statements stay true after the base is bumped; the findings then disappear on
+their own.
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [ ] Requires cluster rollout (CRDs, profiles or controller)
+- [x] Config or examples change only: the VEX document attested to the image and attached to the
+  release gains 13 statements.
+- [ ] Documentation only
+
+## [2026-12-05 12:50] - Release prep for v0.13.0
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `Cargo.toml`, `Cargo.lock`: workspace version 0.13.0.
+- `docs/src/guides/consume-a-bundle.md`: the pin example at `v0.13.0`.
+- `.github/community/06-post-quantum-cryptography.md`, `ROADMAPS.md`, ADR-0030: release N+1 is
+  shipped in v0.13.0, no longer "built, to merge once consumers require `Hybrid`".
+
+### Why
+v0.13.0 is release N+1 of ADR-0030 (decision 7, step 4): `SignatureRequirement::Hybrid` is the
+default of the bundle crate's verifier, and the controller refuses to start with an Ed25519 key
+alone. A minor release because it breaks both sides on purpose.
+
+Before upgrading (the install guide has the order):
+- The controller needs the `mldsa-65` transit key and `NOTAIO_OPENBAO_ML_DSA_KEY` (the shipped
+  deployment sets it to `notaio-mldsa`), or the ML-DSA seed with the development signer. Without
+  it the controller does not start, and names the missing variable.
+- A consumer trusts the ML-DSA public key before it pins v0.13.0. One that trusts the Ed25519
+  key alone refuses every bundle (`HybridIncomplete`) unless it asks for `Any` by name.
+
+### Impact
+- [x] Breaking change (CRD schema, bundle schema, public API): the verifier's default and the
+  controller's required configuration. The bundle format and the CRDs are unchanged.
+- [x] Requires cluster rollout (CRDs, profiles or controller): a new controller image, after the
+  ML-DSA key is in place.
+- [ ] Config or examples change only
+- [ ] Documentation only
+
 ## [2026-12-04 20:45] - Hybrid signatures required: release N+1 (ADR-0030, roadmap 06)
 
 **Author:** Erick Bourgeois

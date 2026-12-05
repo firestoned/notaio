@@ -38,6 +38,7 @@ write the ADR.
 - Workflows are Makefile driven, SHA pinned, e2e in its own workflow: `.claude/rules/github-workflows.md`
 - Public repository, no real hostnames, IPs, accounts or key ids: `.claude/rules/no-real-infrastructure.md`
 - All cryptography is post-quantum or hybrid (Ed25519 + ML-DSA-65, `X25519MLKEM768`); gaps are roadmap 06: `.claude/rules/post-quantum-cryptography.md`
+- VEX statements are reviewed against the current scan and base image at every release, base bump and `.vex/` change: `.claude/rules/vex-review.md`
 
 ## Working rules
 
