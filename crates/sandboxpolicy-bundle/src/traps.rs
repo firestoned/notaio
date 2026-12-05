@@ -116,10 +116,15 @@ pub fn trap_catalogue_envelope(payload: &[u8], key_id: &str, signature: &[u8]) -
     signed_envelope(TRAP_CATALOGUE_PAYLOAD_TYPE, payload, key_id, signature)
 }
 
-/// Signs a catalogue `payload` with an in-process signer.
+/// Signs a catalogue `payload` with one in-process signer. Deprecated: sign with
+/// [`sign_trap_catalogue_bundle_with`] and both signers (ADR-0030).
 ///
 /// # Errors
 /// From [`trap_catalogue_signing_input`] and from the signer.
+#[deprecated(
+    since = "0.14.0",
+    note = "signs with one key; use the _with variant with both signers (ADR-0030)"
+)]
 pub fn sign_trap_catalogue_bundle(
     payload: &TrapCatalogueBundlePayload,
     signer: &dyn Signer,

@@ -123,7 +123,7 @@ fn policy_payload() -> BundlePayload {
 #[test]
 fn audience_bundle_round_trips() {
     let s = signer();
-    let env = sign_audience_bundle(&payload(2), &s).unwrap();
+    let env = sign_audience_bundle_with(&payload(2), &[&s]).unwrap();
     assert_eq!(env.payload_type, AUDIENCE_PAYLOAD_TYPE);
     let out = verify_audience_bundle(&env, &trusted(&s), &any_at(now())).unwrap();
     assert_eq!(out.meta.version, 2);
@@ -159,7 +159,7 @@ fn canonical_bytes_are_pinned() {
 #[test]
 fn a_policy_bundle_never_verifies_as_an_audience_bundle() {
     let s = signer();
-    let env = sign_bundle(&policy_payload(), &s).unwrap();
+    let env = sign_bundle_with(&policy_payload(), &[&s]).unwrap();
     let err = verify_audience_bundle(&env, &trusted(&s), &any_at(now())).unwrap_err();
     assert!(matches!(err, BundleError::PayloadType(_)), "{err}");
 }
@@ -167,7 +167,7 @@ fn a_policy_bundle_never_verifies_as_an_audience_bundle() {
 #[test]
 fn an_audience_bundle_never_verifies_as_a_policy_bundle() {
     let s = signer();
-    let env = sign_audience_bundle(&payload(1), &s).unwrap();
+    let env = sign_audience_bundle_with(&payload(1), &[&s]).unwrap();
     let err = verify_bundle(&env, &trusted(&s), &any_at(now())).unwrap_err();
     assert!(matches!(err, BundleError::PayloadType(_)), "{err}");
 }
@@ -176,7 +176,7 @@ fn an_audience_bundle_never_verifies_as_a_policy_bundle() {
 #[test]
 fn a_relabelled_envelope_has_no_valid_signature() {
     let s = signer();
-    let mut env = sign_bundle(&policy_payload(), &s).unwrap();
+    let mut env = sign_bundle_with(&policy_payload(), &[&s]).unwrap();
     env.payload_type = AUDIENCE_PAYLOAD_TYPE.to_string();
     let err = verify_audience_bundle(&env, &trusted(&s), &any_at(now())).unwrap_err();
     assert_eq!(err, BundleError::NoValidSignature);
@@ -186,7 +186,7 @@ fn a_relabelled_envelope_has_no_valid_signature() {
 fn tampered_definition_is_rejected() {
     let s = signer();
     let mut p = payload(1);
-    let env = sign_audience_bundle(&p, &s).unwrap();
+    let env = sign_audience_bundle_with(&p, &[&s]).unwrap();
     p.content.definition.endpoints = vec!["elsewhere.example.com:443".into()];
     let forged = audience_envelope(
         &serde_json::to_vec(&p).unwrap(),
@@ -202,7 +202,7 @@ fn a_digest_that_does_not_match_the_content_is_rejected() {
     let s = signer();
     let mut p = payload(1);
     p.content_digest = "sha256:00".into();
-    let env = sign_audience_bundle(&p, &s).unwrap();
+    let env = sign_audience_bundle_with(&p, &[&s]).unwrap();
     let err = verify_audience_bundle(&env, &trusted(&s), &any_at(now())).unwrap_err();
     assert_eq!(err, BundleError::DigestMismatch);
 }
@@ -212,7 +212,7 @@ fn a_wrong_schema_is_rejected() {
     let s = signer();
     let mut p = payload(1);
     p.schema = SCHEMA.to_string();
-    let env = sign_audience_bundle(&p, &s).unwrap();
+    let env = sign_audience_bundle_with(&p, &[&s]).unwrap();
     let err = verify_audience_bundle(&env, &trusted(&s), &any_at(now())).unwrap_err();
     assert!(matches!(err, BundleError::Schema(_)), "{err}");
 }
@@ -245,7 +245,7 @@ fn a_registry_definition_is_signed_as_v2_and_round_trips() {
         AUDIENCE_SCHEMA_V2,
         "sandbox.firestoned.io/audience-bundle/v2"
     );
-    let env = sign_audience_bundle(&p, &s).unwrap();
+    let env = sign_audience_bundle_with(&p, &[&s]).unwrap();
     let out = verify_audience_bundle(&env, &trusted(&s), &any_at(now())).unwrap();
     assert_eq!(out.content.definition.role, AudienceRole::Registry);
     assert!(String::from_utf8(out.content.canonical_bytes().unwrap())
@@ -264,7 +264,7 @@ fn a_v1_payload_carrying_a_role_is_rejected() {
     let s = signer();
     let mut p = AudienceBundlePayload::new(meta(1, now()), registry_content()).unwrap();
     p.schema = AUDIENCE_SCHEMA.to_string();
-    let env = sign_audience_bundle(&p, &s).unwrap();
+    let env = sign_audience_bundle_with(&p, &[&s]).unwrap();
     let err = verify_audience_bundle(&env, &trusted(&s), &any_at(now())).unwrap_err();
     assert!(matches!(err, BundleError::Schema(_)), "{err}");
 }
@@ -274,7 +274,7 @@ fn a_v2_payload_that_is_not_a_registry_is_rejected() {
     let s = signer();
     let mut p = payload(1);
     p.schema = AUDIENCE_SCHEMA_V2.to_string();
-    let env = sign_audience_bundle(&p, &s).unwrap();
+    let env = sign_audience_bundle_with(&p, &[&s]).unwrap();
     let err = verify_audience_bundle(&env, &trusted(&s), &any_at(now())).unwrap_err();
     assert!(matches!(err, BundleError::Schema(_)), "{err}");
 }
@@ -282,7 +282,7 @@ fn a_v2_payload_that_is_not_a_registry_is_rejected() {
 #[test]
 fn an_expired_audience_bundle_is_rejected() {
     let s = signer();
-    let env = sign_audience_bundle(&payload(1), &s).unwrap();
+    let env = sign_audience_bundle_with(&payload(1), &[&s]).unwrap();
     let later = now() + SignedDuration::from_hours(1);
     let err = verify_audience_bundle(&env, &trusted(&s), &any_at(later)).unwrap_err();
     assert!(matches!(err, BundleError::Expired(_)), "{err}");
@@ -295,7 +295,7 @@ fn split_signing_produces_the_same_envelope() {
     let input = audience_signing_input(&p).unwrap();
     let sig = s.sign(&input.message).unwrap();
     let split = audience_envelope(&input.payload, s.key_id(), &sig);
-    assert_eq!(split, sign_audience_bundle(&p, &s).unwrap());
+    assert_eq!(split, sign_audience_bundle_with(&p, &[&s]).unwrap());
 }
 
 /// The floor is per audience namespace and name (ADR-0008), and an audience never shares a floor
@@ -306,7 +306,7 @@ fn the_floor_refuses_an_older_audience_bundle_and_is_apart_from_policies() {
     let keys = trusted(&s);
     let mut floor = MemoryFloor::default();
 
-    let v2 = sign_audience_bundle(&payload(2), &s).unwrap();
+    let v2 = sign_audience_bundle_with(&payload(2), &[&s]).unwrap();
     floor::accept_audience_with(
         &v2,
         &keys,
@@ -317,7 +317,7 @@ fn the_floor_refuses_an_older_audience_bundle_and_is_apart_from_policies() {
     )
     .unwrap();
 
-    let v1 = sign_audience_bundle(&payload(1), &s).unwrap();
+    let v1 = sign_audience_bundle_with(&payload(1), &[&s]).unwrap();
     let err = floor::accept_audience_with(
         &v1,
         &keys,
@@ -330,7 +330,7 @@ fn the_floor_refuses_an_older_audience_bundle_and_is_apart_from_policies() {
     assert_eq!(err, BundleError::Downgrade { got: 1, min: 2 });
 
     // A policy named like the audience starts from its own floor.
-    let policy = sign_bundle(&policy_payload(), &s).unwrap();
+    let policy = sign_bundle_with(&policy_payload(), &[&s]).unwrap();
     floor::accept_with(
         &policy,
         &keys,
@@ -347,7 +347,7 @@ fn a_recreated_audience_restarts_its_floor() {
     let s = signer();
     let keys = trusted(&s);
     let mut floor = MemoryFloor::default();
-    let v5 = sign_audience_bundle(&payload(5), &s).unwrap();
+    let v5 = sign_audience_bundle_with(&payload(5), &[&s]).unwrap();
     floor::accept_audience_with(
         &v5,
         &keys,
@@ -362,7 +362,7 @@ fn a_recreated_audience_restarts_its_floor() {
     c.audience.uid = "uid-a2".into();
     let later = now() + SignedDuration::from_mins(1);
     let recreated = AudienceBundlePayload::new(meta(1, later), c).unwrap();
-    let env = sign_audience_bundle(&recreated, &s).unwrap();
+    let env = sign_audience_bundle_with(&recreated, &[&s]).unwrap();
     floor::accept_audience_with(
         &env,
         &keys,
@@ -392,7 +392,7 @@ fn another_audiences_bundle_is_refused_and_never_touches_the_floor() {
     let s = signer();
     let keys = trusted(&s);
     let mut floor = MemoryFloor::default();
-    let env = sign_audience_bundle(&payload(2), &s).unwrap();
+    let env = sign_audience_bundle_with(&payload(2), &[&s]).unwrap();
     let err =
         floor::accept_audience_with(&env, &keys, &any_at(now()), "team-a", "nexus", &mut floor)
             .unwrap_err();
@@ -424,7 +424,7 @@ fn an_audience_bundle_signed_to_outlive_the_maximum_lifetime_is_rejected() {
         content(),
     )
     .unwrap();
-    let env = sign_audience_bundle(&p, &s).unwrap();
+    let env = sign_audience_bundle_with(&p, &[&s]).unwrap();
     let err = verify_audience_bundle(&env, &trusted(&s), &any_at(now())).unwrap_err();
     assert!(
         matches!(err, BundleError::LifetimeTooLong { .. }),
@@ -447,7 +447,7 @@ fn ca_content() -> AudienceBundleContent {
 
 fn sign_and_verify(p: &AudienceBundlePayload) -> Result<AudienceBundlePayload, BundleError> {
     let s = signer();
-    let env = sign_audience_bundle(p, &s).unwrap();
+    let env = sign_audience_bundle_with(p, &[&s]).unwrap();
     verify_audience_bundle(&env, &trusted(&s), &any_at(now()))
 }
 
@@ -607,7 +607,7 @@ fn an_explicit_match_mark_is_accepted_as_match() {
 fn a_tampered_mark_fails_verification() {
     let s = signer();
     for (signed, forged) in [(payload(2), skip_payload()), (skip_payload(), payload(2))] {
-        let env = sign_audience_bundle(&signed, &s).unwrap();
+        let env = sign_audience_bundle_with(&signed, &[&s]).unwrap();
         let forged = audience_envelope(
             &serde_json::to_vec(&forged).unwrap(),
             "test-key",

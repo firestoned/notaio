@@ -87,11 +87,12 @@ spec:
             # deploy/trap-catalogue/notaio-traps.yaml with the same name.
             # - name: NOTAIO_TRAP_CATALOGUE
             #   value: deployment
-            # The signer: a non-exportable OpenBao transit key (ADR-0004). notaio logs in with its
-            # ServiceAccount (the projected token below) and may only request signatures. Point the
-            # address at your OpenBao, and put the CA that signed its certificate in ConfigMap
-            # openbao-ca (key ca.crt): it is the only root trusted. The pod does not start without
-            # it. For a development seed instead, see deploy/signer/development-patch.yaml.
+            # The signer: two non-exportable OpenBao transit keys, Ed25519 and ML-DSA-65 (ADR-0004,
+            # ADR-0030). notaio logs in with its ServiceAccount (the projected token below) and may
+            # only request signatures. Point the address at your OpenBao, and put the CA that signed
+            # its certificate in ConfigMap openbao-ca (key ca.crt): it is the only root trusted. The
+            # pod does not start without it. For development seeds instead, see
+            # deploy/signer/development-patch.yaml.
             - name: NOTAIO_OPENBAO_ADDR
               value: https://openbao.openbao.svc:8200
             - name: NOTAIO_OPENBAO_CA_FILE

@@ -51,7 +51,9 @@ The full policy, including response times and scope, is in
 ## Known gaps
 
 The default deployment signs with [ADR-0004](../adr/0004-signing-key-custody.md)'s
-non-exportable OpenBao transit key: notaio may ask for signatures and can never take the key. The
+non-exportable OpenBao transit keys, one Ed25519 and one ML-DSA-65
+([ADR-0030](../adr/0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md)): notaio may ask for
+signatures and can never take either key. The
 development seed, which anyone who can read its Secret could use, survives only as an opt-in
 patch for local experiments (`deploy/signer/development-patch.yaml`). The other open items
 are listed under "Known gaps in v0" in the [Architecture](../architecture.md#known-gaps-in-v0).

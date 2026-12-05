@@ -7,6 +7,7 @@
 - Amended: 2026-11-22 (decision 5: a consumer refuses a lifetime over one day)
 - Amended: 2026-11-26 (decisions 1, 2 and 5: schema v4 and its rollout, by ADR-0026; not implemented)
 - Amended: 2026-11-30 (decisions 1 and 2: schema v4 the only schema, v3 removed, by ADR-0026 decision 9)
+- Amended: 2026-12-05 (decision 1: signed with Ed25519 and ML-DSA-65, both required by default, by ADR-0030)
 
 ## Context
 
@@ -18,7 +19,8 @@ loosen a running sandbox.
 
 1. **Envelope.** A DSSE envelope, payload type
    `application/vnd.firestoned.sandboxpolicy.bundle.v2+json` (v1 before ADR-0005), signed with
-   Ed25519. Signatures cover the DSSE pre-authentication encoding, never the bare payload.
+   Ed25519 and ML-DSA-65, one signature each, both required by default
+   ([ADR-0030](0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md); Ed25519 alone before v0.13.0). Signatures cover the DSSE pre-authentication encoding, never the bare payload.
 2. **Content.** Policy and profile references, the effective step of every register knob, sorted
    audiences, egress, tools, lease and budgets. Canonical form: RFC 8785, integers only and within
    the I-JSON safe range ([ADR-0005](0005-canonical-form-rfc-8785.md); before it, fixed field order,

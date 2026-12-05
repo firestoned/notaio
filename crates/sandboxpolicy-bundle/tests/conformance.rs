@@ -12,9 +12,12 @@ use sandboxpolicy_bundle::conformance::{
     audience_suite, run, run_audience, suite, Expect, AUDIENCE_PAYLOAD_SCHEMA_JSON,
     AUDIENCE_PAYLOAD_SCHEMA_V2_JSON, PAYLOAD_SCHEMA_JSON, PAYLOAD_SCHEMA_V4_JSON,
 };
-use sandboxpolicy_bundle::conformance::{TrustedKey, Vector};
+use sandboxpolicy_bundle::conformance::{
+    hybrid_suite, run_hybrid, BundleKind, TrustedKey, Vector, Verdict,
+};
 use sandboxpolicy_bundle::{
-    SignatureAlgorithm, AUDIENCE_PAYLOAD_TYPE, AUDIENCE_SCHEMA, PAYLOAD_TYPE, SCHEMA, SCHEMA_V4,
+    SignatureAlgorithm, SignatureRequirement, AUDIENCE_PAYLOAD_TYPE, AUDIENCE_SCHEMA, PAYLOAD_TYPE,
+    SCHEMA, SCHEMA_V4,
 };
 
 #[test]
@@ -277,6 +280,14 @@ fn the_hybrid_suite_covers_every_case_a_consumer_can_see() {
         "refused-ml-dsa-under-ed25519-key-id",
         "accepted-audience-hybrid-required",
         "refused-audience-ed25519-alone-hybrid",
+        "refused-audience-ml-dsa-stripped-hybrid",
+        "refused-audience-ml-dsa-forged-hybrid",
+        "refused-audience-ed25519-forged-hybrid",
+        "accepted-trap-catalogue-hybrid-required",
+        "refused-trap-catalogue-ed25519-alone-hybrid",
+        "refused-trap-catalogue-ml-dsa-stripped-hybrid",
+        "refused-trap-catalogue-ml-dsa-forged-hybrid",
+        "refused-trap-catalogue-ed25519-forged-hybrid",
     ] {
         assert!(names.contains(name), "no hybrid vector {name}");
     }
@@ -340,4 +351,67 @@ fn every_accepted_vector_is_refused_with_its_ml_dsa_half_stripped() {
         checked += 1;
     }
     assert!(checked > 0, "no accepted vector to strip");
+}
+
+/// Every bundle kind a consumer verifies has hybrid vectors: a trap catalogue consumer tests
+/// against the same kit as a policy or audience consumer (ADR-0030, ADR-0033).
+#[test]
+fn the_hybrid_suite_covers_every_bundle_kind() {
+    let s = hybrid_suite().unwrap();
+    for kind in [
+        BundleKind::Policy,
+        BundleKind::Audience,
+        BundleKind::TrapCatalogue,
+    ] {
+        assert!(
+            s.vectors.iter().any(|v| v.kind == kind
+                && v.signatures == SignatureRequirement::Hybrid
+                && matches!(v.expect, Verdict::Accepted { .. })),
+            "no hybrid vector accepted under hybrid for {kind:?}"
+        );
+        assert!(
+            s.vectors.iter().any(|v| v.kind == kind
+                && matches!(&v.expect, Verdict::Refused { error } if error == "HybridIncomplete")),
+            "no hybrid vector refused as incomplete for {kind:?}"
+        );
+    }
+}
+
+/// Each hybrid vector accepted under `Hybrid`, whatever its kind, is refused with its ML-DSA-65
+/// signature stripped: a downgrade is refused for every bundle kind, not only the policy bundle.
+#[test]
+fn every_hybrid_vector_accepted_under_hybrid_is_refused_stripped() {
+    let s = hybrid_suite().unwrap();
+    let ed = s
+        .keys
+        .iter()
+        .find(|k| k.algorithm == SignatureAlgorithm::Ed25519)
+        .unwrap();
+    let mut kinds = BTreeSet::new();
+    for v in s.vectors.iter().filter(|v| {
+        v.signatures == SignatureRequirement::Hybrid && matches!(v.expect, Verdict::Accepted { .. })
+    }) {
+        let mut stripped = v.clone();
+        stripped
+            .envelope
+            .signatures
+            .retain(|sig| sig.keyid == ed.key_id);
+        stripped.expect = Verdict::Refused {
+            error: "HybridIncomplete".into(),
+        };
+        run_hybrid(&s, &stripped).unwrap_or_else(|e| panic!("{}: {e}", v.name));
+        kinds.insert(format!("{:?}", v.kind));
+    }
+    assert_eq!(kinds.len(), 3, "{kinds:?}");
+}
+
+/// A key's algorithm is stated, never inferred from its absence (the post-quantum rule, item 3):
+/// a trusted key without `algorithm` does not parse.
+#[test]
+fn a_trusted_key_without_an_algorithm_does_not_parse() {
+    let missing = r#"{"keyId":"k","publicKey":"AAAA"}"#;
+    assert!(serde_json::from_str::<TrustedKey>(missing).is_err());
+    let stated = r#"{"keyId":"k","algorithm":"ed25519","publicKey":"AAAA"}"#;
+    let k: TrustedKey = serde_json::from_str(stated).unwrap();
+    assert_eq!(k.algorithm, SignatureAlgorithm::Ed25519);
 }

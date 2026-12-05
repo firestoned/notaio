@@ -9,7 +9,10 @@
   each site stands now. Release N shipped in v0.12.0 and release N+1 in v0.13.0
   (2026-12-05); a consumer requires `Hybrid` when it pins v0.13.0 or asks for it by name.
   Amended 2026-12-05: the conformance suites are signed hybrid, `Any` stays as the rollback path
-  (ADR-0030), and post-quantum TLS is required by default (ADR-0031).
+  (ADR-0030), and post-quantum TLS is required by default (ADR-0031). Amended again 2026-12-05
+  after an audit of the tree: every signed artifact has downgrade vectors in the conformance kit,
+  the trap catalogue has its own `Any` rollback, and the external sites are surveyed with the
+  upstream work each waits on (section 8).
 - **Milestone:** M4 in [`ROADMAPS.md`](../../ROADMAPS.md)
 - **Related:** `.claude/rules/post-quantum-cryptography.md` (the rule this roadmap brings the
   repository up to); ADR-0002 (the bundle contract), ADR-0004 (signing key custody in OpenBao
@@ -37,11 +40,11 @@ under. Whoever can forge one can grant any sandbox any audience. With Ed25519 al
 key, which every consumer holds and which is not secret, is all a quantum attacker needs to forge
 one. A bundle's short lifetime (ADR-0018) does not help: the attacker signs a fresh one.
 
-## 2. What we know from the code
+## 2. What we knew from the code (survey of 2026-12-03)
 
 Surveyed 2026-12-03, notaio at v0.11.1 plus ADR-0029.
 
-| # | Site | Cryptography today | PQC? | Where |
+| # | Site | Cryptography on 2026-12-03 | PQC? | Where |
 | --- | --- | --- | --- | --- |
 | S1 | Policy and audience bundle signatures (DSSE) | Ed25519 only; the verifier holds Ed25519 public keys and checks one algorithm | **No** | `crates/sandboxpolicy-bundle/src/dsse.rs`, `verify.rs`, `audience.rs`; `ed25519-dalek` |
 | S2 | Production signer | OpenBao transit key of type `ed25519`, non-exportable; `ED25519_SIGNATURE_LEN` checked on the response | **No** | `crates/notaio/src/openbao.rs`, ADR-0004 |
@@ -119,6 +122,8 @@ The decisions as first listed:
 
 ## 4. Work, in order
 
+The plan as written in phase 0. Section 7 replaces phases 2 to 6.
+
 ### Phase 0: design
 
 ADRs for decisions 1 to 6. Verify the open facts: OpenBao transit ML-DSA support in the version
@@ -141,8 +146,8 @@ a hybrid one; in a hybrid both must verify. `make bundle-deps-check` still passe
 ### Phase 3: the conformance kit
 
 Vectors: a hybrid bundle accepted; a hybrid with the ML-DSA signature forged, refused; with it
-stripped, refused once the consumer requires hybrid; an Ed25519-only bundle accepted before that,
-refused after. The same for audience bundles.
+stripped, refused under `Hybrid`; an Ed25519-only bundle refused under `Hybrid` and accepted only under
+`Any`. The same for audience bundles and, since 2026-12-05, trap catalogue bundles.
 
 ### Phase 4: consumers take release N
 
@@ -159,8 +164,10 @@ either signature. Release N+1.
 
 Consumers turn on "require hybrid"; then the bundle crate's default refuses an Ed25519-only
 envelope. Release N+2. The threat model mapping moves S1 to S3 to "Implemented here".
+**Dropped 2026-12-05** (ADR-0030 amended): the default refuses an Ed25519-only envelope from
+release N+1, and `Any` stays, asked for by name, as the rollback path.
 
-### Phase 7: external signatures (S8, S9, S10)
+### Phase 7: external signatures (S8, S9, S10, and S11, S12 from section 8)
 
 Track Sigstore (Fulcio and Rekor PQC support), Flux's verifier, and the platform's Kubernetes and
 OpenBao versions. Adopt each as it ships PQC; until then they stay in the threat model mapping's
@@ -168,10 +175,16 @@ OpenBao versions. Adopt each as it ships PQC; until then they stay in the threat
 
 ## 5. Done when
 
-- No classical-only signature is accepted by a consumer on the current release (S1 to S3).
-- Every TLS connection notaio opens negotiates `X25519MLKEM768` (S4, S5).
-- The external sites (S8 to S10) are either post-quantum or listed as upstream gaps in the threat
-  model mapping, with the upstream issue they wait on.
+- No classical-only signature is accepted under the current release's defaults (S1 to S3).
+  `Any` accepts one, only when a consumer asks for it by name, as the rollback path (ADR-0030,
+  amended 2026-12-05). Every signed artifact (policy, audience, trap catalogue) has a downgrade
+  vector in the conformance kit.
+- Every TLS connection notaio opens negotiates `X25519MLKEM768` (S4, S5), unless an operator sets
+  `NOTAIO_TLS_REQUIRE_PQ=false` for an older server.
+- The external sites (S8 to S12) are either post-quantum or listed as upstream gaps in the threat
+  model mapping, with the upstream issue they wait on (section 8).
+- Each consumer has moved to `Hybrid` (section 7, step 4). This is the consumers' change, tracked
+  in their repositories.
 
 ## 6. Risks
 
@@ -213,12 +226,50 @@ ADR-0030's rollout replaces phases 2 to 6 above, since an old consumer accepts a
    (`with_signatures`, `accept_with`, `accept_audience_with`); `choose_signer` refuses OpenBao
    without `NOTAIO_OPENBAO_ML_DSA_KEY` and a development seed without its ML-DSA seed, and the
    signer types hold both keys; `deploy/controller/20-deployment.yaml` names the ML-DSA key;
-   every e2e suite verifies with the defaults. The policy and audience conformance suites stay
-   signed with one Ed25519 key and are run under `Any` (ADR-0030, release N+1 notes). A consumer
+   every e2e suite verifies with the defaults. ~~The policy and audience conformance suites stay
+   signed with one Ed25519 key and are run under `Any`~~ (superseded by the amendment below). A consumer
    that moves its pin to v0.13.0 without the ML-DSA key refuses every bundle.
    **Amended 2026-12-05** (ADR-0030): the policy and audience suites are signed hybrid, list a
    key of each algorithm with its `algorithm`, and are verified under the defaults. Phase 6's
    last step (the crate refusing an Ed25519-only envelope outright) is dropped: `Any` stays,
    asked for by name, because it is how consumers step back before notaio may (mediatore
    ADR-0085, decision 4).
-6. Phase 7 (external signatures) is unchanged.
+6. Phase 7 (external signatures): surveyed 2026-12-05, section 8. No upstream offers a hybrid
+   signature yet; every one waits on upstream work.
+7. **Audit of 2026-12-05.** A pass over the tree against the rule found no regression, and these
+   gaps, closed in the same change (ADR-0030 amended 2026-12-05):
+   - `floor::accept_trap_catalogue_with`: a trap catalogue consumer had no `Any` rollback through
+     the floor, unlike policy and audience consumers.
+   - The conformance kit verifies trap catalogue bundles and carries their hybrid vectors
+     (accepted, ML-DSA stripped, either half forged, Ed25519 alone); the audience suite gains its
+     stripped and forged-half vectors. Every signed artifact now has a downgrade vector (rule,
+     item 4).
+   - A conformance key's `algorithm` is required, never defaulted to Ed25519 (rule, item 3).
+   - `sign_bundle`, `sign_audience_bundle` and `sign_trap_catalogue_bundle`, which sign with one
+     key, are deprecated in favour of the `_with` variants with both signers (rule, item 2).
+     Production never called them.
+   - The controller's TLS falls back to the post-quantum-only provider if none was installed, so
+     a client built before `install()` fails closed (ADR-0031). Latent: `run_controller`
+     installs it first.
+   - The guides, ADR-0002, ADR-0004, ADR-0008, ADR-0014, `docs/architecture.md` and
+     `SECURITY.md` say two keys where they said one, and `consume-a-bundle.md` documents moving
+     to `Hybrid` and stepping back.
+
+## 8. The external sites (phase 7), surveyed 2026-12-05
+
+Checked against the upstream repositories and release notes on 2026-12-05. Where upstream has
+post-quantum signatures at all, they are **ML-DSA alone, not hybrid**: Sigstore's Bundle v2
+deliberately keeps classical and post-quantum algorithms apart, and Kubernetes signs tokens with
+ML-DSA alone. Neither meets the hybrid rule as it stands. Adopting either needs an ADR saying so.
+
+| # | Site | State on 2026-12-05 | Waits on |
+| --- | --- | --- | --- |
+| S8 | Image, release manifest and binary signatures (cosign keyless) | cosign has no released ML-DSA signing (v3.1.6, v2.6.6); experimental flags are planned. Fulcio issues ML-DSA certificates server side, experimental, on Go 1.27; the public instance is ECDSA. Rekor v2 has ML-DSA entries in progress. sigstore-go verifies ML-DSA (experimental). | [sigstore/cosign#5269](https://github.com/sigstore/cosign/issues/5269), [sigstore/fulcio#2486](https://github.com/sigstore/fulcio/issues/2486), [sigstore/rekor-tiles#827](https://github.com/sigstore/rekor-tiles/issues/827) |
+| S8 | GitHub build attestations | Ephemeral ECDSA P-256 keys with a Fulcio certificate. No public plan found. | The Sigstore work above |
+| S9 | Flux verification of signed policy (ADR-0015) | No support. Flux closed its request as not planned, to follow cosign. | [fluxcd/flux2#6036](https://github.com/fluxcd/flux2/issues/6036) (closed), then cosign above |
+| S10 | The API server's and OpenBao's key exchange | Post-quantum by default from Kubernetes 1.33 (Go 1.24) and OpenBao 2.7.0; notaio requires it by default (ADR-0031). | Nothing: done wherever the platform runs those versions |
+| S11 | The ServiceAccount token notaio presents to OpenBao (a JWT the API server signs, RS256 or ES256) | ML-DSA for JOSE is RFC 9964. Kubernetes merged ML-DSA token signing for v1.38 (ML-DSA alone). OpenBao's Kubernetes auth would have to verify it. | [kubernetes/kubernetes#141838](https://github.com/kubernetes/kubernetes/issues/141838), [kubernetes/kubernetes#142397](https://github.com/kubernetes/kubernetes/pull/142397) |
+| S12 | Server certificates notaio checks (OpenBao listener, API server) | Classical (the `dev/openbao` certificates are ECDSA P-256). OpenBao 2.7 can serve ML-DSA certificates. An attacker needs a quantum computer at connection time, not later, so this is behind key exchange in priority. Whether notaio's TLS stack verifies ML-DSA certificates is still to check. | The platform's PKI; the controller's verifier |
+
+S11 and S12 were not in the survey of section 2. They authenticate notaio to OpenBao and OpenBao
+to notaio, and do not sign anything a consumer verifies.

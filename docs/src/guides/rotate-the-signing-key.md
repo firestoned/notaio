@@ -1,23 +1,32 @@
 # Rotate the signing key
 
-OpenBao transit keeps every version of a key. notaio signs with the version you pin, or the latest
-when none is pinned, and the key id in each bundle names the version (`notaio:v<N>`), so consumers
-can trust old and new versions side by side during a rotation.
+notaio signs with two transit keys, `notaio` (Ed25519) and `notaio-mldsa` (ML-DSA-65), and every
+bundle carries a signature from each
+([ADR-0030](../adr/0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md)). OpenBao transit keeps
+every version of a key. notaio signs with the version you pin, or the latest when none is pinned,
+and the key id in each signature names the version (`notaio:v<N>`, `notaio-mldsa:v<N>`), so
+consumers can trust old and new versions side by side during a rotation. The two keys rotate
+independently, each with its own pin; the steps are the same for both.
 
 ## Pin the version first
 
-Set `NOTAIO_OPENBAO_KEY_VERSION` on the controller to the version it signs with now. Unpinned,
+Set `NOTAIO_OPENBAO_KEY_VERSION` (for `notaio`) or `NOTAIO_OPENBAO_ML_DSA_KEY_VERSION` (for
+`notaio-mldsa`) on the controller to the version it signs with now. Unpinned,
 notaio signs with the latest version, so a rotation would start signing with a key no consumer
 trusts yet. Pinned, it keeps signing with the pinned version, and refuses a signature from any
 other ([ADR-0004](../adr/0004-signing-key-custody.md), amended).
 
 ```sh
 kubectl -n notaio-system set env deployment/notaio NOTAIO_OPENBAO_KEY_VERSION=1
+kubectl -n notaio-system set env deployment/notaio NOTAIO_OPENBAO_ML_DSA_KEY_VERSION=1
 ```
 
 Through GitOps, set it in your patch of `deploy/controller/20-deployment.yaml` instead.
 
 ## Steps
+
+The commands below rotate `notaio`. For `notaio-mldsa`, use that key's name in each `bao` command,
+`notaio-mldsa:v` in the key id, and `NOTAIO_OPENBAO_ML_DSA_KEY_VERSION` for the pin.
 
 1. **Rotate.** OpenBao creates the next version; notaio keeps signing with the pinned one.
 
@@ -33,7 +42,9 @@ Through GitOps, set it in your patch of `deploy/controller/20-deployment.yaml` i
       | jq -r '.data.keys | to_entries | max_by(.key | tonumber) | "notaio:v\(.key) \(.value.public_key)"'
     ```
 
-3. **Move the pin** once every consumer trusts the new version:
+3. **Move the pin** once every consumer trusts the new version. Consumers require a valid
+   signature from each key, so a new ML-DSA-65 version that a consumer does not trust yet makes it
+   refuse the bundle exactly as a new Ed25519 version would:
 
     ```sh
     kubectl -n notaio-system set env deployment/notaio NOTAIO_OPENBAO_KEY_VERSION=2
@@ -67,6 +78,12 @@ At no point does a consumer see a bundle signed by a key it does not trust.
 
 Rotation does not revoke: a bundle signed by the compromised version stays valid until its
 `notAfter`. Rotate, move the pin to the new version, distribute the new key, and remove the
-compromised version from consumers' trusted keys **immediately**, accepting that consumers will refuse bundles until they have the new
-key. Then find out how the signature was obtained: OpenBao's audit log records every
-`transit/sign/notaio` request and the identity behind it.
+compromised version from consumers' trusted keys **immediately**, accepting that consumers will
+refuse bundles until they have the new key. Then find out how the signature was obtained:
+OpenBao's audit log records every `transit/sign/notaio` and `transit/sign/notaio-mldsa` request
+and the identity behind it.
+
+A forger needs both keys: a consumer on the default `Hybrid` refuses a bundle unless both
+signatures verify. Rotate the compromised key all the same. If the ML-DSA-65 key is lost or cannot
+be used at all, rotating does not help; see
+[Move to hybrid, and back](consume-a-bundle.md#move-to-hybrid-and-back).

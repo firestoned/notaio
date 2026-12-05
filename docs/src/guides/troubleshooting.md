@@ -54,10 +54,10 @@ kubectl -n notaio-system logs deploy/notaio | grep -i openbao
 | `cannot reach OpenBao` | The address, the NetworkPolicy egress rule to OpenBao, or TLS: ConfigMap `openbao-ca` must hold the CA that signed OpenBao's certificate. |
 | `OpenBao answered 503` | OpenBao is sealed, usually after a restart. With a Shamir seal, unseal it; with an auto-unseal seal, its log says why it could not (for `static`: the key file missing, or `message authentication failed` for a wrong key). notaio recovers on its own once it is unsealed. See [unsealing](openbao-signer.md#unsealing-after-a-restart). |
 | `OpenBao answered 403`, or `OpenBao refused the token` | The Kubernetes auth role does not match (ServiceAccount `notaio`, namespace `notaio-system`, audience `openbao`), or its policy does not allow `update` on `transit/sign/<key>`. The body says which. |
-| `OpenBao answered 500: ... requested version for signing is higher than the latest key version` | `NOTAIO_OPENBAO_KEY_VERSION` names a version the key does not have yet. An older version below the key's `min_encryption_version` is refused too. |
-| `... but NOTAIO_OPENBAO_KEY_VERSION pins v<N>` | OpenBao signed with another version than the pin. Nothing was published; check the key's configuration in OpenBao. |
+| `OpenBao answered 500: ... requested version for signing is higher than the latest key version` | `NOTAIO_OPENBAO_KEY_VERSION` (or `NOTAIO_OPENBAO_ML_DSA_KEY_VERSION`) names a version the key does not have yet. An older version below the key's `min_encryption_version` is refused too. |
+| `... but NOTAIO_OPENBAO_KEY_VERSION pins v<N>`, or `NOTAIO_OPENBAO_ML_DSA_KEY_VERSION` | OpenBao signed with another version than the pin. Nothing was published; check the key's configuration in OpenBao. |
 | `signer configuration` | Usually the projected token file is missing: check the Deployment's `openbao-token` volume. |
-| `unexpected response from OpenBao` | The key is not ed25519, or a proxy rewrote the answer. |
+| `unexpected response from OpenBao` | A key is not of its expected type (`notaio` must be `ed25519`, `notaio-mldsa` must be `mldsa-65`; a wrong type shows as `transit signature is <N> bytes, not <M>`), or a proxy rewrote the answer. |
 
 ## The pod does not start or is not ready
 
@@ -65,6 +65,10 @@ kubectl -n notaio-system logs deploy/notaio | grep -i openbao
 | --- | --- |
 | Stuck in `ContainerCreating`, `FailedMount` Events | ConfigMap `openbao-ca` is missing in `notaio-system`. |
 | Exits at start: both signers configured | The Deployment has both `NOTAIO_OPENBAO_ADDR` and `NOTAIO_SIGNING_KEY_FILE`; notaio refuses to guess which key signs. |
+| Exits at start: `signer configuration: NOTAIO_OPENBAO_ML_DSA_KEY is required: notaio signs hybrid, Ed25519 and ML-DSA-65, never with an Ed25519 key alone (ADR-0030)` | The OpenBao signer has no ML-DSA-65 key. Since v0.13 the controller refuses an Ed25519 key alone: create `notaio-mldsa` and set the variable ([Set up the OpenBao signer](openbao-signer.md#1-the-key)). |
+| Exits at start: the same message naming `NOTAIO_SIGNING_ML_DSA_KEY_FILE` | The development signer has no ML-DSA-65 seed beside its Ed25519 one: add `mldsa-seed` to the signing Secret (`deploy/signer/development-patch.yaml`). |
+| Exits at start: `NOTAIO_OPENBAO_ML_DSA_KEY names the Ed25519 key` | Both variables name the same transit key; a hybrid needs two. |
+| Running, but `could not probe the TLS key exchange` with `TLS handshake` in its error, and signing or API calls fail | The server (OpenBao before 2.7, or a Kubernetes API server before 1.33) offers no post-quantum key exchange group, and the controller offers only those by default ([ADR-0031](../adr/0031-post-quantum-key-exchange-for-the-controller.md)). Upgrade the server. Until then, set `NOTAIO_TLS_REQUIRE_PQ=false`: the controller falls back to a classical group and logs `TLS key exchange is classical: the server offers no post-quantum group (ADR-0031)` at `warn`. |
 | Exits at start: binding the health and metrics listener | Port 8080 is taken, or `NOTAIO_HTTP_ADDR` is invalid. |
 | Exits at start: `NOTAIO_POD_NAME is required` | The Deployment lost its downward API env; it is the replica's identity in leader election. |
 | Restarts with `stopped leading` in the last log | The leader could not renew its Lease for 10 seconds (the API server was unreachable or slow), or found another holder. It restarts as a follower; one restart is normal after an API server outage. |

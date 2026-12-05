@@ -191,7 +191,7 @@ ConfigMap's annotation.
     with a warning to delete it.
 
 !!! warning "Upgrading to required hybrid signatures (ADR-0030)"
-    From the release after v0.12, notaio signs every bundle with two keys, Ed25519 and ML-DSA-65,
+    From v0.13.0, notaio signs every bundle with two keys, Ed25519 and ML-DSA-65,
     and does not start with an Ed25519 key alone: the controller stops at startup and names
     `NOTAIO_OPENBAO_ML_DSA_KEY`. The bundle crate of that release requires both signatures by
     default. Do this on v0.12, in order, before upgrading anything:
@@ -205,7 +205,9 @@ ConfigMap's annotation.
     3. Upgrade the controller, then move the consumers' pin.
 
     A consumer that moves its pin without the ML-DSA key refuses every bundle
-    (`HybridIncomplete`) and keeps the last one it accepted until that expires.
+    (`HybridIncomplete`) and keeps the last one it accepted until that expires. To step back, see
+    [Move to hybrid, and back](consume-a-bundle.md#move-to-hybrid-and-back): consumers first,
+    then notaio.
 
 !!! warning "A registry audience (ADR-0022)"
     From v0.9.1 a `SandboxAudience` may say `role: registry`, which notaio signs as

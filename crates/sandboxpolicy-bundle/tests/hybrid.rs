@@ -111,6 +111,7 @@ fn verify_options_default_to_hybrid() {
 /// Release N+1 (ADR-0030, decision 7, step 4): a consumer that sets nothing refuses the bundle a
 /// quantum attacker could forge from the Ed25519 public key.
 #[test]
+#[allow(deprecated)] // a one-signature envelope is the point
 fn the_default_refuses_an_ed25519_only_envelope() {
     let env = sign_bundle(&payload(), &ed()).unwrap();
     let err = verify_bundle(&env, &keys(true, true), &VerifyOptions::at(now())).unwrap_err();
@@ -123,6 +124,7 @@ fn the_default_accepts_a_hybrid_envelope() {
 }
 
 #[test]
+#[allow(deprecated)] // a one-signature envelope is the point
 fn any_is_asked_for_by_name() {
     let env = sign_bundle(&payload(), &ed()).unwrap();
     let opts = VerifyOptions::at(now()).with_signatures(SignatureRequirement::Any);
@@ -131,6 +133,7 @@ fn any_is_asked_for_by_name() {
 }
 
 #[test]
+#[allow(deprecated)] // a one-signature envelope is the point
 fn accept_refuses_an_ed25519_only_envelope_by_default() {
     let env = sign_bundle(&payload(), &ed()).unwrap();
     let mut floor = floor::MemoryFloor::default();
@@ -149,6 +152,7 @@ fn accept_refuses_an_ed25519_only_envelope_by_default() {
 }
 
 #[test]
+#[allow(deprecated)] // a one-signature envelope is the point
 fn accept_with_any_takes_an_ed25519_only_envelope() {
     let env = sign_bundle(&payload(), &ed()).unwrap();
     let mut floor = floor::MemoryFloor::default();
@@ -161,6 +165,7 @@ fn accept_with_any_takes_an_ed25519_only_envelope() {
 }
 
 #[test]
+#[allow(deprecated)] // a one-signature envelope is the point
 fn accept_audience_refuses_an_ed25519_only_envelope_by_default() {
     let p = audience_payload();
     let env = sign_audience_bundle(&p, &ed()).unwrap();
@@ -209,12 +214,14 @@ fn an_old_consumer_accepts_a_hybrid_envelope_on_its_ed25519_signature() {
 }
 
 #[test]
+#[allow(deprecated)] // a one-signature envelope is the point
 fn an_ml_dsa_signature_alone_verifies_under_any() {
     let env = sign_bundle(&payload(), &ml()).unwrap();
     verify_bundle(&env, &keys(false, true), &opts(SignatureRequirement::Any)).unwrap();
 }
 
 #[test]
+#[allow(deprecated)] // a one-signature envelope is the point
 fn hybrid_refuses_an_ed25519_only_envelope() {
     let env = sign_bundle(&payload(), &ed()).unwrap();
     let err =
@@ -223,6 +230,7 @@ fn hybrid_refuses_an_ed25519_only_envelope() {
 }
 
 #[test]
+#[allow(deprecated)] // a one-signature envelope is the point
 fn hybrid_refuses_an_ml_dsa_only_envelope() {
     let env = sign_bundle(&payload(), &ml()).unwrap();
     let err =
@@ -407,6 +415,7 @@ fn a_hybrid_audience_envelope_is_accepted_under_hybrid() {
 }
 
 #[test]
+#[allow(deprecated)] // a one-signature envelope is the point
 fn hybrid_refuses_an_ed25519_only_audience_envelope() {
     let env = sign_audience_bundle(&audience_payload(), &ed()).unwrap();
     let err = verify_audience_bundle(&env, &keys(true, true), &opts(SignatureRequirement::Hybrid))

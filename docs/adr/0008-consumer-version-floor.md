@@ -4,7 +4,8 @@
 - **Date:** 2026-10-21
 - **Deciders:** Erick Bourgeois
 - **Amended:** 2026-11-01 (decision 5, `next_floor`); 2026-11-22 (decision 5, the temporary file;
-  decision 6, the example's arguments; decision 7, new)
+  decision 6, the example's arguments; decision 7, new); 2026-12-05 (decision 4, the signature
+  requirement, by ADR-0030)
 - **Related:** [ADR-0002](0002-bundle-contract.md) decision 5 (verification refuses a version below
   the highest accepted); threat model T5.4 (bundle downgrade); ROADMAP M1 ("example verifier for
   mediatore and mediatore-guest, with persisted highest version accepted")
@@ -40,6 +41,12 @@ would bypass the floor.
 4. **Verify, then persist, then accept.** `accept` verifies the envelope, checks the floor,
    writes the new floor durably, and only then returns the payload. If the floor cannot be
    written, the bundle is refused: a consumer never acts on a bundle it could forget.
+
+   *Amended 2026-12-05 by [ADR-0030](0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md):* `accept`, `accept_audience` and
+   `accept_trap_catalogue` take no options and verify under `VerifyOptions::at`, so
+   `SignatureRequirement::Hybrid`: both an Ed25519 and an ML-DSA-65 signature must verify.
+   `accept_with`, `accept_audience_with` and `accept_trap_catalogue_with` take the consumer's
+   `VerifyOptions`, the one way to ask for `Any` by name, as the rollback path.
 5. **The crate provides it.** `sandboxpolicy-bundle` gains a `VersionFloor` trait, an in-memory
    implementation for tests and a file-backed one: one JSON file, written to a temporary file in
    the same directory, synced, then renamed over the old one, so a crash leaves either the old

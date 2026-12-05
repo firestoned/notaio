@@ -14,7 +14,7 @@ change made while that roadmap is open, and after.
 
 | Use | Required | Standard |
 | --- | --- | --- |
-| Signatures (bundles, audience bundles, anything a consumer verifies) | **Hybrid**: Ed25519 **and** ML-DSA-65, both verified, neither alone accepted once the migration completes. SLH-DSA (FIPS 205) is an acceptable alternative to ML-DSA where an ADR says why | FIPS 204 (ML-DSA), RFC 8032 (Ed25519) |
+| Signatures (bundles, audience bundles, anything a consumer verifies) | **Hybrid**: Ed25519 **and** ML-DSA-65, both verified, neither alone accepted by default (`Any` remains, asked for by name only, as the rollback path: ADR-0030, amended 2026-12-05). SLH-DSA (FIPS 205) is an acceptable alternative to ML-DSA where an ADR says why | FIPS 204 (ML-DSA), RFC 8032 (Ed25519) |
 | Key exchange (every TLS connection notaio opens or accepts) | **Hybrid** `X25519MLKEM768`, TLS 1.3 only | FIPS 203 (ML-KEM), draft-ietf-tls-ecdhe-mlkem |
 | Hashes and digests | SHA-256 or stronger (SHA-384, SHA-512, SHA3). Grover halves preimage strength, which leaves SHA-256 at 128 bits | FIPS 180-4, FIPS 202 |
 | Symmetric encryption, if ever added | AES-256-GCM or ChaCha20-Poly1305 (256-bit keys) | |
@@ -39,8 +39,10 @@ to forge a bundle or read a session. Each half has to fall.
    so a verifier can require both halves of a hybrid and refuse a missing one.
    Never infer the algorithm from a length.
 4. **A verifier fails closed on algorithms.** Once hybrid signing is the
-   contract, a bundle that carries only the classical half is refused, not
-   accepted with a warning (`rules/rust-style.md`, fail closed). A downgrade
+   contract, a bundle that carries only the classical half is refused by
+   default, not accepted with a warning. `Any` remains, asked for by name only,
+   as the rollback path (ADR-0030, amended 2026-12-05); never a default, never
+   a fallback taken silently (`rules/rust-style.md`, fail closed). A downgrade
    from hybrid to classical is a downgrade attack, and the conformance kit has
    a vector for it.
 5. **`sandboxpolicy-bundle` stays small.** mediatore-guest links it as root in

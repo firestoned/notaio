@@ -235,6 +235,39 @@
       "related_bugs": [],
       "occurrences": 1,
       "last_seen": "2026-12-05T18:40:00.000Z"
+    },
+    {
+      "id": "bug-016",
+      "timestamp": "2026-12-05T19:20:00.000Z",
+      "error_message": "floor::accept_trap_catalogue has no _with variant: a trap catalogue consumer cannot step back to SignatureRequirement::Any through the floor",
+      "file": "crates/sandboxpolicy-bundle/src/floor.rs",
+      "root_cause": "ADR-0033 added the trap catalogue after ADR-0030 kept Any as the rollback path; accept_with/accept_audience_with were not mirrored, and the conformance kit had no TrapCatalogue kind or downgrade vectors",
+      "fix": "Added accept_trap_catalogue_with(&VerifyOptions); BundleKind::TrapCatalogue with hybrid vectors; tests require every kind to have accepted and HybridIncomplete vectors. When adding a signed artifact, mirror every _with variant and add its kit kind",
+      "tags": [
+        "pqc",
+        "hybrid",
+        "trap-catalogue",
+        "conformance"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-12-05T19:20:00.000Z"
+    },
+    {
+      "id": "bug-017",
+      "timestamp": "2026-12-05T19:20:00.000Z",
+      "error_message": "tls::current() falls back to provider(false), offering classical key exchange, when no provider is installed",
+      "file": "crates/notaio/src/tls.rs",
+      "root_cause": "Fallback written before ADR-0031 made post-quantum key exchange the default; latent because run_controller installs the provider first",
+      "fix": "or_fail_closed falls back to provider(true); tls_tests cover it",
+      "tags": [
+        "pqc",
+        "tls",
+        "fail-closed"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-12-05T19:20:00.000Z"
     }
   ]
 }
