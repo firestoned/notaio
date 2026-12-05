@@ -2,6 +2,34 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-05 13:30] - VEX for 13 OpenSSL findings in the base image
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `.vex/`: one statement each for CVE-2026-35190, CVE-2026-84785, CVE-2026-84786,
+  CVE-2026-88822, CVE-2026-88823, CVE-2026-95691, CVE-2026-95692, CVE-2026-107493,
+  CVE-2026-107494, CVE-2026-107496, CVE-2026-120666, CVE-2026-121482 and CVE-2026-124709, all in
+  the base image's `libssl3t64` (OpenSSL 3.5.9, fixed in 3.5.10).
+- `.vex/.evidence.json`: each rests on `libraries_not_linked`: `libssl.so.3` and
+  `libcrypto.so.3`. `make vex-evidence` holds with 34 statements.
+
+### Why
+The Build workflow on `main` failed at `make image-gate`: Debian published OpenSSL 3.5.10, so ten
+High findings in the base image became fixable. The `distroless/cc-debian13:nonroot` tag still
+resolves to the pinned digest, so there is no rebuilt base to bump to yet. notaio does not load
+OpenSSL: its TLS is rustls with `aws-lc-rs` compiled in (ADR-0031), its signatures are pure Rust,
+and the binary's `DT_NEEDED` has neither library, which CI re-checks on every pull request
+(ADR-0012). The statements stay true after the base is bumped; the findings then disappear on
+their own.
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [ ] Requires cluster rollout (CRDs, profiles or controller)
+- [x] Config or examples change only: the VEX document attested to the image and attached to the
+  release gains 13 statements.
+- [ ] Documentation only
+
 ## [2026-12-05 12:50] - Release prep for v0.13.0
 
 **Author:** Erick Bourgeois
