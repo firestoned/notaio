@@ -17,7 +17,7 @@ RUST_LOG         ?= info
         kind-e2e-install kind-e2e-bundle kind-e2e-rbac kind-e2e-admission kind-e2e-leader kind-e2e-compose kind-e2e-schema-v4 kind-e2e-openbao \
         kind-cert-manager kind-openbao cluster-deploy cluster-undeploy cluster-smoke openbao-e2e \
         docs docs-serve docs-clean docs-linkcheck docs-reference docs-reference-check policy-lint openbao-dev openbao-dev-check \
-        license-check bundle-deps-check conformance conformance-check cargo-auditable release-binary release-version sbom-check grype-install vexctl-install vex-evidence vex-evidence-test vex-assemble image-scan image-gate release-manifest release-manifest-sign release-manifest-test release-binary-assets release-binary-sign release-binary-assets-test set-version set-version-test
+        license-check bundle-deps-check conformance conformance-check cargo-auditable release-binary release-version sbom-check grype-install vexctl-install vex-evidence vex-evidence-test vex-assemble vex-review vex-review-test image-scan image-gate release-manifest release-manifest-sign release-manifest-test release-binary-assets release-binary-sign release-binary-assets-test set-version set-version-test
 
 help: ## Show this help
 	@echo 'Usage: make [target] [VAR=value ...]'
@@ -205,6 +205,8 @@ VEXCTL_SHA256  ?= 51753968975448c521b693e91a52f7e30b7d427da668375218fa64392ffb93
 # The merged VEX document, the scan's SARIF, and the image they are about.
 VEX_OUT ?= notaio.vex.json
 SARIF   ?= grype.sarif
+# A scan of IMAGE with no VEX applied, which vex-review judges the statements against.
+VEX_SCAN ?= grype.review.json
 IMAGE   ?=
 
 grype-install: ## Install Grype GRYPE_VERSION into TOOLS_BIN, checked against GRYPE_SHA256 (linux/amd64)
@@ -233,6 +235,17 @@ vex-evidence-test: ## Tests for the evidence checker: each kind of evidence fail
 vex-assemble: vexctl-install ## Merge .vex/*.json into VEX_OUT, one OpenVEX document
 	@$(TOOLS_BIN)/vexctl merge --id https://github.com/firestoned/notaio/vex --author notaio .vex/*.json > $(VEX_OUT)
 	@echo "$(VEX_OUT): $$(jq '.statements | length' $(VEX_OUT)) statements"
+
+# A statement is a standing claim (`.claude/rules/vex-review.md`): this names the ones no finding
+# matches any more, and the ones covering a finding that now has a fix. Warnings, since a statement
+# may wait on a rebuilt base; VEX_REVIEW_STRICT=1 fails on either.
+vex-review: grype-install ## Compare .vex with a scan of IMAGE that applies no VEX: stale statements, and statements hiding a fix
+	@test -n "$(IMAGE)" || { echo "set IMAGE=<image@digest>"; exit 1; }
+	@$(TOOLS_BIN)/grype "$(IMAGE)" -o json --file $(VEX_SCAN)
+	@python3 scripts/check_vex_review.py $(VEX_SCAN) $(if $(VEX_REVIEW_STRICT),--strict)
+
+vex-review-test: ## Tests for the VEX review: a stale statement and one hiding a fix are named, an unusable scan fails
+	@cd scripts && python3 -m unittest -q test_check_vex_review
 
 image-scan: grype-install ## Scan IMAGE with VEX_OUT applied; every finding to SARIF
 	@test -n "$(IMAGE)" || { echo "set IMAGE=<image@digest>"; exit 1; }

@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-10-29
 - **Deciders:** Erick Bourgeois
+- **Amended:** 2026-12-05 (Decision #6, the review of statements against the current scan)
 - **Related:** ADR-0009 (release images and their supply chain), whose follow-up this is; banlieue
   ADR-0006 (Grype, OpenVEX), whose curated VEX this follows; the threat-model mapping's gap "known
   vulnerabilities in notaio's image"
@@ -39,6 +40,12 @@ say-so is worse.
 5. **No automatic derivation yet.** banlieue derives VEX automatically for two image variants;
    notaio has one image and about twenty statements, so they are written by hand and checked by
    machine. That can change if the count grows.
+6. **A statement is reviewed against what a scan finds now** (added 2026-12-05). Evidence says a
+   statement is true, not that it is needed. `make vex-review` scans each published image with no
+   VEX applied and names the statements no finding matches, which are removed, and the statements
+   covering a finding that has a fix, which wait only for a base image that carries it. The Build
+   workflow shows both as warnings and does not fail on them; the rule and the manual steps are in
+   `.claude/rules/vex-review.md`.
 
 ## Consequences
 

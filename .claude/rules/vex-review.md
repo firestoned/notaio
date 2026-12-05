@@ -10,6 +10,20 @@
 binary. It does not say whether the statement is still **needed**, or whether
 the finding it covers can now be fixed. This rule covers those two questions.
 
+## What CI does, and what it leaves to you
+
+`make vex-review IMAGE=<image@digest>` scans the image with no VEX applied and
+runs `scripts/check_vex_review.py`: it names every statement no finding
+matches (stale) and every statement covering a finding that has a fix. The
+Build workflow runs it on each image it publishes and shows both as warning
+annotations on the run. It warns and does not fail, because a statement may
+wait on a rebuilt base; `VEX_REVIEW_STRICT=1` makes it fail, for a local run
+that must come out clean.
+
+CI cannot tell whether the base has moved, and it runs only when something is
+pushed. The review below is still yours at each trigger: read the warnings of
+the last Build run on `main`, and do step 1.
+
 ## When to run the review
 
 - Release prep (`chore(release)`), before the tag.
@@ -28,6 +42,7 @@ published from `main`, or a local build of the current tree.
 crane digest gcr.io/distroless/cc-debian13:nonroot
 grep -n '^FROM .*@sha256' Dockerfile
 
+# 2 to 4 in one command: make vex-review IMAGE="$IMAGE". By hand:
 # 2. What does a scan find with no VEX applied, and which of it has a fix?
 grype db update
 grype "$IMAGE" -o json > /tmp/notaio-scan.json
@@ -76,7 +91,7 @@ Grype warns and may report nothing. Check `grype db status` says `valid`.
 ## Checklist
 
 - [ ] Base tag digest compared with the `Dockerfile`; bumped if it moved
-- [ ] Scan run with a `valid` database and no VEX applied
+- [ ] `make vex-review` run (or the last Build run's warnings read), database `valid`
 - [ ] No statement left covering a finding whose fix is in a published base
 - [ ] Statements that match nothing removed, with their evidence entries
 - [ ] `make vex-evidence` holds; `make image-gate` passes
