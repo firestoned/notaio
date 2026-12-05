@@ -44,9 +44,10 @@ Things that are refused, and why:
 
 - **More audiences, or write access, than the profile's K5.3 and K5.2 steps allow** (`L005`,
   `L006`). Hardened is K5.3 `R1`, K5.2 `R0`: one audience, read-only. The registry the
-  sandbox's image comes from (`role: registry`, a mirror or a team's private one, with or without a
-  pull credential) is not counted, once the audience definitions are read (ADR-0028; from v0.11.1,
-  v0.11.0 left out only a registry with no credential).
+  sandbox's image comes from (`role: registry`, a mirror or a team's private one) is not counted,
+  once the audience definitions are read, when it has no pull credential or its credential is
+  placed at the gateway (ADR-0028 as amended 2026-12-04). A registry whose credential is placed in
+  the proxy counts: the credential is in the pool VM.
 - **A wildcard audience, or a token longer than the K5.1 ceiling** (`L005`, `L006`). Leave
   `ttlSeconds` out to get the ceiling: 5 minutes at `R0`.
 - **Direct egress the K4.1 step does not allow** (`L007`). Hardened is `R0`: no `egress` entries;

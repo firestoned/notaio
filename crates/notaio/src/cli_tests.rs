@@ -120,3 +120,20 @@ fn tls_require_pq_refuses_anything_else_naming_the_variable() {
         assert!(err.contains(ENV_TLS_REQUIRE_PQ), "{raw}: {err}");
     }
 }
+
+#[test]
+fn an_unset_trap_catalogue_leaves_catalogues_off_and_a_set_one_is_a_short_label() {
+    // ADR-0033, decision 3: opt-in, one name.
+    assert_eq!(trap_catalogue_name(None).unwrap(), None);
+    assert_eq!(trap_catalogue_name(Some(" ")).unwrap(), None);
+    assert_eq!(
+        trap_catalogue_name(Some("deployment")).unwrap(),
+        Some("deployment".to_string())
+    );
+    // `<name>-traps` must itself be a label: 57 is the longest name.
+    assert!(trap_catalogue_name(Some(&"a".repeat(57))).is_ok());
+    for raw in ["Deployment", "-x", "x-", "a/b", "a.b", &"a".repeat(58)] {
+        let err = trap_catalogue_name(Some(raw)).expect_err(raw).to_string();
+        assert!(err.contains(ENV_TRAP_CATALOGUE), "{raw}: {err}");
+    }
+}

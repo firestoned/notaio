@@ -104,6 +104,8 @@ jobs:
             name: Bundle schema v4
           - suite: audience
             name: Audience definitions
+          - suite: traps
+            name: Trap catalogue
           - suite: openbao
             name: OpenBao signer
 

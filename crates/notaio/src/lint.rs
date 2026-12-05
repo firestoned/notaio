@@ -8,7 +8,7 @@
 //!
 //! | Code | Meaning |
 //! | ---- | ------- |
-//! | I001 | An object in the `sandbox.firestoned.io` group is not a valid SandboxProfile, SandboxPolicy, KnobGrant, ExposureCeiling or SandboxAudience |
+//! | I001 | An object in the `sandbox.firestoned.io` group is not a valid SandboxProfile, SandboxPolicy, KnobGrant, ExposureCeiling, SandboxAudience or SandboxTrapCatalogue |
 //! | I002 | The same object (kind, namespace, name) appears more than once in the inputs |
 //! | I003 | A policy references a profile that is neither in the inputs nor built in |
 //! | I004 | A grant references a policy that is not in the inputs |
@@ -34,11 +34,13 @@ use std::path::{Path, PathBuf};
 use jiff::{SignedDuration, Timestamp};
 use sandboxpolicy_api::{
     ExposureCeiling, GrantPhase, KnobGrant, SandboxAudience, SandboxPolicy, SandboxProfile,
+    SandboxTrapCatalogue,
 };
 use sandboxpolicy_core::audience::lint_audience;
 use sandboxpolicy_core::ceilings::Ceilings;
 use sandboxpolicy_core::evaluate::REASON_INCLUDE_NOT_FOUND;
 use sandboxpolicy_core::lint::{lint_classifications, lint_knobs, Finding, Severity, RULES};
+use sandboxpolicy_core::lint_trap_catalogue;
 use sandboxpolicy_core::{builtin, evaluate, AudienceCatalog, EvalInput};
 use serde_json::{json, Value};
 
@@ -49,7 +51,7 @@ const GROUP_PREFIX: &str = "sandbox.firestoned.io/";
 pub const INPUT_RULES: &[(&str, &str)] = &[
     (
         "I001",
-        "An object in the sandbox.firestoned.io group is not a valid SandboxProfile, SandboxPolicy, KnobGrant, ExposureCeiling or SandboxAudience",
+        "An object in the sandbox.firestoned.io group is not a valid SandboxProfile, SandboxPolicy, KnobGrant, ExposureCeiling, SandboxAudience or SandboxTrapCatalogue",
     ),
     (
         "I002",
@@ -368,6 +370,17 @@ pub fn lint_sources_for(
                         "a SandboxAudience needs a namespace: it decides platform or team".into(),
                     ),
                     Ok(a) => audiences.push((source.path.clone(), a)),
+                    Err(e) => report.push("I001", &source.path, &object, "", invalid(e)),
+                },
+                // ADR-0033: every catalogue is checked against the consumer's bounds, wherever it
+                // sits; the controller reads only the one in its own namespace.
+                "SandboxTrapCatalogue" => match serde_json::from_value::<SandboxTrapCatalogue>(doc)
+                {
+                    Ok(c) => {
+                        for f in lint_trap_catalogue(&c.spec.catalogue()) {
+                            report.push_finding(&f, &source.path, &object);
+                        }
+                    }
                     Err(e) => report.push("I001", &source.path, &object, "", invalid(e)),
                 },
                 other => report.push(

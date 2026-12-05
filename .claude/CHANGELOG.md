@@ -2,6 +2,45 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-05 17:30] - Trap catalogue and the K5.3 amendment brought onto release N+1; filelock 4.3.0
+
+**Author:** Erick Bourgeois
+
+### Changed
+- The two entries of 2026-12-05 10:00 and 10:30 below (ADR-0028 amended, ADR-0033) were written
+  against v0.12.1. They are now on the tree where hybrid signatures are required (ADR-0030,
+  release N+1), and ship in v0.13.0.
+- `crates/notaio/src/signer.rs`: `sign_trap_catalogue` uses the signer as it is now, both keys
+  always; the `is_hybrid` it came with is not brought back.
+- `crates/sandboxpolicy-bundle/tests/traps.rs`: every catalogue is signed with Ed25519 and
+  ML-DSA-65 and verified with the defaults. New tests: the defaults refuse a catalogue carrying
+  either half alone, a consumer with the Ed25519 key alone refuses a hybrid catalogue,
+  `accept_trap_catalogue` refuses an Ed25519-only catalogue and leaves the floor untouched, and
+  `Any` accepts one only when asked for by name.
+- ADR-0033 (decision 4), `docs/src/guides/trap-catalogue.md`: the catalogue bundle always carries
+  both signatures and its consumer trusts both keys. There is no `accept_trap_catalogue_with`: no
+  catalogue signed with Ed25519 alone has ever been published, so there is no legacy to accept.
+- `docs/threat-model-mapping.md`: the rows of both changes merged into the pass of 2026-12-04
+  for ADR-0030; the post-quantum row names the catalogue verifier and its floor entry point.
+  Stamp 2026-12-05, ADR-0001 to ADR-0033.
+- `.github/requirements/poetry.txt`: filelock 3.32.2 to 4.3.0, recompiled with the command in the
+  file's header (Python 3.11, linux). Dependabot's own recompile dropped the packages Python 3.11
+  needs, for the third time, and its docs build failed on a hash-checked install.
+- The release prep entry for v0.13.0 below lists what the release now carries.
+
+### Tests
+fmt-check, clippy, `make test`, deny, manifests-check, docs-reference-check, policy-lint,
+bundle-deps-check, conformance-check, air-check and the two VEX checker suites; license-check and
+`make docs`. `pip install --require-hashes` of the recompiled file in `python:3.11-slim`.
+`make kind-e2e-ci E2E_SUITE=all` on a fresh kind cluster: ten suites, `traps` among them.
+
+### Impact
+- [x] Breaking change (CRD schema, bundle schema, public API): none beyond the two entries below
+  and release N+1; a new kind and a new payload type are additions.
+- [x] Requires cluster rollout (CRDs, profiles or controller): the CRDs gain `SandboxTrapCatalogue`.
+- [ ] Config or examples change only
+- [ ] Documentation only
+
 ## [2026-12-05 17:00] - Post-quantum defaults: hybrid conformance suites, `Any` kept, PQ TLS required
 
 **Author:** Erick Bourgeois
@@ -171,6 +210,15 @@ v0.13.0 is release N+1 of ADR-0030 (decision 7, step 4): `SignatureRequirement::
 default of the bundle crate's verifier, and the controller refuses to start with an Ed25519 key
 alone. A minor release because it breaks both sides on purpose.
 
+It also carries (added to the release after this entry was written):
+- `SandboxTrapCatalogue` (ADR-0033): a sixth kind, signed under its own payload type and
+  published as a Secret in notaio's own namespace, opt-in with `NOTAIO_TRAP_CATALOGUE`. The CRDs
+  change, so apply them before the controller.
+- ADR-0028 as amended: a registry whose credential is placed in the proxy counts under K5.3
+  again. A `hardened` or `standard` policy that grants one beside its audience gets `L005` and
+  stops publishing: move the credential to the gateway or add a K5.3 `R2` grant before upgrading.
+- The VEX review (ADR-0012, decision 6) and the 13 OpenSSL statements.
+
 Before upgrading (the install guide has the order):
 - The controller needs the `mldsa-65` transit key and `NOTAIO_OPENBAO_ML_DSA_KEY` (the shipped
   deployment sets it to `notaio-mldsa`), or the ML-DSA seed with the development signer. Without
@@ -183,6 +231,93 @@ Before upgrading (the install guide has the order):
   controller's required configuration. The bundle format and the CRDs are unchanged.
 - [x] Requires cluster rollout (CRDs, profiles or controller): a new controller image, after the
   ML-DSA key is in place.
+- [ ] Config or examples change only
+- [ ] Documentation only
+
+## [2026-12-05 10:30] - SandboxTrapCatalogue, the deployment's trap catalogue signed (ADR-0033)
+
+**Author:** Erick Bourgeois
+
+### Added
+- ADR-0033: a sixth kind, `SandboxTrapCatalogue`, for mediatore's ADR-0080 `bundle` source.
+- `crates/sandboxpolicy-types/src/traps.rs`: `TrapCatalogue` and its parts, mediatore's wire type
+  field for field (snake_case, unknown fields refused), with the consumer's bounds as `faults()`
+  and `validate()`.
+- `crates/sandboxpolicy-api/src/traps.rs`: the CRD (`sbtraps`), `deploy/crds` regenerated.
+- `crates/sandboxpolicy-core/src/traps.rs`: lint `L040` to `L042` and `evaluate_trap_catalogue`
+  (findings name the field and index, never an entry).
+- `crates/sandboxpolicy-bundle/src/traps.rs`: payload type
+  `application/vnd.firestoned.sandboxtrapcatalogue.bundle.v1+json`, schema
+  `sandbox.firestoned.io/trap-catalogue-bundle/v1`, sign and verify (bounds checked at
+  verification, unmodelled members refused); `floor.rs`: `traps/<name>`,
+  `next_trap_catalogue_floor`, `check_trap_catalogue`, `accept_trap_catalogue`.
+- `crates/notaio/src/traps.rs`: the reconciler, publishing the Secret `<name>-traps` (key
+  `traps.dsse.json`) in the controller's own namespace, only under `NOTAIO_TRAP_CATALOGUE`;
+  `BundleSigner::sign_trap_catalogue`; `notaio lint` checks the kind.
+- `deploy/trap-catalogue/notaio-traps.yaml` (opt-in Role), `examples/sandboxtrapcatalogue.yaml`,
+  `docs/src/guides/trap-catalogue.md`.
+
+### Changed
+- `deploy/admission/gitops-only.yaml`: the kind and its status in both policies.
+- `docs/architecture.md`, `ROADMAPS.md`, "the six kinds" across the docs site.
+- `docs/threat-model-mapping.md`: full pass, stamp to ADR-0033. `docs/air/` unchanged: no existing
+  control moved.
+
+### Why
+mediatore's catalogue must be signed, replay-protected and readable by its broker alone, never by a
+tenant or the `view` role (mediatore ADR-0080 decisions 2 and 3).
+
+### Tests
+`tests/traps.rs` (bundle: golden digest, payload types, bounds, floor, hybrid), `traps_tests.rs`
+in types and core, the `notaio lint` test, `cli_tests`. On kind: `e2e_traps` (new suite,
+`make kind-e2e-traps`, in `E2E_SUITES` and the e2e workflow matrix) and `e2e_rbac` (no Secret
+access without the opt-in Role), both passed on the build host with podman.
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [x] Requires cluster rollout (CRDs, profiles or controller)
+- [ ] Config or examples change only
+- [ ] Documentation only
+
+## [2026-12-05 10:00] - A registry credential placed in the proxy counts under K5.3 (ADR-0028 amended)
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `crates/sandboxpolicy-core/src/audience.rs`: `is_pull_only_registry` is `role: registry` and
+  either `credential.backend: none` or `credential.placement: gateway`; a registry whose credential
+  is placed in the proxy is counted by `L005` again.
+- `crates/sandboxpolicy-core/src/lint.rs`: the comments and the `L005` message say which registries
+  are left out.
+- `docs/adr/0028-a-pull-only-registry-is-outside-the-audience-set.md`: amended 2026-12-04
+  (decision 1, consequences, the STRIDE table, an "Amendment of 2026-12-04" section).
+- `docs/architecture.md`, `docs/src/guides/install.md`, `docs/src/guides/write-a-policy.md`: the
+  rule as amended, and what to do before upgrading.
+- `examples/sandboxaudience-registry.yaml`: says why its gateway placement keeps it out of K5.3.
+
+### Why
+v0.11.1 left every registry out of the K5.3 count because its credential is the puller's, not
+the workload's. A credential placed in the proxy is in the pool VM's memory for the claim (the
+`L029` warning), where root on the VM can read it, so the sandbox does hold a token for that
+registry. With every registry uncounted a `hardened` policy could grant any number of them. A
+registry with no credential, or with its credential at the gateway, puts nothing in the VM and
+stays exempt.
+
+### Tests
+`crates/sandboxpolicy-core/tests/evaluate.rs`: a registry at the gateway and a team's at the
+gateway are not counted, a registry and a team's in the proxy are (both failed before the change),
+a registry with no credential is not counted at either placement.
+
+### Threat model
+Full pass over `docs/threat-model-mapping.md`, stamp bumped to 2026-12-04: the K5.3 row names the
+placement and cites `is_pull_only_registry`; no other row changed (the registry row, the team row
+and the CA row still hold as written). `docs/air/` unchanged: no control moved.
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [x] Requires cluster rollout (CRDs, profiles or controller): a policy that grants a proxy-placed
+  registry beside its one audience on `hardened` or `standard` gets `L005` and stops publishing;
+  move the credential to the gateway or add a K5.3 `R2` grant first.
 - [ ] Config or examples change only
 - [ ] Documentation only
 

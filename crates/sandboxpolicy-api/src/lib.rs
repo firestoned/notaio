@@ -11,6 +11,7 @@ mod grant;
 mod policy;
 mod profile;
 mod status;
+mod traps;
 
 pub use audience::{SandboxAudience, SandboxAudienceSpec, SandboxAudienceStatus};
 pub use ceiling::{CeilingAudience, ExposureCeiling, ExposureCeilingSpec};
@@ -21,6 +22,7 @@ pub use policy::{
 };
 pub use profile::{SandboxProfile, SandboxProfileSpec, SandboxProfileStatus};
 pub use status::Condition;
+pub use traps::{SandboxTrapCatalogue, SandboxTrapCatalogueSpec, SandboxTrapCatalogueStatus};
 
 /// API group of every kind in this crate. One constant so a rename is a one-line change.
 pub const GROUP: &str = "sandbox.firestoned.io";

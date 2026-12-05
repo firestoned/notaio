@@ -8,6 +8,7 @@
 mod audience;
 mod knob;
 mod parts;
+mod traps;
 
 pub use audience::{
     AudienceCredential, AudienceDefinition, AudienceRole, AudienceTraps, Backend, ConfigMapKeyRef,
@@ -18,4 +19,9 @@ pub use audience::{
 pub use knob::{KnobId, Role, Step};
 pub use parts::{
     Access, AudienceGrant, Budgets, DataScope, EgressRule, EndpointRule, Lease, ToolRef,
+};
+pub use traps::{
+    CountRange, TrapCatalogue, TrapCounts, TrapFault, TrapFaultKind, TrapGenerator, TrapVariable,
+    CREDENTIAL_COUNT, MAX_CATALOGUE_ENTRIES, MAX_CATALOGUE_SUFFIXES, MAX_CATALOGUE_SUFFIX_BYTES,
+    MAX_TRAP_VARIABLE_BYTES, PORT_COUNT, ROUTE_COUNT,
 };

@@ -13,8 +13,12 @@ pub mod compose;
 pub mod evaluate;
 pub mod lint;
 pub mod registry;
+pub mod traps;
 
 pub use audience::{evaluate_audience, AudienceCatalog, AudienceEvalInput, AudienceEvalOutput};
 pub use compose::{compose, ComposeError, EffectivePolicy, Included};
 pub use evaluate::{evaluate, EvalInput, EvalOutput, GrantResult};
 pub use lint::{Finding, Severity};
+pub use traps::{
+    evaluate_trap_catalogue, lint_trap_catalogue, TrapCatalogueEvalInput, TrapCatalogueEvalOutput,
+};

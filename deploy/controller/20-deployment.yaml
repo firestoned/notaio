@@ -82,6 +82,11 @@ spec:
             # namespace also needs the notaio-bundles Role (deploy/policy-namespace/).
             # - name: NOTAIO_AUDIENCE_PLATFORM_NAMESPACE
             #   value: sandbox-platform
+            # The deployment's trap catalogue (ADR-0033) is off. Name the one SandboxTrapCatalogue
+            # in this namespace to sign and publish it to the Secret <name>-traps; apply
+            # deploy/trap-catalogue/notaio-traps.yaml with the same name.
+            # - name: NOTAIO_TRAP_CATALOGUE
+            #   value: deployment
             # The signer: a non-exportable OpenBao transit key (ADR-0004). notaio logs in with its
             # ServiceAccount (the projected token below) and may only request signatures. Point the
             # address at your OpenBao, and put the CA that signed its certificate in ConfigMap

@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Erick Bourgeois, notaio
 // SPDX-License-Identifier: Apache-2.0
 //! e2e: the controller's deployed RBAC is read plus status writes, Events (ADR-0010) and its own
-//! Lease (ADR-0011), and nothing more.
+//! Lease (ADR-0011), and nothing more: no Secret, the trap catalogue's included, unless its opt-in
+//! Role is applied (ADR-0033, `make kind-e2e-traps`).
 //!
 //! Run with `make kind-e2e-rbac`. CLAUDE.md: "Do not make the controller able to create, edit or
 //! delete policy objects. Its RBAC is read plus status writes by design." This suite asks the API
@@ -148,6 +149,25 @@ async fn controller_has_no_reach_beyond_its_bundles() {
             );
         }
     }
+
+    // Without the opt-in trap catalogue Role (ADR-0033) not even the catalogue's Secret, and no
+    // Secret is created anywhere. `make kind-e2e-traps` removes that Role after its run.
+    for scope in [Some(ns.as_str()), Some(policy_ns.as_str())] {
+        assert!(!may(&client, "create", "", "secrets", None, scope).await);
+    }
+    assert!(!may_named(&client, "get", "", "secrets", "deployment-traps", &ns).await);
+    assert!(!may_named(&client, "patch", "", "secrets", "deployment-traps", &ns).await);
+    assert!(
+        !may(
+            &client,
+            "list",
+            GROUP,
+            "sandboxtrapcatalogues",
+            None,
+            Some(&ns)
+        )
+        .await
+    );
 
     // Bundle writes are per namespace, never cluster wide, and never a delete.
     assert!(!may(&client, "create", "", "configmaps", None, Some("default")).await);

@@ -18,6 +18,7 @@ use jiff::{SignedDuration, Timestamp};
 use kube::CustomResourceExt;
 use sandboxpolicy_api::{
     ExposureCeiling, KnobGrant, SandboxAudience, SandboxPolicy, SandboxProfile,
+    SandboxTrapCatalogue,
 };
 use sandboxpolicy_core::builtin;
 use sandboxpolicy_core::ceilings::Ceilings;
@@ -313,7 +314,7 @@ fn crd_section(crd: &Value) -> String {
 fn crds() -> String {
     let mut out = page(
         "CRD API",
-        "The five kinds in `sandbox.firestoned.io`, field by field, from the schemas `crdgen` writes \
+        "The six kinds in `sandbox.firestoned.io`, field by field, from the schemas `crdgen` writes \
 to `deploy/crds/`. What each kind is for is in [Concepts](../concepts/index.md).",
     );
     for crd in [
@@ -322,6 +323,7 @@ to `deploy/crds/`. What each kind is for is in [Concepts](../concepts/index.md).
         serde_json::to_value(KnobGrant::crd()),
         serde_json::to_value(ExposureCeiling::crd()),
         serde_json::to_value(SandboxAudience::crd()),
+        serde_json::to_value(SandboxTrapCatalogue::crd()),
     ]
     .into_iter()
     .flatten()
@@ -521,6 +523,11 @@ pub fn environment_variables() -> Vec<(&'static str, String, &'static str)> {
             crate::openbao::ENV_DEV_ML_DSA_KEY_ID,
             crate::openbao::DEFAULT_DEV_ML_DSA_KEY_ID.to_string(),
             "The key id of the development ML-DSA-65 key.",
+        ),
+        (
+            cli::ENV_TRAP_CATALOGUE,
+            "unset".to_string(),
+            "The name of the one SandboxTrapCatalogue the controller signs and publishes, read in the controller's own namespace only (ADR-0033). Unset, no catalogue is read. Set, the catalogue is linted (L040 to L042), signed under its own payload type and published to the Secret `<name>-traps`; apply `deploy/trap-catalogue/notaio-traps.yaml` with the same name. A value that is not a label of at most 57 characters stops the controller.",
         ),
         (
             cli::ENV_TLS_REQUIRE_PQ,

@@ -483,7 +483,7 @@ fn rules_table_matches_the_documented_codes() {
             "{code} differs between RULES and the documented table"
         );
     }
-    assert_eq!(sandboxpolicy_core::lint::RULES.len(), 36);
+    assert_eq!(sandboxpolicy_core::lint::RULES.len(), 39);
 }
 
 fn ready_reason(o: &EvalOutput) -> Option<&str> {
@@ -1332,10 +1332,11 @@ fn a_policy_without_warnings_keeps_its_valid_message() {
     assert_eq!(valid.message, "policy passes every lint rule");
 }
 
-// ADR-0028: a registry audience is outside K5.3's audience set, whatever its credential.
+// ADR-0028: a registry audience is outside K5.3's audience set unless its credential would sit in
+// the pool VM (amended 2026-12-04: a credential placed in the proxy counts).
 
 /// A registry audience: `role: registry`, reading the registry API alone (L037), with or without a
-/// credential.
+/// credential, placed in the proxy.
 fn mirror_definition(backend: Backend) -> SandboxAudience {
     let mut d = definition_of("mirror", PLATFORM_NS, "mirror.internal.example:443");
     let def = &mut d.spec.definition;
@@ -1389,26 +1390,63 @@ fn a_pull_only_registry_is_not_counted_against_k53() {
     assert_eq!(names, ["internal-git", "mirror"]);
 }
 
-/// A private registry needs a pull credential. mediatore places it for the image puller alone
-/// (its ADR-0043 and ADR-0063); the workload can neither call the registry nor hold the token.
+/// A private registry needs a pull credential. Placed at the gateway, the pool VM never holds it
+/// (mediatore ADR-0043), so the registry is as far from the sandbox as an anonymous mirror.
 #[test]
-fn a_registry_with_a_credential_is_not_counted_against_k53_either() {
+fn a_registry_whose_credential_is_placed_at_the_gateway_is_not_counted_against_k53() {
     let (po, git) = one_api_audience_and_the_mirror();
-    let o = run_with_audiences(&po, &[git, mirror_definition(Backend::Secret)]);
+    let mut placed = mirror_definition(Backend::Secret);
+    placed.spec.definition.credential.placement = Placement::Gateway;
+    let o = run_with_audiences(&po, &[git, placed]);
     assert!(!has_code(&o, "L005"), "{:?}", o.findings);
     assert!(o.bundle.is_some(), "{:?}", o.findings);
 }
 
-/// A team that builds its sandbox harness in its own private registry defines it in its own
-/// namespace, with its own pull secret (ADR-0020 team audience).
+/// Placed in the proxy, the credential sits in the pool VM's memory (L029), where root on the VM
+/// can read it: the sandbox holds a token for that registry, so it is in the audience set
+/// (ADR-0028, amended 2026-12-04).
 #[test]
-fn a_teams_private_registry_is_not_counted_against_k53() {
+fn a_registry_whose_credential_is_placed_in_the_proxy_counts_against_k53() {
+    let (po, git) = one_api_audience_and_the_mirror();
+    let o = run_with_audiences(&po, &[git, mirror_definition(Backend::Secret)]);
+    assert!(has_code(&o, "L005"), "{:?}", o.findings);
+    assert!(o.bundle.is_none());
+}
+
+/// A team that builds its sandbox harness in its own private registry defines it in its own
+/// namespace, with its own pull secret (ADR-0020 team audience). At the gateway it is not counted.
+#[test]
+fn a_teams_private_registry_at_the_gateway_is_not_counted_against_k53() {
+    let (po, git) = one_api_audience_and_the_mirror();
+    let mut team = mirror_definition(Backend::Secret);
+    team.metadata.namespace = Some("sandboxes".into());
+    team.spec.definition.credential.placement = Placement::Gateway;
+    let o = run_with_audiences(&po, &[git, team]);
+    assert!(!has_code(&o, "L005"), "{:?}", o.findings);
+    assert!(o.bundle.is_some(), "{:?}", o.findings);
+}
+
+/// The same team registry in the proxy: its pull secret in the pool VM (L029 warns), so it counts.
+#[test]
+fn a_teams_private_registry_in_the_proxy_counts_against_k53() {
     let (po, git) = one_api_audience_and_the_mirror();
     let mut team = mirror_definition(Backend::Secret);
     team.metadata.namespace = Some("sandboxes".into());
     let o = run_with_audiences(&po, &[git, team]);
-    assert!(!has_code(&o, "L005"), "{:?}", o.findings);
-    assert!(o.bundle.is_some(), "{:?}", o.findings);
+    assert!(has_code(&o, "L005"), "{:?}", o.findings);
+    assert!(o.bundle.is_none());
+}
+
+/// A registry with no credential places nothing, wherever its placement says: not counted.
+#[test]
+fn a_registry_with_no_credential_is_not_counted_against_k53_at_either_placement() {
+    for placement in [Placement::Proxy, Placement::Gateway] {
+        let (po, git) = one_api_audience_and_the_mirror();
+        let mut mirror = mirror_definition(Backend::None);
+        mirror.spec.definition.credential.placement = placement;
+        let o = run_with_audiences(&po, &[git, mirror]);
+        assert!(!has_code(&o, "L005"), "{placement:?}: {:?}", o.findings);
+    }
 }
 
 #[test]

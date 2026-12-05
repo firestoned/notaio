@@ -1,0 +1,322 @@
+// Copyright (c) 2026 Erick Bourgeois, notaio
+// SPDX-License-Identifier: Apache-2.0
+//! The `SandboxTrapCatalogue` reconcile (ADR-0033): lint the one catalogue named by
+//! `NOTAIO_TRAP_CATALOGUE` in the controller's own namespace, compile it, sign it with the policy
+//! bundles' key and publish it to the Secret `<name>-traps` beside it. Runs only when the name is
+//! configured. Logs versions and reasons, never an entry.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::Duration as StdDuration;
+
+use jiff::Timestamp;
+use k8s_openapi::api::core::v1::Secret;
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
+use k8s_openapi::ByteString;
+use kube::api::{Api, Patch, PatchParams};
+use kube::runtime::controller::Action;
+use kube::{Resource, ResourceExt};
+use notaio::adopt;
+use notaio::cli::TRAP_CATALOGUE_SECRET_SUFFIX;
+use notaio::events;
+use notaio::guard::{self, Evaluated};
+use notaio::refresh;
+use sandboxpolicy_api::{SandboxTrapCatalogue, SandboxTrapCatalogueStatus};
+use sandboxpolicy_core::evaluate::condition;
+use sandboxpolicy_core::{evaluate_trap_catalogue, TrapCatalogueEvalInput};
+use serde_json::json;
+
+use crate::error::Error;
+use crate::reconcile::{
+    record, std_dur, Ctx, ANN_DIGEST, ANN_VERSION, FIELD_MANAGER, NAME_TAKEN_REQUEUE,
+};
+
+/// The key of the envelope in the catalogue's Secret (ADR-0033, decision 6).
+pub const TRAP_CATALOGUE_BUNDLE_KEY: &str = "traps.dsse.json";
+
+/// How long to wait before trying a refused publication again.
+const REFUSED_REQUEUE: StdDuration = StdDuration::from_secs(300);
+
+/// The Secret a catalogue's bundle is published to.
+pub fn trap_catalogue_secret_name(catalogue: &str) -> String {
+    format!("{catalogue}{TRAP_CATALOGUE_SECRET_SUFFIX}")
+}
+
+/// Same status, ignoring the refreshable expiry timestamp.
+fn same_modulo_expiry(a: &SandboxTrapCatalogueStatus, b: &SandboxTrapCatalogueStatus) -> bool {
+    let mut a = a.clone();
+    let mut b = b.clone();
+    a.bundle_not_after = None;
+    b.bundle_not_after = None;
+    a == b
+}
+
+pub async fn reconcile_trap_catalogue(
+    catalogue: Arc<SandboxTrapCatalogue>,
+    ctx: Arc<Ctx>,
+) -> Result<Action, Error> {
+    // A replica that has lost the Lease writes nothing; it is about to exit (ADR-0011).
+    if !ctx.leading() {
+        return Ok(Action::await_change());
+    }
+    let ns = catalogue.namespace().ok_or(Error::NoNamespace)?;
+    let name = catalogue.name_any();
+    let now = Timestamp::now();
+
+    // The version never goes backwards, even if status was lost: the published Secret is a second
+    // source of truth, as for a policy. Its annotations only, never its data.
+    let secrets: Api<Secret> = Api::namespaced(ctx.client.clone(), &ns);
+    let secret_name = trap_catalogue_secret_name(&name);
+    let published = secrets.get_metadata_opt(&secret_name).await?;
+    let name_taken = adopt::is_foreign_object(published.as_ref().map(|p| &p.metadata));
+    let published = published.filter(|_| !name_taken);
+    let ann = |key: &str| {
+        published
+            .as_ref()
+            .and_then(|s| s.metadata.annotations.as_ref())
+            .and_then(|a| a.get(key).cloned())
+    };
+    let secret_version: Option<u64> = ann(ANN_VERSION).and_then(|v| v.parse().ok());
+    let prev = catalogue.status.clone().unwrap_or_default();
+    let (prev_version, prev_digest) = match (prev.bundle_version, secret_version) {
+        (Some(s), Some(c)) if c > s => (Some(c), ann(ANN_DIGEST)),
+        (Some(s), _) => (Some(s), prev.bundle_digest.clone()),
+        (None, Some(c)) => (Some(c), ann(ANN_DIGEST)),
+        (None, None) => (None, None),
+    };
+
+    let out = evaluate_trap_catalogue(&TrapCatalogueEvalInput {
+        now,
+        catalogue: &catalogue,
+        prev_version,
+        prev_digest: prev_digest.as_deref(),
+        prev_conditions: &prev.conditions,
+        bundle_lifetime: ctx.bundle_lifetime,
+    });
+    for f in &out.findings {
+        // The path and message name a field and an index, never an entry (ADR-0033, decision 2).
+        tracing::debug!(catalogue = %name, namespace = %ns, code = f.code, path = %f.path, "{}", f.message);
+    }
+
+    let mut status = out.status.clone();
+    if out.bundle.is_some() {
+        let ready = match &ctx.signer {
+            Some(_) => condition(
+                &prev.conditions,
+                "Ready",
+                true,
+                "Published",
+                "signed trap catalogue bundle published",
+                now,
+                catalogue.metadata.generation,
+            ),
+            None => condition(
+                &prev.conditions,
+                "Ready",
+                false,
+                "NoSigner",
+                "no signing key configured: bundle not published",
+                now,
+                catalogue.metadata.generation,
+            ),
+        };
+        if let Some(c) = status.conditions.iter_mut().find(|c| c.type_ == "Ready") {
+            *c = ready;
+        }
+    }
+
+    let stale = refresh::is_stale(prev.bundle_not_after, ctx.bundle_lifetime, now);
+    let unchanged = same_modulo_expiry(&prev, &status)
+        && !(stale && status.bundle_not_after != prev.bundle_not_after);
+    if unchanged {
+        let wait = refresh::next_check(
+            out.requeue_after,
+            prev.bundle_not_after,
+            ctx.bundle_lifetime,
+            now,
+        );
+        return Ok(Action::requeue(std_dur(wait)));
+    }
+
+    if let (Some(bundle), Some(signer)) = (&out.bundle, &ctx.signer) {
+        if name_taken {
+            tracing::warn!(catalogue = %name, secret = %secret_name, "bundle name taken by a Secret that is not notaio's");
+            refuse(
+                &ctx,
+                &catalogue,
+                &prev,
+                &status,
+                adopt::REASON_NAME_TAKEN,
+                &format!(
+                    "refused to publish: Secret {secret_name} exists and is not notaio's (no {}={} label); rename this object or remove that Secret",
+                    adopt::MANAGED_BY_LABEL,
+                    adopt::MANAGED_BY
+                ),
+                now,
+            )
+            .await?;
+            return Ok(Action::requeue(NAME_TAKEN_REQUEUE));
+        }
+        // The guard's independent checks (ADR-0010, decision 4). A catalogue has no ceiling, no
+        // grants and no groups: only the lifetime and the findings are questions here.
+        let failed_checks = guard::check(
+            &Evaluated {
+                not_after: bundle.meta.not_after,
+                has_ceiling: true,
+                findings: &out.findings,
+                active_grant_expiries: &[],
+                signed_groups: &[],
+                policy_groups: &[],
+            },
+            now,
+        );
+        if !failed_checks.is_empty() {
+            for c in &failed_checks {
+                ctx.counters.fail_open(c);
+            }
+            let msg = format!(
+                "refused to publish: the bundle failed the fail-open checks {}",
+                failed_checks.join(", ")
+            );
+            tracing::error!(catalogue = %name, namespace = %ns, checks = ?failed_checks, "{msg}");
+            refuse(
+                &ctx,
+                &catalogue,
+                &prev,
+                &status,
+                "FailOpenRefused",
+                &msg,
+                now,
+            )
+            .await?;
+            return Ok(Action::requeue(REFUSED_REQUEUE));
+        }
+        if !ctx.leading() {
+            return Ok(Action::await_change());
+        }
+        let envelope = match signer.sign_trap_catalogue(bundle).await {
+            Ok(e) => e,
+            Err(e) => {
+                // Fail closed: the previous bundle is still what the consumer holds.
+                ctx.counters.signing_failures.inc();
+                refuse(
+                    &ctx,
+                    &catalogue,
+                    &prev,
+                    &status,
+                    "SigningFailed",
+                    &e.to_string(),
+                    now,
+                )
+                .await?;
+                return Err(e);
+            }
+        };
+        let annotations = BTreeMap::from([
+            (ANN_VERSION.to_string(), bundle.meta.version.to_string()),
+            (ANN_DIGEST.to_string(), bundle.content_digest.clone()),
+        ]);
+        let labels = BTreeMap::from([(
+            adopt::MANAGED_BY_LABEL.to_string(),
+            adopt::MANAGED_BY.to_string(),
+        )]);
+        let secret = Secret {
+            metadata: ObjectMeta {
+                name: Some(secret_name.clone()),
+                namespace: Some(ns.clone()),
+                labels: Some(labels),
+                annotations: Some(annotations),
+                // Owned by the catalogue: deleting it deletes the bundle.
+                owner_references: catalogue.controller_owner_ref(&()).map(|o| vec![o]),
+                ..Default::default()
+            },
+            type_: Some("Opaque".to_string()),
+            data: Some(BTreeMap::from([(
+                TRAP_CATALOGUE_BUNDLE_KEY.to_string(),
+                ByteString(serde_json::to_vec(&envelope)?),
+            )])),
+            ..Default::default()
+        };
+        secrets
+            .patch(
+                &secret_name,
+                &PatchParams::apply(FIELD_MANAGER).force(),
+                &Patch::Apply(&secret),
+            )
+            .await?;
+        ctx.counters.bundles_published.inc();
+        tracing::info!(
+            catalogue = %name,
+            namespace = %ns,
+            version = bundle.meta.version,
+            "trap catalogue bundle published (ADR-0033)"
+        );
+    }
+
+    Api::<SandboxTrapCatalogue>::namespaced(ctx.client.clone(), &ns)
+        .patch_status(
+            &name,
+            &PatchParams::default(),
+            &Patch::Merge(json!({ "status": status })),
+        )
+        .await?;
+    record(
+        &ctx,
+        &catalogue.object_ref(&()),
+        events::trap_catalogue(&prev, &status),
+    )
+    .await;
+    Ok(Action::requeue(std_dur(out.requeue_after)))
+}
+
+/// Publish nothing: Ready false with `reason`, keeping the previous version and digest.
+async fn refuse(
+    ctx: &Ctx,
+    catalogue: &SandboxTrapCatalogue,
+    prev: &SandboxTrapCatalogueStatus,
+    status: &SandboxTrapCatalogueStatus,
+    reason: &str,
+    message: &str,
+    now: Timestamp,
+) -> Result<(), Error> {
+    let ns = catalogue.namespace().ok_or(Error::NoNamespace)?;
+    let failed = condition(
+        &prev.conditions,
+        "Ready",
+        false,
+        reason,
+        message,
+        now,
+        catalogue.metadata.generation,
+    );
+    let mut conditions = status.conditions.clone();
+    if let Some(c) = conditions.iter_mut().find(|c| c.type_ == "Ready") {
+        *c = failed;
+    }
+    Api::<SandboxTrapCatalogue>::namespaced(ctx.client.clone(), &ns)
+        .patch_status(
+            &catalogue.name_any(),
+            &PatchParams::default(),
+            &Patch::Merge(json!({ "status": { "conditions": conditions } })),
+        )
+        .await?;
+    let before = SandboxTrapCatalogueStatus {
+        conditions: prev.conditions.clone(),
+        ..Default::default()
+    };
+    let after = SandboxTrapCatalogueStatus {
+        conditions,
+        ..Default::default()
+    };
+    record(
+        ctx,
+        &catalogue.object_ref(&()),
+        events::trap_catalogue(&before, &after),
+    )
+    .await;
+    Ok(())
+}
+
+pub fn error_trap_catalogue(obj: Arc<SandboxTrapCatalogue>, err: &Error, ctx: Arc<Ctx>) -> Action {
+    crate::reconcile::error_policy(obj, err, ctx)
+}

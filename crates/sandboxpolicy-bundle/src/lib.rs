@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Erick Bourgeois, notaio
 // SPDX-License-Identifier: Apache-2.0
-//! The signed policy bundle, and the signed audience bundle (ADR-0020): the contract between notaio (producer) and mediatore,
+//! The signed policy bundle, the signed audience bundle (ADR-0020) and the signed trap catalogue
+//! bundle (ADR-0033): the contract between notaio (producer) and mediatore,
 //! mediatore-guest and the gateway (consumers).
 //!
 //! Design rules, see ADR-0002:
@@ -23,6 +24,7 @@ mod error;
 pub mod floor;
 pub mod jcs;
 mod members;
+mod traps;
 mod verify;
 
 pub use audience::{
@@ -42,6 +44,11 @@ pub use dsse::{
 pub use error::BundleError;
 pub use members::{
     BundleAudience, BundleEgress, BundleTool, IncludeRef, Resources, Sources, Subjects,
+};
+pub use traps::{
+    sign_trap_catalogue_bundle, sign_trap_catalogue_bundle_with, trap_catalogue_envelope,
+    trap_catalogue_signing_input, verify_trap_catalogue_bundle, TrapCatalogueBundlePayload,
+    TrapCatalogueContent, TrapCatalogueRef, TRAP_CATALOGUE_PAYLOAD_TYPE, TRAP_CATALOGUE_SCHEMA,
 };
 pub use verify::{
     verify_bundle, SignatureAlgorithm, SignatureRequirement, TrustedKeys, VerifyOptions,

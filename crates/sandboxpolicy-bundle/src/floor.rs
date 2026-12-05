@@ -16,8 +16,9 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    verify_audience_bundle, verify_bundle, AudienceBundlePayload, BundleError, BundleMeta,
-    BundlePayload, Envelope, TrustedKeys, VerifyOptions,
+    verify_audience_bundle, verify_bundle, verify_trap_catalogue_bundle, AudienceBundlePayload,
+    BundleError, BundleMeta, BundlePayload, Envelope, TrapCatalogueBundlePayload, TrustedKeys,
+    VerifyOptions,
 };
 
 /// Schema of the file a [`FileFloor`] writes.
@@ -232,6 +233,18 @@ pub fn next_audience_floor(
     next_floor_for(held, &payload.content.audience.uid, &payload.meta)
 }
 
+/// [`next_floor`] for a trap catalogue bundle (ADR-0033, decision 5): the same rule, on the
+/// catalogue's incarnation. `payload` must come from [`verify_trap_catalogue_bundle`].
+///
+/// # Errors
+/// As [`next_floor`].
+pub fn next_trap_catalogue_floor(
+    held: Option<&FloorEntry>,
+    payload: &TrapCatalogueBundlePayload,
+) -> Result<FloorEntry, BundleError> {
+    next_floor_for(held, &payload.content.catalogue.uid, &payload.meta)
+}
+
 /// The floor rule on an incarnation `uid` and a bundle's `meta`, whatever the bundle kind.
 fn next_floor_for(
     held: Option<&FloorEntry>,
@@ -300,6 +313,19 @@ pub fn check_audience(
 ) -> Result<(), BundleError> {
     let audience = &payload.content.audience;
     check_subject(&audience.namespace, &audience.name, namespace, name)
+}
+
+/// [`check_policy`] for a trap catalogue bundle.
+///
+/// # Errors
+/// `BundleError::WrongSubject` on a mismatch.
+pub fn check_trap_catalogue(
+    payload: &TrapCatalogueBundlePayload,
+    namespace: &str,
+    name: &str,
+) -> Result<(), BundleError> {
+    let catalogue = &payload.content.catalogue;
+    check_subject(&catalogue.namespace, &catalogue.name, namespace, name)
 }
 
 fn check_subject(
@@ -406,5 +432,39 @@ pub fn accept_audience_with(
     let name = audience_floor_name(&audience.name);
     let next = next_audience_floor(floor.get(&audience.namespace, &name).as_ref(), &payload)?;
     floor.set(&audience.namespace, &name, next)?;
+    Ok(payload)
+}
+
+/// The floor name of a trap catalogue (ADR-0033, decision 5). A Kubernetes name never holds `/`,
+/// so a catalogue's entry can never be a policy's, and the prefix is not an audience's.
+pub fn trap_catalogue_floor_name(name: &str) -> String {
+    format!("{TRAP_CATALOGUE_FLOOR_PREFIX}{name}")
+}
+
+/// Prefix of a trap catalogue's name in a floor (see [`trap_catalogue_floor_name`]).
+const TRAP_CATALOGUE_FLOOR_PREFIX: &str = "traps/";
+
+/// [`accept`] for a trap catalogue bundle: verifies `env`, checks that it is the bundle of
+/// catalogue `namespace`/`name` ([`check_trap_catalogue`]), checks it against the catalogue's
+/// floor ([`trap_catalogue_floor_name`]), records the new floor durably, and only then returns the
+/// payload.
+///
+/// # Errors
+/// As [`accept`], with [`verify_trap_catalogue_bundle`] in place of [`verify_bundle`].
+pub fn accept_trap_catalogue(
+    env: &Envelope,
+    keys: &TrustedKeys,
+    now: Timestamp,
+    namespace: &str,
+    name: &str,
+    floor: &mut dyn VersionFloor,
+) -> Result<TrapCatalogueBundlePayload, BundleError> {
+    let payload = verify_trap_catalogue_bundle(env, keys, &VerifyOptions::at(now))?;
+    check_trap_catalogue(&payload, namespace, name)?;
+    let catalogue = &payload.content.catalogue;
+    let name = trap_catalogue_floor_name(&catalogue.name);
+    let next =
+        next_trap_catalogue_floor(floor.get(&catalogue.namespace, &name).as_ref(), &payload)?;
+    floor.set(&catalogue.namespace, &name, next)?;
     Ok(payload)
 }

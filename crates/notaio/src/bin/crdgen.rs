@@ -11,6 +11,7 @@
 use kube::CustomResourceExt;
 use sandboxpolicy_api::{
     ExposureCeiling, KnobGrant, SandboxAudience, SandboxPolicy, SandboxProfile,
+    SandboxTrapCatalogue,
 };
 use sandboxpolicy_core::builtin;
 
@@ -74,6 +75,7 @@ fn main() {
             emit_crd(&KnobGrant::crd());
             emit_crd(&ExposureCeiling::crd());
             emit_crd(&SandboxAudience::crd());
+            emit_crd(&SandboxTrapCatalogue::crd());
         }
         Some("profiles") => {
             for (name, spec) in builtin::all() {

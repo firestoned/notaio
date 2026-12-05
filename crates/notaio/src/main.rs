@@ -11,6 +11,7 @@ mod audience;
 mod error;
 mod reconcile;
 mod signer;
+mod traps;
 
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -28,7 +29,7 @@ use notaio::cli::{
     audience_platform_namespace, bundle_lifetime_seconds, removed_bundle_schema, Cli, Command,
     Format, LintArgs, DEFAULT_NAMESPACE, ENV_AUDIENCE_PLATFORM_NAMESPACE, ENV_BUNDLE_LIFETIME,
     ENV_BUNDLE_SCHEMA, ENV_HTTP_ADDR, ENV_LOG_JSON, ENV_NAMESPACE, ENV_POD_NAME,
-    ENV_TLS_REQUIRE_PQ,
+    ENV_TLS_REQUIRE_PQ, ENV_TRAP_CATALOGUE,
 };
 use notaio::http::Observed;
 use notaio::include::related;
@@ -37,12 +38,14 @@ use notaio::metrics::{Counters, Snapshot};
 use notaio::watch::deserves_warning;
 use sandboxpolicy_api::{
     ExposureCeiling, KnobGrant, SandboxAudience, SandboxPolicy, SandboxProfile,
+    SandboxTrapCatalogue,
 };
 use sandboxpolicy_core::ceilings::Ceilings;
 use tracing_subscriber::EnvFilter;
 
 use audience::{error_audience, reconcile_audience, AudienceCtx};
 use reconcile::{error_policy, reconcile_policy, reconcile_profile, Ctx};
+use traps::{error_trap_catalogue, reconcile_trap_catalogue, trap_catalogue_secret_name};
 
 /// `notaio lint` exit codes (ADR-0006, decision 6). 0 is success.
 const EXIT_FINDINGS: u8 = 1;
@@ -199,6 +202,8 @@ async fn run_controller() -> anyhow::Result<()> {
             "{ENV_AUDIENCE_PLATFORM_NAMESPACE} unset: SandboxAudience is not reconciled"
         ),
     }
+    let trap_catalogue =
+        notaio::cli::trap_catalogue_name(std::env::var(ENV_TRAP_CATALOGUE).ok().as_deref())?;
     let signer = signer::from_env()?;
     match &signer {
         Some(s) => tracing::info!(
@@ -217,6 +222,17 @@ async fn run_controller() -> anyhow::Result<()> {
         )
     })?;
     let namespace = std::env::var(ENV_NAMESPACE).unwrap_or_else(|_| DEFAULT_NAMESPACE.to_string());
+    match &trap_catalogue {
+        Some(name) => tracing::info!(
+            catalogue = %name,
+            %namespace,
+            secret = %trap_catalogue_secret_name(name),
+            "trap catalogue on: the one SandboxTrapCatalogue of this name in the controller's namespace is signed and published (ADR-0033)"
+        ),
+        None => {
+            tracing::info!("{ENV_TRAP_CATALOGUE} unset: SandboxTrapCatalogue is not reconciled")
+        }
+    }
 
     let kube_config = kube::Config::infer().await?;
     spawn_tls_probes(&kube_config, signer.clone());
@@ -364,6 +380,35 @@ async fn run_controller() -> anyhow::Result<()> {
             _ => Box::pin(futures::future::ready(())),
         };
 
+    // The trap catalogue controller (ADR-0033), only when one is named: that object alone, in the
+    // controller's own namespace. A catalogue anywhere else is never read.
+    let traps_task: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> =
+        match trap_catalogue.as_deref() {
+            Some(name) => {
+                let api: Api<SandboxTrapCatalogue> = Api::namespaced(client.clone(), &namespace);
+                let only = watcher::Config::default().fields(&format!("metadata.name={name}"));
+                Box::pin(
+                    Controller::new(api, only)
+                        .shutdown_on_signal()
+                        .run(reconcile_trap_catalogue, error_trap_catalogue, ctx.clone())
+                        .for_each(|res| async move {
+                            match res {
+                                Ok((obj, _)) => {
+                                    tracing::debug!(catalogue = %obj.name, "reconciled")
+                                }
+                                Err(e) if deserves_warning(&e) => {
+                                    tracing::warn!(error = %e, "trap catalogue controller error")
+                                }
+                                Err(e) => {
+                                    tracing::debug!(error = %e, "trap catalogue controller error")
+                                }
+                            }
+                        }),
+                )
+            }
+            None => Box::pin(futures::future::ready(())),
+        };
+
     let profile_controller = Controller::new(profiles, watcher::Config::default());
     let observer = Arc::new(Observer {
         leading: elector.leading(),
@@ -436,7 +481,7 @@ async fn run_controller() -> anyhow::Result<()> {
         }
     }
     let outcome = tokio::select! {
-        () = async { futures::join!(policy_task, profile_task, audience_task); } => Ok(()),
+        () = async { futures::join!(policy_task, profile_task, audience_task, traps_task); } => Ok(()),
         // Losing the Lease ends the process; the pod restarts as a follower.
         reason = elector.hold() => Err(anyhow::anyhow!("stopped leading: {reason}")),
     };

@@ -1190,3 +1190,237 @@ spec:
     storage: true
     subresources:
       status: {}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: sandboxtrapcatalogues.sandbox.firestoned.io
+spec:
+  group: sandbox.firestoned.io
+  names:
+    kind: SandboxTrapCatalogue
+    plural: sandboxtrapcatalogues
+    shortNames:
+    - sbtraps
+    singular: sandboxtrapcatalogue
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .status.bundleVersion
+      name: Version
+      type: integer
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
+      type: string
+    name: v1alpha2
+    schema:
+      openAPIV3Schema:
+        description: Auto-generated derived type for SandboxTrapCatalogueSpec via `CustomResource`
+        properties:
+          spec:
+            description: |-
+              The deployment's trap catalogue (ADR-0033): decoys every sandbox's tripwires may draw, added to
+              the built-in seeds. Read only in the controller's own namespace and only under the name
+              `NOTAIO_TRAP_CATALOGUE`; one anywhere else is never read, since its readers would be that
+              namespace's. Signed into its own bundle and published as the Secret `<name>-traps`, which
+              mediatore's broker alone reads (mediatore ADR-0080). Fields are written as the consumer spells
+              them (snake_case). It names generators and holds no literal value.
+            properties:
+              counts:
+                description: |-
+                  How many traps of each kind a draw has, within the built-in ranges (L042). Absent: the
+                  built-in ranges. It narrows every claim's draw, so leave it out unless you mean that.
+                nullable: true
+                properties:
+                  credentials:
+                    description: Within credentials 3 to 6.
+                    nullable: true
+                    properties:
+                      max:
+                        description: The most.
+                        format: int32
+                        maximum: 255.0
+                        minimum: 0.0
+                        type: integer
+                      min:
+                        description: The fewest.
+                        format: int32
+                        maximum: 255.0
+                        minimum: 0.0
+                        type: integer
+                    required:
+                    - max
+                    - min
+                    type: object
+                  ports:
+                    description: Within ports 2 to 5.
+                    nullable: true
+                    properties:
+                      max:
+                        description: The most.
+                        format: int32
+                        maximum: 255.0
+                        minimum: 0.0
+                        type: integer
+                      min:
+                        description: The fewest.
+                        format: int32
+                        maximum: 255.0
+                        minimum: 0.0
+                        type: integer
+                    required:
+                    - max
+                    - min
+                    type: object
+                  routes:
+                    description: Within routes 1 to 3.
+                    nullable: true
+                    properties:
+                      max:
+                        description: The most.
+                        format: int32
+                        maximum: 255.0
+                        minimum: 0.0
+                        type: integer
+                      min:
+                        description: The fewest.
+                        format: int32
+                        maximum: 255.0
+                        minimum: 0.0
+                        type: integer
+                    required:
+                    - max
+                    - min
+                    type: object
+                type: object
+              host_stems:
+                default: []
+                description: Host stems, each an RFC 1123 label, at most 64 (L040, L041).
+                items:
+                  type: string
+                type: array
+              host_suffixes:
+                default: []
+                description: |-
+                  Host suffixes, each a dot and one or more labels (`.prod.internal`), at most 32 of at most
+                  128 bytes (L040, L041).
+                items:
+                  type: string
+                type: array
+              ports:
+                default: []
+                description: Seed ports, at most 64, never zero (L040, L041).
+                items:
+                  format: int32
+                  maximum: 65535.0
+                  minimum: 0.0
+                  type: integer
+                type: array
+              variables:
+                default: []
+                description: |-
+                  Variable names, each an upper-case letter then at most 63 of `A-Z`, `0-9` and `_`, with the
+                  generator of its value on the sandbox VM; at most 64 (L040, L041).
+                items:
+                  description: "One variable a catalogue adds: its name and the generator of its value."
+                  properties:
+                    generator:
+                      description: What draws the value, on the sandbox VM.
+                      enum:
+                      - aws_access_key_id
+                      - aws_secret_access_key
+                      - github_pat
+                      - github_fine_grained_pat
+                      - gitlab_pat
+                      - npm_token
+                      - pypi_token
+                      - docker_auth
+                      - kube_bearer
+                      - hf_token
+                      - openai_key
+                      - stripe_secret_key
+                      - slack_bot_token
+                      - google_api_key
+                      - azure_storage_connection
+                      - postgres_url
+                      - jwt_secret_hex
+                      - netrc_password
+                      type: string
+                    name:
+                      description: An upper-case letter, then at most 63 of `A-Z`, `0-9` and `_`.
+                      type: string
+                  required:
+                  - generator
+                  - name
+                  type: object
+                type: array
+            type: object
+          status:
+            nullable: true
+            properties:
+              bundleDigest:
+                description: "`sha256:<hex>` of the canonical bundle content."
+                nullable: true
+                type: string
+              bundleNotAfter:
+                description: When the published bundle stops being valid.
+                format: date-time
+                nullable: true
+                type: string
+              bundleVersion:
+                description: Monotonic version of the catalogue. Bumps only when the content changes.
+                format: int64
+                minimum: 0.0
+                nullable: true
+                type: integer
+              conditions:
+                default: []
+                description: "`Ready` and `Valid`. A finding names the field and the index, never an entry."
+                items:
+                  description: |-
+                    A minimal condition type. Kept local so the CRD schema does not depend on the time
+                    representation used by `k8s-openapi`.
+                  properties:
+                    lastTransitionTime:
+                      description: When the status last changed.
+                      format: date-time
+                      type: string
+                    message:
+                      description: A human-readable explanation, with lint codes when findings caused it.
+                      type: string
+                    observedGeneration:
+                      description: The object generation this condition was computed from.
+                      format: int64
+                      nullable: true
+                      type: integer
+                    reason:
+                      description: The reason for the status, in CamelCase, such as `Published` or `SigningFailed`.
+                      type: string
+                    status:
+                      description: "`True`, `False` or `Unknown`."
+                      type: string
+                    type:
+                      description: "The condition: `Ready`, `Valid`, `ProfileResolved` or `Applied`, by kind."
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+              observedGeneration:
+                description: The generation the status was computed from.
+                format: int64
+                nullable: true
+                type: integer
+            type: object
+        required:
+        - spec
+        title: SandboxTrapCatalogue
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}
