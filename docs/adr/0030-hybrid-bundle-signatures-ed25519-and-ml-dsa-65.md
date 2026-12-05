@@ -94,6 +94,29 @@ seed, and refuses it beside OpenBao. OpenBao 2.7.1 was checked at its source
 FIPS 204 encoding, all of which `ml-dsa` checks; `e2e_openbao` proves it end to end. Steps 2 to 4
 are operators', consumers' and release N+1's.
 
+Release N+1 built 2026-12-04 (decision 7, step 4), with these choices made at implementation:
+
+- **`Hybrid` is the default of the type and of every entry point**: `SignatureRequirement`'s
+  `Default`, `VerifyOptions::at`, and so `floor::accept` and `floor::accept_audience`, which take
+  no options. A consumer that changes nothing requires both halves.
+- **`Any` stays, asked for by name**: `VerifyOptions::with_signatures`, and `floor::accept_with`
+  and `floor::accept_audience_with`, which take the consumer's options. It is the downgrade a
+  consumer takes on purpose while its signer is not hybrid yet, never a default.
+- **The policy and audience conformance suites are unchanged**, signed with one Ed25519 key, and
+  `conformance::run` and `run_audience` verify them under `Any`: they exercise everything but the
+  signature requirement, and re-signing them would change the key format every consumer's runner
+  reads. The hybrid suite is where a consumer proves it requires both halves.
+- **The signer cannot be built with one key.** `TransitConfig::ml_dsa` and the development
+  signer's ML-DSA key are no longer optional, so there is no value of the signer types that signs
+  Ed25519 alone; `choose_signer` refuses OpenBao without `NOTAIO_OPENBAO_ML_DSA_KEY` and a
+  development seed without `NOTAIO_SIGNING_ML_DSA_KEY_FILE`, naming the variable, and the
+  controller stops at startup. The ML-DSA transit key has no default name: a controller upgraded
+  without one must say so at startup, not fail every signature later.
+- **The shipped deployment names the ML-DSA key** (`notaio-mldsa`), and the development patch
+  already carried both seeds.
+
+It merges after step 3: a consumer that moves its pin without the ML-DSA key refuses every bundle.
+
 The CALM step is deferred: notaio has no CALM model yet, so `docs/architecture.md` takes the change
 (ADD rule, step 2).
 
@@ -106,7 +129,7 @@ The CALM step is deferred: notaio has no CALM model yet, so `docs/architecture.m
 | Stripping the ML-DSA signature (a downgrade) | T | Refused under `Hybrid` (decision 5); before step 3 a consumer accepts Ed25519 alone, as it does today |
 | A signature checked with the wrong algorithm | T | The algorithm comes from the trusted key, never from the signature (decision 4) |
 | A second key stolen from the cluster | E | It lives in OpenBao transit, non-exportable, sign-only (decision 3, ADR-0004) |
-| An upgrade refuses every bundle | D | Old consumers accept the hybrid envelope; `Hybrid` is opt-in until N+1 (decision 7) |
+| An upgrade refuses every bundle | D | Old consumers accept the hybrid envelope; `Hybrid` is opt-in until N+1 (decision 7). At N+1 the controller names the missing key at startup instead of failing signatures, and the upgrade order is in the install guide |
 
 ## Consequences
 

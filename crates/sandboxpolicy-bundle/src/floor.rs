@@ -335,7 +335,23 @@ pub fn accept(
     name: &str,
     floor: &mut dyn VersionFloor,
 ) -> Result<BundlePayload, BundleError> {
-    let payload = verify_bundle(env, keys, &VerifyOptions::at(now))?;
+    accept_with(env, keys, &VerifyOptions::at(now), namespace, name, floor)
+}
+
+/// [`accept`] under the consumer's own [`VerifyOptions`]: a lower lifetime bound, a minimum
+/// version, or, for a signer that is not hybrid yet, `SignatureRequirement::Any` (ADR-0030).
+///
+/// # Errors
+/// As [`accept`].
+pub fn accept_with(
+    env: &Envelope,
+    keys: &TrustedKeys,
+    opts: &VerifyOptions,
+    namespace: &str,
+    name: &str,
+    floor: &mut dyn VersionFloor,
+) -> Result<BundlePayload, BundleError> {
+    let payload = verify_bundle(env, keys, opts)?;
     check_policy(&payload, namespace, name)?;
     let policy = &payload.content.policy;
     let next = next_floor(
@@ -369,7 +385,22 @@ pub fn accept_audience(
     name: &str,
     floor: &mut dyn VersionFloor,
 ) -> Result<AudienceBundlePayload, BundleError> {
-    let payload = verify_audience_bundle(env, keys, &VerifyOptions::at(now))?;
+    accept_audience_with(env, keys, &VerifyOptions::at(now), namespace, name, floor)
+}
+
+/// [`accept_audience`] under the consumer's own [`VerifyOptions`], as [`accept_with`].
+///
+/// # Errors
+/// As [`accept_audience`].
+pub fn accept_audience_with(
+    env: &Envelope,
+    keys: &TrustedKeys,
+    opts: &VerifyOptions,
+    namespace: &str,
+    name: &str,
+    floor: &mut dyn VersionFloor,
+) -> Result<AudienceBundlePayload, BundleError> {
+    let payload = verify_audience_bundle(env, keys, opts)?;
     check_audience(&payload, namespace, name)?;
     let audience = &payload.content.audience;
     let name = audience_floor_name(&audience.name);

@@ -184,6 +184,22 @@
       "related_bugs": [],
       "occurrences": 1,
       "last_seen": "2026-12-04T14:30:00.000Z"
+    },
+    {
+      "id": "bug-013",
+      "timestamp": "2026-12-04T20:39:48.250Z",
+      "error_message": "Significant refactor of reference.rs",
+      "file": "crates/notaio/src/reference.rs",
+      "root_cause": "3 lines replaced/restructured",
+      "fix": "Rewrote 3→6 lines (3 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "rs"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-12-04T20:39:48.250Z"
     }
   ]
 }

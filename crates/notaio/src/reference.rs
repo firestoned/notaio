@@ -505,17 +505,17 @@ pub fn environment_variables() -> Vec<(&'static str, String, &'static str)> {
         (
             crate::openbao::ENV_ML_DSA_KEY,
             "unset".to_string(),
-            "The OpenBao transit key of type `mldsa-65` that signs the second half of a hybrid (ADR-0030). Set, every bundle carries an Ed25519 and an ML-DSA-65 signature, and nothing is published if either fails. Unset, Ed25519 alone. Must not name the Ed25519 key; needs OpenBao 2.7 or later.",
+            "Required with the OpenBao signer: the transit key of type `mldsa-65` that signs the second half of the hybrid (ADR-0030). Every bundle carries an Ed25519 and an ML-DSA-65 signature, and nothing is published if either fails. Unset, the controller does not start: it never signs with an Ed25519 key alone. Must not name the Ed25519 key; needs OpenBao 2.7 or later.",
         ),
         (
             crate::openbao::ENV_ML_DSA_KEY_VERSION,
             "unset (latest)".to_string(),
-            "Pins the ML-DSA key's version, as `NOTAIO_OPENBAO_KEY_VERSION` pins the Ed25519 one, so a rotation is staged at every consumer first. Requires `NOTAIO_OPENBAO_ML_DSA_KEY`.",
+            "Pins the ML-DSA key's version, as `NOTAIO_OPENBAO_KEY_VERSION` pins the Ed25519 one, so a rotation is staged at every consumer first.",
         ),
         (
             crate::openbao::ENV_DEV_ML_DSA_KEY_FILE,
             "unset".to_string(),
-            "Development only, with `NOTAIO_SIGNING_KEY_FILE`: a file holding a base64 32-byte ML-DSA-65 seed, so the development signer signs hybrid (ADR-0030). Refused without the development signer or beside OpenBao.",
+            "Development only, required with `NOTAIO_SIGNING_KEY_FILE`: a file holding a base64 32-byte ML-DSA-65 seed, the second half of the development signer's hybrid (ADR-0030). Without it the development signer is refused; it is also refused without the development signer or beside OpenBao.",
         ),
         (
             crate::openbao::ENV_DEV_ML_DSA_KEY_ID,
@@ -575,7 +575,7 @@ pub fn environment_variables() -> Vec<(&'static str, String, &'static str)> {
         (
             openbao::ENV_DEV_KEY_FILE,
             "unset".to_string(),
-            "A development seed. Selects the development signer; never in production. Refused together with the OpenBao address.",
+            "A development seed. Selects the development signer; never in production. Needs `NOTAIO_SIGNING_ML_DSA_KEY_FILE` beside it (ADR-0030). Refused together with the OpenBao address.",
         ),
         (
             openbao::ENV_DEV_KEY_ID,
@@ -667,9 +667,12 @@ A consumer ignores a top-level payload field it does not know, such as `caSha256
         "\n## Hybrid signatures\n\nIn `hybrid-vectors.json`, through `conformance::hybrid_suite` and \
 `run_hybrid` ([ADR-0030](../adr/0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md)). A file of \
 its own, so the suites above are unchanged by it. Each vector names the keys the consumer trusts, \
-from {}, each with its algorithm, and the requirement it verifies under: `any` (one valid \
-signature, every consumer before ADR-0030) or `hybrid` (a valid Ed25519 **and** ML-DSA-65 \
-signature). No floor is involved.\n",
+from {}, each with its algorithm, and the requirement it verifies under: `hybrid` (a valid \
+Ed25519 **and** ML-DSA-65 signature, the verifier's default) or `any` (one valid signature, what \
+every consumer did before ADR-0030, now asked for by name). No floor is involved.\n\nThe policy and \
+audience suites above are signed with one Ed25519 key and exercise everything but this \
+requirement, so a runner verifies them under `any`, as `conformance::run` and `run_audience` do. \
+This suite is where a consumer proves it requires both halves.\n",
         hybrid
             .keys
             .iter()

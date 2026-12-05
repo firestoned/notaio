@@ -59,7 +59,8 @@ Running it in a policy repository, its exit and input codes, and the GitHub Acti
 including one with GitOps-only admission, where the other suites cannot create their fixtures:
 
 ```sh
-make cluster-smoke CLUSTER_KUBECONFIG=<kubeconfig> OPENBAO_PUBLIC_KEY="notaio:v<N> <base64>"
+make cluster-smoke CLUSTER_KUBECONFIG=<kubeconfig> OPENBAO_PUBLIC_KEY="notaio:v<N> <base64>" \
+    OPENBAO_ML_DSA_PUBLIC_KEY="notaio-mldsa:v<N> <base64>"
 ```
 
 It checks that the controller is fully rolled out and leads exactly once, that every replica is
@@ -126,7 +127,8 @@ The consumer loop, with `sandboxpolicy_bundle::floor`, is in
 
 ```sh
 cargo run -p sandboxpolicy-bundle --example verify_and_record -- \
-    bundle.dsse.json <key-id> <public-key-base64> floor.json <namespace> <policy>
+    bundle.dsse.json <key-id> <public-key-base64> <ml-dsa-key-id> <ml-dsa-public-key-base64> \
+    floor.json <namespace> <policy>
 ```
 
 ## Verifying a release

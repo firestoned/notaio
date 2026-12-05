@@ -1,7 +1,7 @@
 # anatomy.md
 
-> Auto-maintained by OpenWolf. Last scanned: 2026-12-04T13:55:24.822Z
-> Files: 117 tracked | Anatomy hits: 0 | Misses: 0
+> Auto-maintained by OpenWolf. Last scanned: 2026-12-04T20:51:42.588Z
+> Files: 119 tracked | Anatomy hits: 0 | Misses: 0
 
 > Project structure index. Auto-maintained by OpenWolf hooks and daemon.
 > Run `openwolf scan` to generate, or wait for the first Claude Code session.
@@ -21,7 +21,7 @@
 
 ## .claude/
 
-- `CHANGELOG.md` — Changelog (~32405 tok)
+- `CHANGELOG.md` — Changelog (~44439 tok)
 
 ## .claude/rules/
 
@@ -55,6 +55,7 @@
 - `audience.rs` — The `SandboxAudience` reconcile (ADR-0020): lint the definition against every other audience, (~2857 tok)
 - `lint.rs` — `notaio lint`: the controller's checks, run on files, for pull requests (ADR-0006). (~6799 tok)
 - `main.rs` — Notaio: validates SandboxProfile, SandboxPolicy and KnobGrant objects, compiles each (~5611 tok)
+- `reference.rs` — The generated reference pages under `docs/src/reference/`. (~8041 tok)
 - `refresh_tests.rs` — SPDX-License-Identifier: Apache-2.0 (~866 tok)
 - `refresh.rs` — When a published bundle is re-signed. A bundle is refreshed once half its lifetime is left (~506 tok)
 - `signer.rs` — The key that signs bundles (ADR-0004). Unsigned bundles are never published: with no signer the (~2071 tok)
@@ -89,6 +90,10 @@
 ## crates/sandboxpolicy-bundle/
 
 - `Cargo.toml` — Rust package manifest (~151 tok)
+
+## crates/sandboxpolicy-bundle/examples/
+
+- `verify_and_record.rs` — The consumer loop (ADR-0008): verify a bundle, check it against the persisted version floor, (~1197 tok)
 
 ## crates/sandboxpolicy-bundle/src/
 

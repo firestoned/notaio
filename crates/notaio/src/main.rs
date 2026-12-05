@@ -196,7 +196,6 @@ async fn run_controller() -> anyhow::Result<()> {
     match &signer {
         Some(s) => tracing::info!(
             signer = %s.describe(),
-            hybrid = s.is_hybrid(),
             "signing bundles"
         ),
         None => tracing::warn!(

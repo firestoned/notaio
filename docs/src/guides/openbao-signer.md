@@ -29,18 +29,20 @@ bao secrets enable transit          # if it is not already
 bao write -f transit/keys/notaio type=ed25519 exportable=false
 ```
 
-For hybrid signatures
-([ADR-0030](../adr/0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md)), a second key of type
-`mldsa-65` (OpenBao 2.7 or later), also not exportable:
+notaio signs hybrid
+([ADR-0030](../adr/0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md)), so it needs a second
+key of type `mldsa-65` (OpenBao 2.7 or later), also not exportable:
 
 ```sh
 bao write -f transit/keys/notaio-mldsa type=mldsa-65 exportable=false
 ```
 
-Then set `NOTAIO_OPENBAO_ML_DSA_KEY=notaio-mldsa` on the controller (and, to stage a rotation,
-`NOTAIO_OPENBAO_ML_DSA_KEY_VERSION`). Every bundle then carries both signatures, and nothing is
-published if either fails. Give consumers its public key as well
-(`bao read -format=json transit/keys/notaio-mldsa`, key id `notaio-mldsa:v<N>`).
+The deployment names it with `NOTAIO_OPENBAO_ML_DSA_KEY=notaio-mldsa` (and, to stage a rotation,
+`NOTAIO_OPENBAO_ML_DSA_KEY_VERSION`). The variable is required: the controller does not start
+with an Ed25519 key alone. Every bundle carries both signatures, and nothing is published if
+either fails. Give consumers both public keys
+(`bao read -format=json transit/keys/notaio-mldsa`, key id `notaio-mldsa:v<N>`): they require a
+valid signature from each.
 
 ## 2. The policy
 
@@ -48,7 +50,7 @@ published if either fails. Give consumers its public key as well
 bao policy write notaio-sign - <<'HCL'
 # notaio may request signatures from its key and do nothing else (ADR-0004, decision 2).
 path "transit/sign/notaio" { capabilities = ["update"] }
-# The ML-DSA-65 half of a hybrid, if you created it (ADR-0030).
+# The ML-DSA-65 half of the hybrid (ADR-0030).
 path "transit/sign/notaio-mldsa" { capabilities = ["update"] }
 HCL
 ```

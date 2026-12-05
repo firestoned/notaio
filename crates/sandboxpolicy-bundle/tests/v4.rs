@@ -88,6 +88,12 @@ fn content_v4() -> BundleContent {
     c
 }
 
+/// These tests are about everything but the signature requirement, so they sign with one Ed25519
+/// key and ask for `Any` by name; `tests/hybrid.rs` covers the requirement and its default.
+fn any_at(now: Timestamp) -> VerifyOptions {
+    VerifyOptions::at(now).with_signatures(SignatureRequirement::Any)
+}
+
 fn signer() -> Ed25519Signer {
     Ed25519Signer::from_seed("test-key", [7u8; 32])
 }
@@ -100,7 +106,7 @@ fn trusted() -> TrustedKeys {
 }
 
 fn verify(env: &Envelope) -> Result<BundlePayload, BundleError> {
-    verify_bundle(env, &trusted(), &VerifyOptions::at(now()))
+    verify_bundle(env, &trusted(), &any_at(now()))
 }
 
 /// An envelope of `payload_type` around exactly `bytes`, signed by the trusted key: what a
