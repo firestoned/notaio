@@ -14,7 +14,7 @@ RUST_LOG         ?= info
 .PHONY: help build test lint fmt fmt-check clippy deny manifests manifests-check air air-check \
         ci-code-changed kind-install kind-create kind-delete kind-kubeconfig kind-load \
         kind-deploy kind-e2e kind-e2e-ci kind-e2e-logs \
-        kind-e2e-install kind-e2e-bundle kind-e2e-rbac kind-e2e-admission kind-e2e-leader kind-e2e-compose kind-e2e-schema-v4 kind-e2e-openbao \
+        kind-e2e-install kind-e2e-bundle kind-e2e-rbac kind-e2e-admission kind-e2e-leader kind-e2e-compose kind-e2e-schema-v4 kind-e2e-traps kind-e2e-openbao \
         kind-cert-manager kind-openbao cluster-deploy cluster-undeploy cluster-smoke openbao-e2e \
         docs docs-serve docs-clean docs-linkcheck docs-reference docs-reference-check policy-lint openbao-dev openbao-dev-check \
         license-check bundle-deps-check conformance conformance-check cargo-auditable release-binary release-version sbom-check grype-install vexctl-install vex-evidence vex-evidence-test vex-assemble vex-review vex-review-test image-scan image-gate release-manifest release-manifest-sign release-manifest-test release-binary-assets release-binary-sign release-binary-assets-test set-version set-version-test
@@ -533,6 +533,10 @@ kind-deploy: kind-load kind-openbao ## Install CRDs, profiles and the controller
 #   kind-e2e-audience   audiences turned on (ADR-0020): a SandboxAudience is
 #                       published, verified, kept on a finding and deleted with
 #                       its object; an undefined grant publishes nothing (L027)
+#   kind-e2e-traps      the trap catalogue turned on (ADR-0033): one Secret in the
+#                       controller's namespace, signed, verified, kept on a
+#                       finding, deleted with its object; the opt-in Role and
+#                       nothing wider; a catalogue elsewhere never read
 #   kind-e2e-schema-v4  the controller emits bundle schema v4 only (ADR-0026):
 #                       a composite's includes and origins, a policy's groups
 #                       sorted, every bundle under the v4 payload type
@@ -540,7 +544,7 @@ kind-deploy: kind-load kind-openbao ## Install CRDs, profiles and the controller
 # Keep in sync with the matrix in .github/workflows/e2e.yaml. audience and
 # openbao run last in `make kind-e2e`: each changes the controller's
 # configuration and restores it afterwards.
-E2E_SUITES = install bundle rbac admission leader compose schema-v4 audience openbao
+E2E_SUITES = install bundle rbac admission leader compose schema-v4 audience traps openbao
 
 # The platform audience namespace the audience suite turns on (ADR-0020).
 E2E_PLATFORM_NAMESPACE ?= notaio-e2e-platform
@@ -594,6 +598,23 @@ kind-e2e-audience: kind-deploy ## e2e: SandboxAudience published, verified, kept
 	 rc=$$?; \
 	 $(KIND_KUBECTL) -n $(NAMESPACE) set env deployment/notaio NOTAIO_AUDIENCE_PLATFORM_NAMESPACE-; \
 	 $(KIND_KUBECTL) -n $(NAMESPACE) rollout status deployment/notaio --timeout=180s; \
+	 exit $$rc
+
+# The catalogue name the traps suite turns on; the shipped Role names it (ADR-0033).
+E2E_TRAP_CATALOGUE ?= deployment
+
+kind-e2e-traps: kind-deploy ## e2e: SandboxTrapCatalogue published as a Secret, verified, kept on a finding, deleted; its Role and nothing wider
+	@$(KIND_KUBECTL) apply -f deploy/trap-catalogue/notaio-traps.yaml
+	@$(KIND_KUBECTL) -n $(NAMESPACE) set env deployment/notaio NOTAIO_TRAP_CATALOGUE=$(E2E_TRAP_CATALOGUE)
+	@$(KIND_KUBECTL) -n $(NAMESPACE) rollout status deployment/notaio --timeout=180s
+	@# Always turn the catalogue off and remove its Role again, pass or fail: the rbac
+	@# suite proves the controller holds no Secret access without them.
+	@$(E2E_ENV) \
+	 cargo test -p notaio --test e2e_traps -- --ignored --nocapture --test-threads=1; \
+	 rc=$$?; \
+	 $(KIND_KUBECTL) -n $(NAMESPACE) set env deployment/notaio NOTAIO_TRAP_CATALOGUE-; \
+	 $(KIND_KUBECTL) -n $(NAMESPACE) rollout status deployment/notaio --timeout=180s; \
+	 $(KIND_KUBECTL) delete --ignore-not-found -f deploy/trap-catalogue/notaio-traps.yaml; \
 	 exit $$rc
 
 kind-e2e-admission: kind-deploy ## e2e: GitOps-only admission policy refuses direct edits

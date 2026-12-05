@@ -1,0 +1,1 @@
+--8<-- "adr/0033-sandboxtrapcatalogue-a-signed-trap-catalogue-in-notaios-namespace.md"

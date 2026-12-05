@@ -6,7 +6,9 @@
 //! These functions decide; the controller records what they return, and a failure to record is
 //! logged, never fatal.
 
-use sandboxpolicy_api::{Condition, GrantPhase, SandboxAudienceStatus, SandboxPolicyStatus};
+use sandboxpolicy_api::{
+    Condition, GrantPhase, SandboxAudienceStatus, SandboxPolicyStatus, SandboxTrapCatalogueStatus,
+};
 
 /// The `action` of every Event notaio records.
 pub const ACTION: &str = "Reconcile";
@@ -43,6 +45,20 @@ fn ready(conditions: &[Condition]) -> Option<&Condition> {
 /// transitions as a policy's, on the same two fields.
 pub fn audience(prev: &SandboxAudienceStatus, next: &SandboxAudienceStatus) -> Option<Note> {
     let as_policy = |s: &SandboxAudienceStatus| SandboxPolicyStatus {
+        conditions: s.conditions.clone(),
+        bundle_version: s.bundle_version,
+        ..Default::default()
+    };
+    policy(&as_policy(prev), &as_policy(next))
+}
+
+/// The Event for a trap catalogue whose status goes from `prev` to `next` (ADR-0033, decision 8):
+/// the same rule as for a policy. Its notes carry a version or a reason, never an entry.
+pub fn trap_catalogue(
+    prev: &SandboxTrapCatalogueStatus,
+    next: &SandboxTrapCatalogueStatus,
+) -> Option<Note> {
+    let as_policy = |s: &SandboxTrapCatalogueStatus| SandboxPolicyStatus {
         conditions: s.conditions.clone(),
         bundle_version: s.bundle_version,
         ..Default::default()

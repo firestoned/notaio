@@ -71,6 +71,7 @@ fn every_kind_and_its_fields_are_documented() {
         "## KnobGrant",
         "## ExposureCeiling",
         "## SandboxAudience",
+        "## SandboxTrapCatalogue",
     ] {
         assert!(p.contains(heading), "{heading}");
     }

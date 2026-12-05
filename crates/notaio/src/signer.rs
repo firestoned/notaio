@@ -6,8 +6,9 @@ use anyhow::Context as _;
 use notaio::openbao::{choose_signer, SignerChoice, TransitSigner};
 use sandboxpolicy_bundle::{
     audience_envelope, audience_signing_input, envelope, sign_audience_bundle_with,
-    sign_bundle_with, signing_input, AudienceBundlePayload, BundlePayload, Ed25519Signer, Envelope,
-    MlDsa65Signer, Signer,
+    sign_bundle_with, sign_trap_catalogue_bundle_with, signing_input, trap_catalogue_envelope,
+    trap_catalogue_signing_input, AudienceBundlePayload, BundlePayload, Ed25519Signer, Envelope,
+    MlDsa65Signer, Signer, TrapCatalogueBundlePayload,
 };
 
 use crate::error::Error;
@@ -64,6 +65,29 @@ impl BundleSigner {
                 let input = audience_signing_input(payload)?;
                 let (key_id, sig) = t.sign(&input.message).await?;
                 let env = audience_envelope(&input.payload, &key_id, &sig);
+                Ok(add_ml_dsa(t, env, &input.message).await?)
+            }
+        }
+    }
+
+    /// The signed envelope for a trap catalogue `payload` (ADR-0033, decision 4): the same keys and
+    /// custody as a policy bundle, under the catalogue payload type.
+    ///
+    /// # Errors
+    /// As [`BundleSigner::sign`].
+    pub async fn sign_trap_catalogue(
+        &self,
+        payload: &TrapCatalogueBundlePayload,
+    ) -> Result<Envelope, Error> {
+        match self {
+            BundleSigner::Development { ed25519, ml_dsa } => Ok(sign_trap_catalogue_bundle_with(
+                payload,
+                &local_signers(ed25519, ml_dsa),
+            )?),
+            BundleSigner::OpenBao(t) => {
+                let input = trap_catalogue_signing_input(payload)?;
+                let (key_id, sig) = t.sign(&input.message).await?;
+                let env = trap_catalogue_envelope(&input.payload, &key_id, &sig);
                 Ok(add_ml_dsa(t, env, &input.message).await?)
             }
         }

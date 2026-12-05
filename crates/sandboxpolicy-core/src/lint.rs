@@ -36,6 +36,9 @@
 //! | L037 | A registry audience (`role: registry`) with no rules, or a rule that is not `GET` or `HEAD` on a path under `/v2/` |
 //! | L038 | An audience `caSha256` that is not 64 lowercase hexadecimal characters, or one without `caRef` (a `caRef` without `caSha256` is a warning, it publishes) |
 //! | L039 | A registry audience (`role: registry`) marked `traps.body: skip` |
+//! | L040 | A trap catalogue list longer than its bound: 64 ports, host stems or variables; 32 host suffixes |
+//! | L041 | A trap catalogue entry outside its shape: a port of zero, a host stem that is not an RFC 1123 label, a host suffix that is not a dot and labels of at most 128 bytes, a variable name that is not an upper-case letter then at most 63 of `A-Z`, `0-9` and `_` |
+//! | L042 | Trap catalogue counts outside the built-in ranges (ports 2 to 5, routes 1 to 3, credentials 3 to 6), or with `min` above `max` |
 //! | L031 | Two included policies supply the same audience, egress endpoint or tool, and the including policy does not declare it |
 //! | L032 | An include that has includes of its own, more than four includes, one named twice, or includes on a policy with `publish: false` |
 //! | L033 | The including policy's groups are not all in an included policy's groups |
@@ -46,7 +49,8 @@
 //! by `crate::compose`. L034 is ADR-0024's. Reserved by proposed ADRs, not implemented: L030
 //! (ADR-0019), L035 and L036 (ADR-0025). L037 is ADR-0022's, L038 is ADR-0027's
 //! and L039 is ADR-0029's; all three apply with the audience rules. ADR-0029 also adds the tripwire
-//! mark to the definition half of L014. The next free code is L040.
+//! mark to the definition half of L014. L040 to L042 are ADR-0033's, on a `SandboxTrapCatalogue`
+//! (`crate::traps`). The next free code is L043.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -166,6 +170,18 @@ pub const RULES: &[(&str, &str)] = &[
     (
         "L039",
         "A registry audience (`role: registry`) marked `traps.body: skip`",
+    ),
+    (
+        "L040",
+        "A trap catalogue list longer than its bound: 64 ports, host stems or variables; 32 host suffixes",
+    ),
+    (
+        "L041",
+        "A trap catalogue entry outside its shape: a port of zero, a host stem that is not an RFC 1123 label, a host suffix that is not a dot and labels of at most 128 bytes, a variable name that is not an upper-case letter then at most 63 of `A-Z`, `0-9` and `_`",
+    ),
+    (
+        "L042",
+        "Trap catalogue counts outside the built-in ranges (ports 2 to 5, routes 1 to 3, credentials 3 to 6), or with `min` above `max`",
     ),
     (
         "L031",
@@ -473,8 +489,8 @@ fn group_problem(g: &str, earlier: Option<usize>) -> Option<String> {
 }
 
 /// Policy level rules against the effective knobs: L005 to L010, and L034 on the subjects.
-/// `uncounted` names the grants K5.3 leaves out (ADR-0028): registry audiences, known only from
-/// the audience catalog, so empty without one.
+/// `uncounted` names the grants K5.3 leaves out (ADR-0028): registry audiences whose credential, if
+/// any, is placed at the gateway, known only from the audience catalog, so empty without one.
 pub fn lint_policy(
     effective: &BTreeMap<KnobId, Step>,
     spec: &SandboxPolicySpec,
@@ -500,7 +516,7 @@ pub fn lint_policy(
         _ => None,
     };
     if let Some(n) = limit {
-        // A registry audience is outside the audience set (ADR-0028).
+        // A registry that places nothing in the pool VM is outside the audience set (ADR-0028).
         let counted = spec
             .audiences
             .iter()
@@ -515,7 +531,8 @@ pub fn lint_policy(
                     if counted == spec.audiences.len() {
                         String::new()
                     } else {
-                        " (registry audiences not counted, ADR-0028)".to_string()
+                        " (registries placing nothing in the pool VM not counted, ADR-0028)"
+                            .to_string()
                     }
                 ),
             ));

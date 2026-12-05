@@ -9,6 +9,10 @@
 # Granting it needs nothing new: a grant stays inside these rules (L028) and the host must be in
 # the ceiling of every policy that grants it (L014), so Security still approves each registry.
 # Not granted by any example policy, so no ceiling here has to list it.
+#
+# K5.3 (ADR-0028): with its credential at the gateway the pool VM never holds it, so a grant of it
+# is not counted against the audience set. With `placement: proxy` the credential sits in the VM
+# and the grant counts like any audience.
 apiVersion: sandbox.firestoned.io/v1alpha2
 kind: SandboxAudience
 metadata:

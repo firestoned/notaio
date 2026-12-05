@@ -42,6 +42,9 @@ Checked by the controller and by `notaio lint`, from `crates/sandboxpolicy-core/
 | `L037` | A registry audience (`role: registry`) with no rules, or a rule that is not `GET` or `HEAD` on a path under `/v2/` |
 | `L038` | An audience `caSha256` that is not 64 lowercase hexadecimal characters, or one without `caRef` (a `caRef` without `caSha256` is a warning, it publishes) |
 | `L039` | A registry audience (`role: registry`) marked `traps.body: skip` |
+| `L040` | A trap catalogue list longer than its bound: 64 ports, host stems or variables; 32 host suffixes |
+| `L041` | A trap catalogue entry outside its shape: a port of zero, a host stem that is not an RFC 1123 label, a host suffix that is not a dot and labels of at most 128 bytes, a variable name that is not an upper-case letter then at most 63 of `A-Z`, `0-9` and `_` |
+| `L042` | Trap catalogue counts outside the built-in ranges (ports 2 to 5, routes 1 to 3, credentials 3 to 6), or with `min` above `max` |
 | `L031` | Two included policies supply the same audience, egress endpoint or tool, and the including policy does not declare it |
 | `L032` | An include that has includes of its own, more than four includes, one named twice, or includes on a policy with `publish: false` |
 | `L033` | The including policy's groups are not all in an included policy's groups |
@@ -53,7 +56,7 @@ About the set of files given to `notaio lint`, from `crates/notaio/src/lint.rs`.
 
 | Code | Rule |
 | --- | --- |
-| `I001` | An object in the sandbox.firestoned.io group is not a valid SandboxProfile, SandboxPolicy, KnobGrant, ExposureCeiling or SandboxAudience |
+| `I001` | An object in the sandbox.firestoned.io group is not a valid SandboxProfile, SandboxPolicy, KnobGrant, ExposureCeiling, SandboxAudience or SandboxTrapCatalogue |
 | `I002` | The same object (kind, namespace, name) appears more than once in the inputs |
 | `I003` | A policy references a profile that is neither in the inputs nor built in |
 | `I004` | A grant references a policy that is not in the inputs |

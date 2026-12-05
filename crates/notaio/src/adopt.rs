@@ -8,6 +8,7 @@
 //! its namespace, and deleting the policy would garbage-collect it.
 
 use k8s_openapi::api::core::v1::ConfigMap;
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
 
 /// The label on every ConfigMap notaio publishes.
 pub const MANAGED_BY_LABEL: &str = "app.kubernetes.io/managed-by";
@@ -20,11 +21,16 @@ pub const REASON_NAME_TAKEN: &str = "BundleNameTaken";
 /// [`MANAGED_BY_LABEL`]`=`[`MANAGED_BY`]. notaio then publishes nothing and leaves it untouched.
 /// No ConfigMap at all is not foreign: the name is free.
 pub fn is_foreign(existing: Option<&ConfigMap>) -> bool {
-    let Some(cm) = existing else {
+    is_foreign_object(existing.map(|cm| &cm.metadata))
+}
+
+/// [`is_foreign`] for any object by its metadata: the trap catalogue's Secret (ADR-0033,
+/// decision 6) is held to the same rule as a bundle's ConfigMap.
+pub fn is_foreign_object(existing: Option<&ObjectMeta>) -> bool {
+    let Some(meta) = existing else {
         return false;
     };
-    cm.metadata
-        .labels
+    meta.labels
         .as_ref()
         .and_then(|l| l.get(MANAGED_BY_LABEL))
         .is_none_or(|v| v != MANAGED_BY)

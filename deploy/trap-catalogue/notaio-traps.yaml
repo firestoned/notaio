@@ -1,0 +1,52 @@
+# The deployment's trap catalogue (ADR-0033), opt-in: apply this with NOTAIO_TRAP_CATALOGUE set on
+# the controller to the same name (`deployment` here; change every `deployment` below to match).
+#
+# notaio reads the one SandboxTrapCatalogue of that name in its own namespace, signs it under the
+# catalogue payload type, and publishes it to the Secret `<name>-traps` (key `traps.dsse.json`)
+# beside it. A Secret, because Kubernetes' built-in `view` role reads ConfigMaps and not Secrets;
+# notaio's own namespace, so notaio gains no write where the consumer keeps its keys. The consumer
+# (mediatore's broker) reads that Secret with a Role of its own in this namespace, one
+# `resourceNames` entry, `get` only (mediatore `deploy/trap-catalogue/rbac.yaml`).
+#
+# Kubernetes cannot restrict `create` by name, so creating a Secret here is allowed (the leader
+# Lease's pattern, ADR-0011): it cannot overwrite an existing one. Reading and rewriting are limited
+# to the catalogue's. The ClusterRole is unchanged: notaio reads no Secret anywhere else.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: notaio-trap-catalogue
+  namespace: notaio-system
+rules:
+  - apiGroups: ["sandbox.firestoned.io"]
+    resources: ["sandboxtrapcatalogues"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["sandbox.firestoned.io"]
+    resources: ["sandboxtrapcatalogues/status"]
+    resourceNames: ["deployment"]
+    verbs: ["get", "patch"]
+  # The published Secret carries an ownerReference with blockOwnerDeletion to its catalogue.
+  - apiGroups: ["sandbox.firestoned.io"]
+    resources: ["sandboxtrapcatalogues/finalizers"]
+    resourceNames: ["deployment"]
+    verbs: ["update"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["deployment-traps"]
+    verbs: ["get", "patch"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: notaio-trap-catalogue
+  namespace: notaio-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: notaio-trap-catalogue
+subjects:
+  - kind: ServiceAccount
+    name: notaio
+    namespace: notaio-system

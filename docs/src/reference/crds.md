@@ -2,7 +2,7 @@
 
 # CRD API
 
-The five kinds in `sandbox.firestoned.io`, field by field, from the schemas `crdgen` writes to `deploy/crds/`. What each kind is for is in [Concepts](../concepts/index.md).
+The six kinds in `sandbox.firestoned.io`, field by field, from the schemas `crdgen` writes to `deploy/crds/`. What each kind is for is in [Concepts](../concepts/index.md).
 
 ## SandboxProfile
 
@@ -221,6 +221,49 @@ The definition of one audience (ADR-0020). In the platform audience namespace it
 | `bundleTraps.body` | string: `match`, `skip` |  | `match` (the default) or `skip`. |
 | `bundleVersion` | integer |  | Monotonic version of the definition. Bumps only when the content changes. |
 | `conditions` | array of object |  | `Ready` and `Valid`. |
+| `conditions[].lastTransitionTime` | string | yes | When the status last changed. |
+| `conditions[].message` | string | yes | A human-readable explanation, with lint codes when findings caused it. |
+| `conditions[].observedGeneration` | integer |  | The object generation this condition was computed from. |
+| `conditions[].reason` | string | yes | The reason for the status, in CamelCase, such as `Published` or `SigningFailed`. |
+| `conditions[].status` | string | yes | `True`, `False` or `Unknown`. |
+| `conditions[].type` | string | yes | The condition: `Ready`, `Valid`, `ProfileResolved` or `Applied`, by kind. |
+| `observedGeneration` | integer |  | The generation the status was computed from. |
+
+## SandboxTrapCatalogue
+
+`sandbox.firestoned.io/v1alpha2`, namespaced, short name `sbtraps`.
+
+The deployment's trap catalogue (ADR-0033): decoys every sandbox's tripwires may draw, added to the built-in seeds. Read only in the controller's own namespace and only under the name `NOTAIO_TRAP_CATALOGUE`; one anywhere else is never read, since its readers would be that namespace's. Signed into its own bundle and published as the Secret `<name>-traps`, which mediatore's broker alone reads (mediatore ADR-0080). Fields are written as the consumer spells them (snake_case). It names generators and holds no literal value.
+
+### `spec`
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `counts` | object |  | How many traps of each kind a draw has, within the built-in ranges (L042). Absent: the built-in ranges. It narrows every claim's draw, so leave it out unless you mean that. |
+| `counts.credentials` | object |  | Within credentials 3 to 6. |
+| `counts.credentials.max` | integer | yes | The most. |
+| `counts.credentials.min` | integer | yes | The fewest. |
+| `counts.ports` | object |  | Within ports 2 to 5. |
+| `counts.ports.max` | integer | yes | The most. |
+| `counts.ports.min` | integer | yes | The fewest. |
+| `counts.routes` | object |  | Within routes 1 to 3. |
+| `counts.routes.max` | integer | yes | The most. |
+| `counts.routes.min` | integer | yes | The fewest. |
+| `host_stems` | array of string |  | Host stems, each an RFC 1123 label, at most 64 (L040, L041). |
+| `host_suffixes` | array of string |  | Host suffixes, each a dot and one or more labels (`.prod.internal`), at most 32 of at most 128 bytes (L040, L041). |
+| `ports` | array of integer |  | Seed ports, at most 64, never zero (L040, L041). |
+| `variables` | array of object |  | Variable names, each an upper-case letter then at most 63 of `A-Z`, `0-9` and `_`, with the generator of its value on the sandbox VM; at most 64 (L040, L041). |
+| `variables[].generator` | string: `aws_access_key_id`, `aws_secret_access_key`, `github_pat`, `github_fine_grained_pat`, `gitlab_pat`, `npm_token`, `pypi_token`, `docker_auth`, `kube_bearer`, `hf_token`, `openai_key`, `stripe_secret_key`, `slack_bot_token`, `google_api_key`, `azure_storage_connection`, `postgres_url`, `jwt_secret_hex`, `netrc_password` | yes | What draws the value, on the sandbox VM. |
+| `variables[].name` | string | yes | An upper-case letter, then at most 63 of `A-Z`, `0-9` and `_`. |
+
+### `status`
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `bundleDigest` | string |  | `sha256:<hex>` of the canonical bundle content. |
+| `bundleNotAfter` | string |  | When the published bundle stops being valid. |
+| `bundleVersion` | integer |  | Monotonic version of the catalogue. Bumps only when the content changes. |
+| `conditions` | array of object |  | `Ready` and `Valid`. A finding names the field and the index, never an entry. |
 | `conditions[].lastTransitionTime` | string | yes | When the status last changed. |
 | `conditions[].message` | string | yes | A human-readable explanation, with lint codes when findings caused it. |
 | `conditions[].observedGeneration` | integer |  | The object generation this condition was computed from. |

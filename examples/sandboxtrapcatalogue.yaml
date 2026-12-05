@@ -1,0 +1,17 @@
+# The deployment's trap catalogue (ADR-0033): decoys every sandbox's tripwires may draw, beside the
+# built-in seeds. notaio reads it only in its own namespace and only under the name in
+# NOTAIO_TRAP_CATALOGUE, and publishes it, signed, to the Secret `deployment-traps`. Fields are
+# spelled as the consumer (mediatore's TrapCatalogue) spells them. No value is ever written here:
+# each variable names a generator, and the sandbox VM generates the value. These entries are
+# illustrations; a real catalogue's entries are its secret and belong in a private repository.
+apiVersion: sandbox.firestoned.io/v1alpha2
+kind: SandboxTrapCatalogue
+metadata:
+  name: deployment
+  namespace: notaio-system
+spec:
+  ports: [47311]
+  host_stems: ["acme-artifacts"]
+  host_suffixes: [".acme-corp.internal"]
+  variables:
+    - { name: ACME_DEPLOY_TOKEN, generator: jwt_secret_hex }

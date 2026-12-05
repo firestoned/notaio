@@ -99,6 +99,41 @@ pub fn audience_platform_namespace(raw: Option<&str>) -> anyhow::Result<Option<S
     Ok(Some(ns.to_string()))
 }
 
+/// The name of the one `SandboxTrapCatalogue` the controller reconciles, in its own namespace
+/// (ADR-0033, decision 3). Unset, no catalogue is read and none is published.
+pub const ENV_TRAP_CATALOGUE: &str = "NOTAIO_TRAP_CATALOGUE";
+/// The suffix of the Secret a trap catalogue is published to (ADR-0033, decision 6).
+pub const TRAP_CATALOGUE_SECRET_SUFFIX: &str = "-traps";
+
+/// Is `s` an RFC 1123 label of at most `max` bytes?
+fn is_label(s: &str, max: usize) -> bool {
+    s.len() <= max
+        && !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && !s.starts_with('-')
+        && !s.ends_with('-')
+}
+
+/// The trap catalogue's name from the raw value of [`ENV_TRAP_CATALOGUE`]: `None` when unset or
+/// empty, which leaves catalogues off.
+///
+/// # Errors
+/// A value that is not an RFC 1123 label short enough for `<name>-traps` to be one too: the
+/// controller refuses to start rather than publish under a name the consumer cannot name.
+pub fn trap_catalogue_name(raw: Option<&str>) -> anyhow::Result<Option<String>> {
+    let Some(name) = raw.map(str::trim).filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
+    if !is_label(name, MAX_NAMESPACE_LEN - TRAP_CATALOGUE_SECRET_SUFFIX.len()) {
+        anyhow::bail!(
+            "{ENV_TRAP_CATALOGUE}={name:?} is not a name of at most {} lowercase letters, digits and '-'",
+            MAX_NAMESPACE_LEN - TRAP_CATALOGUE_SECRET_SUFFIX.len()
+        );
+    }
+    Ok(Some(name.to_string()))
+}
+
 /// Whether the controller offers only post-quantum TLS key exchange groups, so it fails to reach a
 /// server that offers none (ADR-0031, decision 3). On by default since ADR-0031 was amended on
 /// 2026-12-05; `0` or `false` turns it off for a server older than Kubernetes 1.33 or OpenBao 2.7.

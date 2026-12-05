@@ -21,10 +21,17 @@ spec:
         apiVersions: ["*"]
         operations: ["CREATE", "UPDATE", "DELETE"]
         resources:
-          ["sandboxprofiles", "sandboxpolicies", "knobgrants", "exposureceilings", "sandboxaudiences"]
+          [
+            "sandboxprofiles",
+            "sandboxpolicies",
+            "knobgrants",
+            "exposureceilings",
+            "sandboxaudiences",
+            "sandboxtrapcatalogues",
+          ]
   validations:
     - expression: "request.userInfo.username in ['system:serviceaccount:flux-system:kustomize-controller']"
-      message: "SandboxProfile, SandboxPolicy, KnobGrant, ExposureCeiling and SandboxAudience may only be changed by the GitOps reconciler, through a reviewed change."
+      message: "SandboxProfile, SandboxPolicy, KnobGrant, ExposureCeiling, SandboxAudience and SandboxTrapCatalogue may only be changed by the GitOps reconciler, through a reviewed change."
       reason: Forbidden
 ---
 apiVersion: admissionregistration.k8s.io/v1
@@ -58,10 +65,11 @@ spec:
             "sandboxpolicies/status",
             "knobgrants/status",
             "sandboxaudiences/status",
+            "sandboxtrapcatalogues/status",
           ]
   validations:
     - expression: "request.userInfo.username == 'system:serviceaccount:notaio-system:notaio'"
-      message: "status is written only by notaio: SandboxProfile, SandboxPolicy, KnobGrant and SandboxAudience status is the controller's own record."
+      message: "status is written only by notaio: SandboxProfile, SandboxPolicy, KnobGrant, SandboxAudience and SandboxTrapCatalogue status is the controller's own record."
       reason: Forbidden
 ---
 apiVersion: admissionregistration.k8s.io/v1

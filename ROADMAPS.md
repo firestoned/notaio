@@ -180,6 +180,13 @@ notaio computes in the cluster.
   (no new schema), approved per audience by the ceiling (`L014`), refused on a registry (`L039`),
   a new version on every change of mark, conformance vectors. Open, in mediatore: read the mark
   into `Tripwires::body_skip` and lift the refusal of `enforce` under bundles (its ADR-0069).
+- The deployment's trap catalogue as a kind of its own. Done 2026-12-04
+  ([ADR-0033](https://github.com/firestoned/notaio/blob/main/docs/adr/0033-sandboxtrapcatalogue-a-signed-trap-catalogue-in-notaios-namespace.md)):
+  `SandboxTrapCatalogue`, the consumer's `TrapCatalogue` field for field, lint `L040` to `L042`,
+  bundle schema `trap-catalogue-bundle/v1` under its own payload type, published as the Secret
+  `<name>-traps` in notaio's own namespace (`NOTAIO_TRAP_CATALOGUE`,
+  `deploy/trap-catalogue/notaio-traps.yaml`), the floor `traps/<name>`. Proven on kind (`e2e_traps`, `e2e_rbac`). Open: in mediatore, its pin moves and `tripwires.catalogue.source: bundle`
+  is built (its ADR-0080).
 - Post-quantum cryptography. Opened 2026-12-03 in
   [roadmap 06](https://github.com/firestoned/notaio/blob/main/.github/community/06-post-quantum-cryptography.md):
   bundles signed Ed25519 and ML-DSA-65 with consumers requiring both, `X25519MLKEM768` on every TLS

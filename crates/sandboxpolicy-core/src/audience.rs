@@ -80,9 +80,9 @@ impl<'a> AudienceCatalog<'a> {
     /// # Errors
     /// The `L027` message: no definition is visible, or the only one is another namespace's team
     /// audience (decision 3).
-    /// The grants among `grants` whose definition is a registry: outside K5.3's audience set,
-    /// with or without a credential (ADR-0028). A grant that does not resolve is not among them, so it
-    /// counts.
+    /// The grants among `grants` whose definition is a registry that places nothing in the pool
+    /// VM (`is_pull_only_registry`): outside K5.3's audience set (ADR-0028). A grant that does not
+    /// resolve is not among them, so it counts.
     pub fn pull_only_registries(
         &self,
         policy_ns: &str,
@@ -728,10 +728,13 @@ fn not_canonical(
 #[path = "audience_tests.rs"]
 mod audience_tests;
 
-/// A registry the workload can neither call nor hold a credential for (ADR-0028): any
-/// `role: registry` definition. Its routes are served to the image puller alone and its
-/// credential, if it has one, is placed for the puller (mediatore ADR-0043, ADR-0063), so a team's
-/// private registry with a pull secret is as far from the workload as an anonymous mirror.
+/// A registry the sandbox can neither call nor hold a credential for (ADR-0028, amended
+/// 2026-12-04): `role: registry`, and either no credential or one placed at the gateway. Its
+/// routes are served to the image puller alone (mediatore ADR-0063), and a gateway-placed
+/// credential never enters the pool VM (mediatore ADR-0043). A credential placed in the proxy sits
+/// in the pool VM's memory, as `L029` warns, so that registry counts like any audience.
 pub fn is_pull_only_registry(def: &AudienceDefinition) -> bool {
     def.role == AudienceRole::Registry
+        && (def.credential.backend == Backend::None
+            || def.credential.placement == Placement::Gateway)
 }

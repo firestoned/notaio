@@ -693,3 +693,51 @@ fn l034_a_repeated_group_is_an_error_at_pull_request_time() {
     assert_eq!(d.field, "subjects.groups[1]");
     assert!(r.has_errors());
 }
+
+/// ADR-0033: a SandboxTrapCatalogue is checked against the consumer's bounds at pull request
+/// time, and no diagnostic carries an entry.
+#[test]
+fn a_trap_catalogue_is_linted_and_no_diagnostic_names_an_entry() {
+    let catalogue = |ports: &str, variable: &str| {
+        format!(
+            r#"apiVersion: sandbox.firestoned.io/v1alpha2
+kind: SandboxTrapCatalogue
+metadata:
+  name: deployment
+  namespace: notaio-system
+spec:
+  ports: {ports}
+  host_stems: ["acme-artifacts"]
+  host_suffixes: [".acme-corp.internal"]
+  variables:
+    - {{ name: {variable}, generator: jwt_secret_hex }}
+"#
+        )
+    };
+    let clean = lint_sources(
+        &[src("c.yaml", &catalogue("[47311]", "ACME_DEPLOY_TOKEN"))],
+        now(),
+    )
+    .unwrap();
+    assert!(codes(&clean).is_empty(), "{:?}", codes(&clean));
+    assert_eq!(clean.checked, 1);
+
+    let bad = lint_sources(
+        &[src("c.yaml", &catalogue("[0]", "acme_secret_name"))],
+        now(),
+    )
+    .unwrap();
+    assert_eq!(errors(&bad), vec!["L041", "L041"]);
+    let text = notaio::lint::render_text(&bad);
+    assert!(!text.contains("acme_secret_name"), "{text}");
+
+    let unknown = lint_sources(
+        &[src(
+            "c.yaml",
+            &catalogue("[47311]", "ACME_DEPLOY_TOKEN").replace("jwt_secret_hex", "literal"),
+        )],
+        now(),
+    )
+    .unwrap();
+    assert_eq!(errors(&unknown), vec!["I001"]);
+}

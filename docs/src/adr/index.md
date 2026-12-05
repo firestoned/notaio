@@ -38,6 +38,7 @@ code that implements it, and every implemented ADR ends with a full pass over th
 | [ADR-0030](0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md) | Hybrid bundle signatures, Ed25519 and ML-DSA-65 |
 | [ADR-0031](0031-post-quantum-key-exchange-for-the-controller.md) | Post-quantum key exchange for the controller |
 | [ADR-0032](0032-sha-256-stays-for-digests.md) | SHA-256 stays for digests |
+| [ADR-0033](0033-sandboxtrapcatalogue-a-signed-trap-catalogue-in-notaios-namespace.md) | SandboxTrapCatalogue, the deployment's trap catalogue signed and kept in notaio's namespace |
 
 ADRs live in [`docs/adr/`](https://github.com/firestoned/notaio/tree/main/docs/adr) in the
 repository and are never renumbered.

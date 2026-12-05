@@ -141,7 +141,7 @@ curl -fsSLO "$RAW/deploy/admission/gitops-only.yaml"
 kubectl apply -f gitops-only.yaml
 ```
 
-From then on only that identity can create, change or delete the five kinds, cluster-admin
+From then on only that identity can create, change or delete the six kinds, cluster-admin
 included. The same file holds a second policy, `sandbox-status-notaio-only`: the status of those
 kinds is notaio's own record, which it reads back to number the next bundle, so only notaio's
 ServiceAccount may write it (ADR-0021). If you installed notaio in a namespace other than
@@ -224,13 +224,18 @@ ConfigMap's annotation.
     `Valid` condition message; before that, only `notaio lint` shows it.
 
 !!! note "A registry audience is outside K5.3 (ADR-0028)"
-    From v0.11.1 `L005` does not count a grant of a `role: registry` audience against K5.3, with or
-    without a credential, so a `hardened` or `standard` policy can grant its one audience and the
-    registry its image comes from: a shared mirror, or a team's private registry with its pull
-    secret. v0.11.0 left out only a registry with no credential (`credential.backend: none`). Only
-    the count changes, and only where the audience definitions are read
+    `L005` does not count a grant of a `role: registry` audience against K5.3 when the registry
+    places nothing in the pool VM: no credential (`credential.backend: none`), or a credential
+    placed at the gateway. A `hardened` or `standard` policy can then grant its one audience and
+    the registry its image comes from: a shared mirror, or a team's private registry with its pull
+    secret at the gateway. v0.11.0 left out only a registry with no credential; v0.11.1 to v0.12.1
+    left out every registry, a credential placed in the proxy included. From v0.13.0 such a
+    registry counts again (ADR-0028, amended 2026-12-04): before upgrading, move its credential
+    to the gateway or give the policy a K5.3 `R2` grant, or the policy gets `L005` and stops
+    publishing. Only the count changes, and only where the audience definitions are read
     (`NOTAIO_AUDIENCE_PLATFORM_NAMESPACE` set): no bundle, schema or version moves on the upgrade.
-    Pin `notaio lint` in CI to the same release, or it still reports `L005` on such a policy.
+    Pin `notaio lint` in CI to the same release, or it reports a different `L005` from the
+    controller's.
 
 !!! note "A tripwire mark on an audience (ADR-0029)"
     From v0.12.0 a `SandboxAudience` may say `traps: {body: skip}`, and an
