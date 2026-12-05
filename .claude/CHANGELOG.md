@@ -2,6 +2,32 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-05 18:40] - The release manifest check expects six CRDs
+
+**Author:** Erick Bourgeois
+
+### Fixed
+- `scripts/check_release_manifest.py`: `notaio-<version>-crds.yaml` holds six
+  CustomResourceDefinitions, not five. `SandboxTrapCatalogue` (ADR-0033) added the sixth, and
+  the check was not updated with it, so `make release-manifest-test` failed in the Build
+  workflow on `main` and on the v0.13.0 release run, which then published no image, manifest or
+  binary.
+- `README.md`, `docs/src/index.md`, `docs/src/guides/install.md`: "the six CRDs".
+
+### Why
+The trap catalogue change was gated with lint, test, the generated-file checks and every e2e
+suite, but not with the release-path tests the Build workflow also runs
+(`release-manifest-test`, `release-binary-assets-test`, `check-version-test`,
+`set-version-test`). All four pass now.
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [ ] Requires cluster rollout (CRDs, profiles or controller)
+- [x] Config or examples change only: release tooling. The v0.13.0 tag and release are deleted
+  and created again on the commit that carries this fix; a consumer that pinned the first
+  v0.13.0 by commit refreshes its lock.
+- [ ] Documentation only
+
 ## [2026-12-05 17:30] - Trap catalogue and the K5.3 amendment brought onto release N+1; filelock 4.3.0
 
 **Author:** Erick Bourgeois

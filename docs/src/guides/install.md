@@ -1,6 +1,6 @@
 # Install notaio
 
-This installs a release into a cluster: the five CRDs, the controller, its RBAC and
+This installs a release into a cluster: the six CRDs, the controller, its RBAC and
 NetworkPolicy, and the built-in profiles. It takes about fifteen minutes once OpenBao is ready.
 
 ## Before you start
