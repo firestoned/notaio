@@ -2,6 +2,48 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-05 17:00] - Post-quantum defaults: hybrid conformance suites, `Any` kept, PQ TLS required
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `crates/sandboxpolicy-bundle/src/conformance.rs`: `TrustedKey` gains `algorithm` (`ed25519` when
+  absent); `Suite::keys` and `AudienceSuite::keys` load each key as its algorithm;
+  `run` and `run_audience` verify under the defaults (`Hybrid`), no longer `Any`.
+- `crates/sandboxpolicy-bundle/examples/conformance.rs`, `conformance/vectors.json`,
+  `conformance/audience-vectors.json`: every policy and audience envelope signed Ed25519 and
+  ML-DSA-65; `trustedKeys` lists one key of each algorithm; an untrusted envelope has no trusted
+  half; `refused-forged-signature` is now `HybridIncomplete`. `hybrid-vectors.json` unchanged.
+- `crates/sandboxpolicy-bundle/tests/conformance.rs`: both suites trust a key of each algorithm;
+  every accepted vector, its ML-DSA half stripped, is refused `HybridIncomplete`.
+- `crates/notaio/src/cli.rs`, `cli_tests.rs`, `main.rs`: `NOTAIO_TLS_REQUIRE_PQ` unset or empty is
+  on; `false` or `0` allows a classical fallback and logs a `warn` at startup.
+- `crates/notaio/src/reference.rs`, `docs/src/reference/`: the variable's default and the
+  conformance kit's keys.
+- `deploy/controller/20-deployment.yaml`: the commented example is now the opt-out.
+- `Makefile`, `.github/workflows/e2e.yaml`: kind 0.33.0, node `kindest/node:v1.36.4` pinned by
+  digest (Kubernetes 1.31 offers no post-quantum group).
+- ADR-0030 and ADR-0031 amended; roadmap 06, `ROADMAPS.md`, `docs/architecture.md`, the install,
+  OpenBao signer and consume-a-bundle guides, `deploy/admission/gitops-only.yaml` comment.
+- `docs/threat-model-mapping.md`: full pass, stamped 2026-12-05. Rows changed: T8.2 signing key
+  (key exchange required), PQ TLS (required by default, the opt-out an accepted risk), PQ
+  signatures (suites hybrid, `Any` as the rollback path), "Resistance to a quantum attacker"
+  (mediatore ADR-0085; TLS classical only by opt-out). Every other row checked, no change.
+
+### Why
+Roadmap 06 follow-ups once core's broker required hybrid (mediatore ADR-0085). The conformance
+suites now test what consumers get by default. `Any` is kept because removing it removes the
+rollback path (consumers step back before notaio may). PQ TLS fails closed, per the
+post-quantum rule; every supported Kubernetes and OpenBao 2.7 offer `X25519MLKEM768`.
+
+### Impact
+- [x] Breaking change (public API): `conformance::TrustedKey` has a new field; the suites'
+  envelopes carry two signatures, so a consumer runner must load keys by `algorithm`.
+- [x] Requires cluster rollout (controller): against Kubernetes before 1.33 or OpenBao before 2.7,
+  set `NOTAIO_TLS_REQUIRE_PQ=false` before upgrading.
+- [ ] Config or examples change only
+- [ ] Documentation only
+
 ## [2026-12-05 15:30] - CI reviews the VEX statements on every published image
 
 **Author:** Erick Bourgeois

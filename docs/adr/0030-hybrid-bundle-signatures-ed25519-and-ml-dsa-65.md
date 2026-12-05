@@ -3,6 +3,8 @@
 - **Status:** Accepted
 - **Date:** 2026-12-03
 - **Deciders:** Erick Bourgeois
+- **Amended:** 2026-12-05 (the policy and audience conformance suites signed hybrid and run
+  under the defaults; `Any` kept on purpose, as the rollback path)
 - **Related:** Roadmap 06 (decisions 1 to 4); `.claude/rules/post-quantum-cryptography.md`;
   ADR-0002 (the bundle contract), ADR-0004 (signing key custody), ADR-0008 (the consumer's floor),
   ADR-0014 (what the bundle crate may depend on), ADR-0020 (audience bundles), ADR-0026 (a
@@ -117,6 +119,32 @@ Release N+1 built 2026-12-04 (decision 7, step 4), with these choices made at im
 
 Shipped in v0.13.0 (2026-12-05). A consumer that moves its pin to it without the ML-DSA key
 refuses every bundle, so it trusts the key first (step 3).
+
+Amended 2026-12-05, after the first consumer (mediatore, its ADR-0085) required `Hybrid` on a
+deployment:
+
+- **The policy and audience conformance suites are signed hybrid** and verified under the
+  consumer's defaults, which supersedes the release N+1 choice above. Every envelope in
+  `vectors.json` and `audience-vectors.json` carries an Ed25519 and an ML-DSA-65 signature, as
+  every bundle notaio publishes does, and `conformance::run` and `run_audience` verify with
+  `VerifyOptions::at`, so `Hybrid`. The suites' `trustedKeys` list one key of each algorithm, each
+  entry with an `algorithm` (`ed25519` when absent, so a kit read before this amendment means
+  what it did). The reason given above, that mediatore's runner decoded every key as 32 Ed25519
+  bytes, no longer holds: mediatore reads an algorithm per key since its ADR-0085. A consumer
+  runner that ignores `algorithm` refuses the ML-DSA key, and so fails loudly, not open. Two
+  verdicts change: `refused-forged-signature` (the Ed25519 half flipped, the ML-DSA half intact)
+  is `HybridIncomplete` in both suites. The hybrid suite is unchanged; it is still where each
+  requirement, and each half missing, forged or untrusted, is checked.
+  `every_accepted_vector_is_refused_with_its_ml_dsa_half_stripped` fails if either suite goes back
+  to `Any` or to Ed25519-only envelopes.
+- **`Any` stays**, asked for by name, and is not deprecated. Roadmap 06 first planned to refuse an
+  Ed25519-only envelope outright at release N+2. That would remove the one way back: while a
+  consumer requires `Hybrid`, notaio must not return to Ed25519 alone, and if the ML-DSA transit
+  key is lost or a flaw is found in `ml-dsa`, the consumers move to `Any` first and notaio second
+  (mediatore ADR-0085, decision 4). A consumer that cannot say `Any` has no rollback but to
+  stop. `Any` is never a default, every entry point that takes no options requires both halves,
+  and choosing it is visible at the call site (`with_signatures`, `accept_with`,
+  `accept_audience_with`). This replaces phase 6's last step in roadmap 06.
 
 The CALM step is deferred: notaio has no CALM model yet, so `docs/architecture.md` takes the change
 (ADD rule, step 2).

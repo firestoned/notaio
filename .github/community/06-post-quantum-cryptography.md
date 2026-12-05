@@ -8,6 +8,8 @@
   checked (section 3). Section 2 is the survey as it was on 2026-12-03; section 7 says where
   each site stands now. Release N shipped in v0.12.0 and release N+1 in v0.13.0
   (2026-12-05); a consumer requires `Hybrid` when it pins v0.13.0 or asks for it by name.
+  Amended 2026-12-05: the conformance suites are signed hybrid, `Any` stays as the rollback path
+  (ADR-0030), and post-quantum TLS is required by default (ADR-0031).
 - **Milestone:** M4 in [`ROADMAPS.md`](../../ROADMAPS.md)
 - **Related:** `.claude/rules/post-quantum-cryptography.md` (the rule this roadmap brings the
   repository up to); ADR-0002 (the bundle contract), ADR-0004 (signing key custody in OpenBao
@@ -190,6 +192,9 @@ ADR-0030's rollout replaces phases 2 to 6 above, since an old consumer accepts a
    **Done 2026-12-03**: `crates/notaio/src/tls.rs`, `ring` out of the build, the negotiated group
    logged per server, `NOTAIO_TLS_REQUIRE_PQ`; `e2e_openbao` negotiates `X25519MLKEM768` with
    OpenBao 2.7. S4 and S5 are post-quantum wherever the server offers it.
+   **Required by default since 2026-12-05** (ADR-0031, decision 3 amended): unset,
+   `NOTAIO_TLS_REQUIRE_PQ` is on, and `false` allows the classical fallback for a server before
+   OpenBao 2.7 or Kubernetes 1.33. The e2e kind clusters run Kubernetes 1.36.
 2. Release N: the bundle crate verifies ML-DSA-65 and offers `Hybrid`; notaio can sign with both
    keys; conformance vectors. **Built 2026-12-03**: typed `TrustedKeys`, `SignatureRequirement`,
    `HybridIncomplete`, `MlDsa65Signer`, `sign_bundle_with`; `NOTAIO_OPENBAO_ML_DSA_KEY` and its
@@ -211,4 +216,9 @@ ADR-0030's rollout replaces phases 2 to 6 above, since an old consumer accepts a
    every e2e suite verifies with the defaults. The policy and audience conformance suites stay
    signed with one Ed25519 key and are run under `Any` (ADR-0030, release N+1 notes). A consumer
    that moves its pin to v0.13.0 without the ML-DSA key refuses every bundle.
+   **Amended 2026-12-05** (ADR-0030): the policy and audience suites are signed hybrid, list a
+   key of each algorithm with its `algorithm`, and are verified under the defaults. Phase 6's
+   last step (the crate refusing an Ed25519-only envelope outright) is dropped: `Any` stays,
+   asked for by name, because it is how consumers step back before notaio may (mediatore
+   ADR-0085, decision 4).
 6. Phase 7 (external signatures) is unchanged.

@@ -379,9 +379,9 @@ ci-code-changed: ## Print true/false: does the diff against BASE_REF touch build
 
 # ----- kind ------------------------------------------------------------------
 
-KIND_VERSION       ?= 0.24.0
+KIND_VERSION       ?= 0.33.0
 KIND_CLUSTER_NAME  ?= notaio-dev
-KIND_NODE_IMAGE    ?= kindest/node:v1.31.0
+KIND_NODE_IMAGE    ?= kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed
 KIND_IMAGE          = $(REGISTRY)/$(ORG)/$(BINARY):local-dev
 
 # A kubeconfig scoped to the kind cluster, so nothing here depends on (or

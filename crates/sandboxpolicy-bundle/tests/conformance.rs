@@ -12,8 +12,9 @@ use sandboxpolicy_bundle::conformance::{
     audience_suite, run, run_audience, suite, Expect, AUDIENCE_PAYLOAD_SCHEMA_JSON,
     AUDIENCE_PAYLOAD_SCHEMA_V2_JSON, PAYLOAD_SCHEMA_JSON, PAYLOAD_SCHEMA_V4_JSON,
 };
+use sandboxpolicy_bundle::conformance::{TrustedKey, Vector};
 use sandboxpolicy_bundle::{
-    AUDIENCE_PAYLOAD_TYPE, AUDIENCE_SCHEMA, PAYLOAD_TYPE, SCHEMA, SCHEMA_V4,
+    SignatureAlgorithm, AUDIENCE_PAYLOAD_TYPE, AUDIENCE_SCHEMA, PAYLOAD_TYPE, SCHEMA, SCHEMA_V4,
 };
 
 #[test]
@@ -281,4 +282,62 @@ fn the_hybrid_suite_covers_every_case_a_consumer_can_see() {
     }
     let algorithms: BTreeSet<&str> = s.keys.iter().map(|k| k.algorithm.as_str()).collect();
     assert_eq!(algorithms, BTreeSet::from(["ed25519", "ml-dsa-65"]));
+}
+
+/// Both suites trust exactly one key of each algorithm, as a consumer of notaio's hybrid bundles
+/// does (ADR-0030, decision 8 as amended 2026-12-05).
+fn assert_one_key_of_each(keys: &[TrustedKey]) {
+    let algorithms: Vec<SignatureAlgorithm> = keys.iter().map(|k| k.algorithm).collect();
+    assert_eq!(algorithms, SignatureAlgorithm::HYBRID.to_vec(), "{keys:#?}");
+}
+
+#[test]
+fn the_policy_and_audience_suites_trust_a_key_of_each_algorithm() {
+    assert_one_key_of_each(&suite().unwrap().trusted_keys);
+    assert_one_key_of_each(&audience_suite().unwrap().trusted_keys);
+}
+
+/// `v` with every signature but the Ed25519 one's key id removed, expected refused for the missing
+/// ML-DSA-65 half.
+fn stripped(v: &Vector, keys: &[TrustedKey]) -> Vector {
+    let ed = keys
+        .iter()
+        .find(|k| k.algorithm == SignatureAlgorithm::Ed25519)
+        .unwrap();
+    let mut v = v.clone();
+    v.envelope.signatures.retain(|s| s.keyid == ed.key_id);
+    v.expect = Expect::Refused {
+        error: "HybridIncomplete".into(),
+    };
+    v
+}
+
+/// The policy and audience suites run under a consumer's defaults, which require both halves: each
+/// accepted vector, its ML-DSA-65 signature stripped, is refused. This fails if the suites go back
+/// to `SignatureRequirement::Any`, or to Ed25519-only envelopes.
+#[test]
+fn every_accepted_vector_is_refused_with_its_ml_dsa_half_stripped() {
+    let s = suite().unwrap();
+    let keys = s.keys().unwrap();
+    let mut checked = 0;
+    for v in s
+        .vectors
+        .iter()
+        .filter(|v| matches!(v.expect, Expect::Accepted { .. }))
+    {
+        run(&s, &stripped(v, &s.trusted_keys), &keys).unwrap_or_else(|e| panic!("{}: {e}", v.name));
+        checked += 1;
+    }
+    let a = audience_suite().unwrap();
+    let akeys = a.keys().unwrap();
+    for v in a
+        .vectors
+        .iter()
+        .filter(|v| matches!(v.expect, Expect::Accepted { .. }))
+    {
+        run_audience(&a, &stripped(v, &a.trusted_keys), &akeys)
+            .unwrap_or_else(|e| panic!("{}: {e}", v.name));
+        checked += 1;
+    }
+    assert!(checked > 0, "no accepted vector to strip");
 }

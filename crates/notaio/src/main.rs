@@ -164,10 +164,17 @@ async fn run_controller() -> anyhow::Result<()> {
     let require_pq =
         notaio::cli::tls_require_pq(std::env::var(ENV_TLS_REQUIRE_PQ).ok().as_deref())?;
     notaio::tls::install(require_pq)?;
-    tracing::info!(
-        require_pq,
-        "TLS: aws-lc-rs, X25519MLKEM768 preferred (ADR-0031)"
-    );
+    if require_pq {
+        tracing::info!(
+            require_pq,
+            "TLS: aws-lc-rs, post-quantum key exchange required (ADR-0031)"
+        );
+    } else {
+        tracing::warn!(
+            require_pq,
+            "TLS: aws-lc-rs, X25519MLKEM768 preferred, classical fallback allowed by {ENV_TLS_REQUIRE_PQ}=false (ADR-0031)"
+        );
+    }
 
     let lifetime_secs =
         bundle_lifetime_seconds(std::env::var(ENV_BUNDLE_LIFETIME).ok().as_deref())?;

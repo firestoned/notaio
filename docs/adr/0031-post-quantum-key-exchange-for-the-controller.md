@@ -3,7 +3,8 @@
 - **Status:** Accepted
 - **Date:** 2026-12-03
 - **Deciders:** Erick Bourgeois
-- **Amended:** 2026-12-04 (the startup probe retries while it cannot connect)
+- **Amended:** 2026-12-04 (the startup probe retries while it cannot connect); 2026-12-05
+  (post-quantum key exchange required by default, decision 3)
 - **Related:** Roadmap 06 (decision 5); `.claude/rules/post-quantum-cryptography.md`; ADR-0004
   (notaio's TLS 1.3 connection to OpenBao), ADR-0010 (the controller's only listener, plain HTTP),
   ADR-0012 (image scanning). Threat model T8.2.
@@ -43,6 +44,9 @@ Facts checked 2026-12-03:
    set, the controller offers only post-quantum groups and fails to start if a server cannot
    negotiate one. Roadmap 06 turns it on by default once the supported OpenBao and Kubernetes
    versions all offer it.
+   *Amended 2026-12-05: on by default.* Unset or empty, `NOTAIO_TLS_REQUIRE_PQ` is on;
+   `false` or `0` allows the classical fallback of decision 2, and the controller then logs a
+   `warn` at startup saying so.
 4. **The bundle crate is untouched.** `sandboxpolicy-bundle` and `sandboxpolicy-types` have no TLS
    and no C (ADR-0014); `aws-lc-rs` is in the `notaio` binary only, and
    `make bundle-deps-check` keeps it so.
@@ -57,6 +61,18 @@ refuse a new pod's connections until it has synced the pod's rules, and the prob
 window. A failed handshake is not retried. Found on a k0s cluster, where every OpenBao probe was
 refused at startup while signing, seconds later, went through.
 
+Amended 2026-12-05: post-quantum key exchange is required by default (decision 3). Every
+Kubernetes release still supported upstream (1.33 and later) is built with a Go that offers
+`X25519MLKEM768` by default, as is OpenBao 2.7, and the test cluster has run with the requirement
+on since 2026-12-04 with OpenBao 2.7 and its API server both negotiating it. A default that
+prefers but accepts a classical group leaves the OpenBao login and token open to harvest now,
+decrypt later wherever a server is silently downgraded; the post-quantum rule says a session must
+not rest on a curve alone, and a verifier fails closed. The cost: a controller upgraded against
+an API server older than 1.33, or an OpenBao older than 2.7, cannot reach it until the operator
+sets `NOTAIO_TLS_REQUIRE_PQ=false` (the release notes and the install guide say so). The kind
+clusters of the e2e suites move from Kubernetes 1.31 to 1.36 (kind 0.33.0), so every suite runs
+with the default.
+
 The CALM step is deferred: notaio has no CALM model yet, so `docs/architecture.md` takes the change
 (ADD rule, step 2).
 
@@ -66,7 +82,7 @@ The CALM step is deferred: notaio has no CALM model yet, so `docs/architecture.m
 | --- | --- | --- |
 | Recorded controller traffic decrypted later by a quantum attacker | I | `X25519MLKEM768` negotiated where the server offers it (decision 1) |
 | A flaw in ML-KEM | I | Hybrid group: X25519 must fall too |
-| A classical-only server silently accepted | I | Logged (decision 2); refused when `NOTAIO_TLS_REQUIRE_PQ` is set (decision 3) |
+| A classical-only server silently accepted | I | Refused by default (decision 3, amended 2026-12-05); with `NOTAIO_TLS_REQUIRE_PQ=false`, logged as a `warn` (decision 2) |
 | A C provider widens the controller's attack surface | E | Confined to the binary (decision 4); the image is scanned (ADR-0012) |
 
 ## Consequences
