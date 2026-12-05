@@ -59,16 +59,18 @@ impl SignatureAlgorithm {
 #[serde(rename_all = "lowercase")]
 pub enum SignatureRequirement {
     /// One valid signature from a trusted key, of either algorithm: what every consumer did before
-    /// ADR-0030. The default until release N+1.
-    #[default]
+    /// ADR-0030. Accepts a bundle a quantum attacker could forge from the Ed25519 public key, so a
+    /// consumer chooses it explicitly, and only while its signer is not hybrid yet.
     Any,
     /// A valid Ed25519 signature **and** a valid ML-DSA-65 signature, each from a trusted key. A
-    /// missing, forged or untrusted half is refused.
+    /// missing, forged or untrusted half is refused. The default since release N+1 (ADR-0030,
+    /// decision 7, step 4).
+    #[default]
     Hybrid,
 }
 
 impl SignatureRequirement {
-    /// Is this the default (`Any`)?
+    /// Is this `Any`, the requirement a consumer must ask for by name?
     pub fn is_any(&self) -> bool {
         *self == SignatureRequirement::Any
     }
@@ -210,20 +212,30 @@ pub struct VerifyOptions {
     /// by a compromised or misconfigured signer, would otherwise stay valid for as long as it says.
     /// A consumer may lower it, never usefully raise it past what notaio signs.
     pub max_lifetime: SignedDuration,
-    /// Which signatures must verify (ADR-0030, decision 5). `Any` from [`VerifyOptions::at`],
-    /// until release N+1 makes `Hybrid` the default.
+    /// Which signatures must verify (ADR-0030, decision 5). `Hybrid` from [`VerifyOptions::at`]
+    /// since release N+1: an Ed25519-only envelope is refused unless the consumer asks for `Any`.
     pub signatures: SignatureRequirement,
 }
 
 impl VerifyOptions {
+    /// The defaults at `now`: no minimum version, the default clock skew and lifetime, and both
+    /// halves of a hybrid signature required (ADR-0030).
     pub fn at(now: Timestamp) -> Self {
         VerifyOptions {
             now,
             min_version: None,
             max_clock_skew: SignedDuration::from_secs(DEFAULT_MAX_CLOCK_SKEW_SECONDS),
             max_lifetime: SignedDuration::from_secs(MAX_BUNDLE_LIFETIME_SECONDS),
-            signatures: SignatureRequirement::Any,
+            signatures: SignatureRequirement::Hybrid,
         }
+    }
+
+    /// These options with another signature requirement. `Any` is the downgrade a consumer takes
+    /// on purpose, for a signer that is not hybrid yet; it is never the default.
+    #[must_use]
+    pub fn with_signatures(mut self, signatures: SignatureRequirement) -> Self {
+        self.signatures = signatures;
+        self
     }
 }
 

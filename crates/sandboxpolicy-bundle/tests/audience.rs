@@ -69,6 +69,12 @@ fn payload(version: u64) -> AudienceBundlePayload {
     AudienceBundlePayload::new(meta(version, now()), content()).unwrap()
 }
 
+/// These tests are about everything but the signature requirement, so they sign with one Ed25519
+/// key and ask for `Any` by name; `tests/hybrid.rs` covers the requirement and its default.
+fn any_at(now: Timestamp) -> VerifyOptions {
+    VerifyOptions::at(now).with_signatures(SignatureRequirement::Any)
+}
+
 fn signer() -> Ed25519Signer {
     Ed25519Signer::from_seed("test-key", [7u8; 32])
 }
@@ -119,7 +125,7 @@ fn audience_bundle_round_trips() {
     let s = signer();
     let env = sign_audience_bundle(&payload(2), &s).unwrap();
     assert_eq!(env.payload_type, AUDIENCE_PAYLOAD_TYPE);
-    let out = verify_audience_bundle(&env, &trusted(&s), &VerifyOptions::at(now())).unwrap();
+    let out = verify_audience_bundle(&env, &trusted(&s), &any_at(now())).unwrap();
     assert_eq!(out.meta.version, 2);
     assert_eq!(out.content.definition, definition());
     assert_eq!(out.schema, AUDIENCE_SCHEMA);
@@ -154,7 +160,7 @@ fn canonical_bytes_are_pinned() {
 fn a_policy_bundle_never_verifies_as_an_audience_bundle() {
     let s = signer();
     let env = sign_bundle(&policy_payload(), &s).unwrap();
-    let err = verify_audience_bundle(&env, &trusted(&s), &VerifyOptions::at(now())).unwrap_err();
+    let err = verify_audience_bundle(&env, &trusted(&s), &any_at(now())).unwrap_err();
     assert!(matches!(err, BundleError::PayloadType(_)), "{err}");
 }
 
@@ -162,7 +168,7 @@ fn a_policy_bundle_never_verifies_as_an_audience_bundle() {
 fn an_audience_bundle_never_verifies_as_a_policy_bundle() {
     let s = signer();
     let env = sign_audience_bundle(&payload(1), &s).unwrap();
-    let err = verify_bundle(&env, &trusted(&s), &VerifyOptions::at(now())).unwrap_err();
+    let err = verify_bundle(&env, &trusted(&s), &any_at(now())).unwrap_err();
     assert!(matches!(err, BundleError::PayloadType(_)), "{err}");
 }
 
@@ -172,7 +178,7 @@ fn a_relabelled_envelope_has_no_valid_signature() {
     let s = signer();
     let mut env = sign_bundle(&policy_payload(), &s).unwrap();
     env.payload_type = AUDIENCE_PAYLOAD_TYPE.to_string();
-    let err = verify_audience_bundle(&env, &trusted(&s), &VerifyOptions::at(now())).unwrap_err();
+    let err = verify_audience_bundle(&env, &trusted(&s), &any_at(now())).unwrap_err();
     assert_eq!(err, BundleError::NoValidSignature);
 }
 
@@ -187,7 +193,7 @@ fn tampered_definition_is_rejected() {
         "test-key",
         &STANDARD_SIG.decode(&env.signatures[0].sig).unwrap(),
     );
-    let err = verify_audience_bundle(&forged, &trusted(&s), &VerifyOptions::at(now())).unwrap_err();
+    let err = verify_audience_bundle(&forged, &trusted(&s), &any_at(now())).unwrap_err();
     assert_eq!(err, BundleError::NoValidSignature);
 }
 
@@ -197,7 +203,7 @@ fn a_digest_that_does_not_match_the_content_is_rejected() {
     let mut p = payload(1);
     p.content_digest = "sha256:00".into();
     let env = sign_audience_bundle(&p, &s).unwrap();
-    let err = verify_audience_bundle(&env, &trusted(&s), &VerifyOptions::at(now())).unwrap_err();
+    let err = verify_audience_bundle(&env, &trusted(&s), &any_at(now())).unwrap_err();
     assert_eq!(err, BundleError::DigestMismatch);
 }
 
@@ -207,7 +213,7 @@ fn a_wrong_schema_is_rejected() {
     let mut p = payload(1);
     p.schema = SCHEMA.to_string();
     let env = sign_audience_bundle(&p, &s).unwrap();
-    let err = verify_audience_bundle(&env, &trusted(&s), &VerifyOptions::at(now())).unwrap_err();
+    let err = verify_audience_bundle(&env, &trusted(&s), &any_at(now())).unwrap_err();
     assert!(matches!(err, BundleError::Schema(_)), "{err}");
 }
 
@@ -240,7 +246,7 @@ fn a_registry_definition_is_signed_as_v2_and_round_trips() {
         "sandbox.firestoned.io/audience-bundle/v2"
     );
     let env = sign_audience_bundle(&p, &s).unwrap();
-    let out = verify_audience_bundle(&env, &trusted(&s), &VerifyOptions::at(now())).unwrap();
+    let out = verify_audience_bundle(&env, &trusted(&s), &any_at(now())).unwrap();
     assert_eq!(out.content.definition.role, AudienceRole::Registry);
     assert!(String::from_utf8(out.content.canonical_bytes().unwrap())
         .unwrap()
@@ -259,7 +265,7 @@ fn a_v1_payload_carrying_a_role_is_rejected() {
     let mut p = AudienceBundlePayload::new(meta(1, now()), registry_content()).unwrap();
     p.schema = AUDIENCE_SCHEMA.to_string();
     let env = sign_audience_bundle(&p, &s).unwrap();
-    let err = verify_audience_bundle(&env, &trusted(&s), &VerifyOptions::at(now())).unwrap_err();
+    let err = verify_audience_bundle(&env, &trusted(&s), &any_at(now())).unwrap_err();
     assert!(matches!(err, BundleError::Schema(_)), "{err}");
 }
 
@@ -269,7 +275,7 @@ fn a_v2_payload_that_is_not_a_registry_is_rejected() {
     let mut p = payload(1);
     p.schema = AUDIENCE_SCHEMA_V2.to_string();
     let env = sign_audience_bundle(&p, &s).unwrap();
-    let err = verify_audience_bundle(&env, &trusted(&s), &VerifyOptions::at(now())).unwrap_err();
+    let err = verify_audience_bundle(&env, &trusted(&s), &any_at(now())).unwrap_err();
     assert!(matches!(err, BundleError::Schema(_)), "{err}");
 }
 
@@ -278,7 +284,7 @@ fn an_expired_audience_bundle_is_rejected() {
     let s = signer();
     let env = sign_audience_bundle(&payload(1), &s).unwrap();
     let later = now() + SignedDuration::from_hours(1);
-    let err = verify_audience_bundle(&env, &trusted(&s), &VerifyOptions::at(later)).unwrap_err();
+    let err = verify_audience_bundle(&env, &trusted(&s), &any_at(later)).unwrap_err();
     assert!(matches!(err, BundleError::Expired(_)), "{err}");
 }
 
@@ -301,16 +307,39 @@ fn the_floor_refuses_an_older_audience_bundle_and_is_apart_from_policies() {
     let mut floor = MemoryFloor::default();
 
     let v2 = sign_audience_bundle(&payload(2), &s).unwrap();
-    floor::accept_audience(&v2, &keys, now(), "team-a", "artifactory", &mut floor).unwrap();
+    floor::accept_audience_with(
+        &v2,
+        &keys,
+        &any_at(now()),
+        "team-a",
+        "artifactory",
+        &mut floor,
+    )
+    .unwrap();
 
     let v1 = sign_audience_bundle(&payload(1), &s).unwrap();
-    let err =
-        floor::accept_audience(&v1, &keys, now(), "team-a", "artifactory", &mut floor).unwrap_err();
+    let err = floor::accept_audience_with(
+        &v1,
+        &keys,
+        &any_at(now()),
+        "team-a",
+        "artifactory",
+        &mut floor,
+    )
+    .unwrap_err();
     assert_eq!(err, BundleError::Downgrade { got: 1, min: 2 });
 
     // A policy named like the audience starts from its own floor.
     let policy = sign_bundle(&policy_payload(), &s).unwrap();
-    floor::accept(&policy, &keys, now(), "team-a", "artifactory", &mut floor).unwrap();
+    floor::accept_with(
+        &policy,
+        &keys,
+        &any_at(now()),
+        "team-a",
+        "artifactory",
+        &mut floor,
+    )
+    .unwrap();
 }
 
 #[test]
@@ -319,18 +348,41 @@ fn a_recreated_audience_restarts_its_floor() {
     let keys = trusted(&s);
     let mut floor = MemoryFloor::default();
     let v5 = sign_audience_bundle(&payload(5), &s).unwrap();
-    floor::accept_audience(&v5, &keys, now(), "team-a", "artifactory", &mut floor).unwrap();
+    floor::accept_audience_with(
+        &v5,
+        &keys,
+        &any_at(now()),
+        "team-a",
+        "artifactory",
+        &mut floor,
+    )
+    .unwrap();
 
     let mut c = content();
     c.audience.uid = "uid-a2".into();
     let later = now() + SignedDuration::from_mins(1);
     let recreated = AudienceBundlePayload::new(meta(1, later), c).unwrap();
     let env = sign_audience_bundle(&recreated, &s).unwrap();
-    floor::accept_audience(&env, &keys, later, "team-a", "artifactory", &mut floor).unwrap();
+    floor::accept_audience_with(
+        &env,
+        &keys,
+        &any_at(later),
+        "team-a",
+        "artifactory",
+        &mut floor,
+    )
+    .unwrap();
 
     // The old incarnation is now a replay.
-    let err =
-        floor::accept_audience(&v5, &keys, later, "team-a", "artifactory", &mut floor).unwrap_err();
+    let err = floor::accept_audience_with(
+        &v5,
+        &keys,
+        &any_at(later),
+        "team-a",
+        "artifactory",
+        &mut floor,
+    )
+    .unwrap_err();
     assert!(matches!(err, BundleError::StaleIncarnation { .. }), "{err}");
 }
 
@@ -342,7 +394,8 @@ fn another_audiences_bundle_is_refused_and_never_touches_the_floor() {
     let mut floor = MemoryFloor::default();
     let env = sign_audience_bundle(&payload(2), &s).unwrap();
     let err =
-        floor::accept_audience(&env, &keys, now(), "team-a", "nexus", &mut floor).unwrap_err();
+        floor::accept_audience_with(&env, &keys, &any_at(now()), "team-a", "nexus", &mut floor)
+            .unwrap_err();
     assert_eq!(
         err,
         BundleError::WrongSubject {
@@ -372,7 +425,7 @@ fn an_audience_bundle_signed_to_outlive_the_maximum_lifetime_is_rejected() {
     )
     .unwrap();
     let env = sign_audience_bundle(&p, &s).unwrap();
-    let err = verify_audience_bundle(&env, &trusted(&s), &VerifyOptions::at(now())).unwrap_err();
+    let err = verify_audience_bundle(&env, &trusted(&s), &any_at(now())).unwrap_err();
     assert!(
         matches!(err, BundleError::LifetimeTooLong { .. }),
         "{err:?}"
@@ -395,7 +448,7 @@ fn ca_content() -> AudienceBundleContent {
 fn sign_and_verify(p: &AudienceBundlePayload) -> Result<AudienceBundlePayload, BundleError> {
     let s = signer();
     let env = sign_audience_bundle(p, &s).unwrap();
-    verify_audience_bundle(&env, &trusted(&s), &VerifyOptions::at(now()))
+    verify_audience_bundle(&env, &trusted(&s), &any_at(now()))
 }
 
 /// DSSE pre-authentication encoding, written out so a test can sign bytes no payload type
@@ -488,7 +541,7 @@ fn an_unknown_top_level_field_is_ignored() {
     let body = serde_json::to_vec(&json).unwrap();
     let sig = s.sign(&pae(AUDIENCE_PAYLOAD_TYPE, &body)).unwrap();
     let env = audience_envelope(&body, s.key_id(), &sig);
-    let out = verify_audience_bundle(&env, &trusted(&s), &VerifyOptions::at(now())).unwrap();
+    let out = verify_audience_bundle(&env, &trusted(&s), &any_at(now())).unwrap();
     assert_eq!(out.content, content());
 }
 
@@ -545,7 +598,7 @@ fn an_explicit_match_mark_is_accepted_as_match() {
     let body = serde_json::to_vec(&json).unwrap();
     let sig = s.sign(&pae(AUDIENCE_PAYLOAD_TYPE, &body)).unwrap();
     let env = audience_envelope(&body, s.key_id(), &sig);
-    let out = verify_audience_bundle(&env, &trusted(&s), &VerifyOptions::at(now())).unwrap();
+    let out = verify_audience_bundle(&env, &trusted(&s), &any_at(now())).unwrap();
     assert_eq!(out.traps.body, TrapsBody::Match);
 }
 
@@ -560,8 +613,7 @@ fn a_tampered_mark_fails_verification() {
             "test-key",
             &STANDARD_SIG.decode(&env.signatures[0].sig).unwrap(),
         );
-        let err =
-            verify_audience_bundle(&forged, &trusted(&s), &VerifyOptions::at(now())).unwrap_err();
+        let err = verify_audience_bundle(&forged, &trusted(&s), &any_at(now())).unwrap_err();
         assert_eq!(err, BundleError::NoValidSignature);
     }
 }
@@ -585,6 +637,6 @@ fn an_unknown_mark_is_refused_as_malformed() {
     let body = serde_json::to_vec(&json).unwrap();
     let sig = s.sign(&pae(AUDIENCE_PAYLOAD_TYPE, &body)).unwrap();
     let env = audience_envelope(&body, s.key_id(), &sig);
-    let err = verify_audience_bundle(&env, &trusted(&s), &VerifyOptions::at(now())).unwrap_err();
+    let err = verify_audience_bundle(&env, &trusted(&s), &any_at(now())).unwrap_err();
     assert!(matches!(err, BundleError::Malformed(_)), "{err}");
 }

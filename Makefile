@@ -532,12 +532,13 @@ E2E_SUITES = install bundle rbac admission leader compose schema-v4 audience ope
 # The platform audience namespace the audience suite turns on (ADR-0020).
 E2E_PLATFORM_NAMESPACE ?= notaio-e2e-platform
 
-# Every suite verifies bundles against OpenBao's public key, the one setup.sh printed.
+# Every suite verifies bundles against OpenBao's two public keys, Ed25519 and ML-DSA-65
+# (ADR-0030), the ones setup.sh printed.
 E2E_ENV = KUBECONFIG=$(KIND_KUBECONFIG) \
 	NOTAIO_E2E_NAMESPACE=$(NAMESPACE) \
 	NOTAIO_E2E_POLICY_NAMESPACE=$(E2E_POLICY_NAMESPACE) \
 	NOTAIO_E2E_OPENBAO_PUBLIC_KEY="$$(cat $(KIND_OPENBAO_STATE)/notaio-public-key.txt)" \
-	NOTAIO_E2E_OPENBAO_ML_DSA_PUBLIC_KEY="$$(cat $(KIND_OPENBAO_STATE)/notaio-mldsa-public-key.txt 2>/dev/null)"
+	NOTAIO_E2E_OPENBAO_ML_DSA_PUBLIC_KEY="$$(cat $(KIND_OPENBAO_STATE)/notaio-mldsa-public-key.txt)"
 
 define run-e2e-suite
 	@echo "Running $(1) against kind-$(KIND_CLUSTER_NAME)..."
@@ -719,18 +720,21 @@ openbao-e2e: ## e2e_openbao on an existing test cluster with dev/openbao (CLUSTE
 	 NOTAIO_E2E_NAMESPACE=$(NAMESPACE) \
 	 NOTAIO_E2E_POLICY_NAMESPACE=$(E2E_POLICY_NAMESPACE) \
 	 NOTAIO_E2E_OPENBAO_PUBLIC_KEY="$$(cat $(OPENBAO_STATE)/notaio-public-key.txt)" \
+	 NOTAIO_E2E_OPENBAO_ML_DSA_PUBLIC_KEY="$$(cat $(OPENBAO_STATE)/notaio-mldsa-public-key.txt)" \
 	 cargo test -p notaio --test e2e_openbao -- --ignored --nocapture --test-threads=1; \
 	 rc=$$?; \
 	 dev/openbao/setup.sh $(CLUSTER_KUBECONFIG) $(OPENBAO_STATE) >/dev/null || true; \
 	 $(MAKE) -s cluster-undeploy; \
 	 exit $$rc
 
-cluster-smoke: ## Read-only smoke test of an installed notaio on CLUSTER_KUBECONFIG; OPENBAO_PUBLIC_KEY is "notaio:v<N> <base64>"
+cluster-smoke: ## Read-only smoke test of an installed notaio on CLUSTER_KUBECONFIG; OPENBAO_PUBLIC_KEY is "notaio:v<N> <base64>", OPENBAO_ML_DSA_PUBLIC_KEY "notaio-mldsa:v<N> <base64>"
 	@test -n "$(CLUSTER_KUBECONFIG)" || { echo "set CLUSTER_KUBECONFIG"; exit 1; }
 	@test -n "$(OPENBAO_PUBLIC_KEY)" || { echo "set OPENBAO_PUBLIC_KEY to the signer's 'notaio:v<N> <base64 public key>'"; exit 1; }
+	@test -n "$(OPENBAO_ML_DSA_PUBLIC_KEY)" || { echo "set OPENBAO_ML_DSA_PUBLIC_KEY to the signer's 'notaio-mldsa:v<N> <base64 public key>' (ADR-0030)"; exit 1; }
 	@KUBECONFIG=$(CLUSTER_KUBECONFIG) \
 	 NOTAIO_E2E_NAMESPACE=$(NAMESPACE) \
 	 NOTAIO_E2E_OPENBAO_PUBLIC_KEY="$(OPENBAO_PUBLIC_KEY)" \
+	 NOTAIO_E2E_OPENBAO_ML_DSA_PUBLIC_KEY="$(OPENBAO_ML_DSA_PUBLIC_KEY)" \
 	 cargo test -p notaio --test e2e_smoke -- --ignored --nocapture --test-threads=1
 
 kind-e2e: ## Run every e2e suite, in sequence, against one kind cluster

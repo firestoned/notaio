@@ -29,9 +29,16 @@ fn signer() -> Ed25519Signer {
     Ed25519Signer::from_seed("test-key", [7u8; 32])
 }
 
+/// The second half of the hybrid `accept` requires by default (ADR-0030).
+fn ml_signer() -> MlDsa65Signer {
+    MlDsa65Signer::from_seed("test-key-mldsa", [9u8; 32])
+}
+
 fn keys() -> TrustedKeys {
     let mut k = TrustedKeys::new();
     k.insert("test-key", signer().verifying_key_bytes())
+        .unwrap();
+    k.insert_ml_dsa_65("test-key-mldsa", &ml_signer().verifying_key_bytes())
         .unwrap();
     k
 }
@@ -81,7 +88,11 @@ fn bundle(uid: &str, version: u64, issued: Timestamp) -> Envelope {
         issued_at: issued,
         not_after: issued + SignedDuration::from_hours(HOURS_PER_DAY),
     };
-    sign_bundle(&BundlePayload::new(meta, content).unwrap(), &signer()).unwrap()
+    sign_bundle_with(
+        &BundlePayload::new(meta, content).unwrap(),
+        &[&signer(), &ml_signer()],
+    )
+    .unwrap()
 }
 
 /// A fresh, empty directory under cargo's per-test temporary directory.

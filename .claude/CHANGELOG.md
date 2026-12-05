@@ -2,6 +2,69 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-04 20:45] - Hybrid signatures required: release N+1 (ADR-0030, roadmap 06)
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `crates/sandboxpolicy-bundle/src/verify.rs`: `SignatureRequirement::Hybrid` is the default of
+  the type and of `VerifyOptions::at`; `VerifyOptions::with_signatures` asks for `Any` by name.
+- `crates/sandboxpolicy-bundle/src/floor.rs`: `accept_with` and `accept_audience_with` take the
+  consumer's options; `accept` and `accept_audience` use the defaults, so they require both
+  halves.
+- `crates/sandboxpolicy-bundle/src/conformance.rs`: `run` and `run_audience` verify the policy
+  and audience suites under `Any`, by name. The vector files are unchanged.
+- `crates/sandboxpolicy-bundle/examples/verify_and_record.rs`: takes the ML-DSA key id and public
+  key beside the Ed25519 ones.
+- `crates/notaio/src/openbao.rs`: `choose_signer` refuses OpenBao without
+  `NOTAIO_OPENBAO_ML_DSA_KEY` and a development seed without `NOTAIO_SIGNING_ML_DSA_KEY_FILE`,
+  naming the variable; `TransitConfig::ml_dsa` and the development ML-DSA key are no longer
+  optional; `sign_ml_dsa` returns its result directly.
+- `crates/notaio/src/signer.rs`, `main.rs`: the signer always holds both keys; `is_hybrid` and the
+  `hybrid` log field are gone, the description names both keys.
+- `crates/notaio/src/reference.rs`, `docs/src/reference/`: the variables as required; the
+  conformance page says which requirement each suite runs under.
+- `deploy/controller/20-deployment.yaml`: `NOTAIO_OPENBAO_ML_DSA_KEY=notaio-mldsa` is set.
+- `Makefile`: the e2e targets need the ML-DSA public key; `cluster-smoke` takes
+  `OPENBAO_ML_DSA_PUBLIC_KEY`; `openbao-e2e` passes it.
+- `crates/notaio/tests/common/mod.rs`, `e2e_openbao.rs`: every suite trusts both keys and verifies
+  with the defaults; a consumer with the Ed25519 key alone is refused, and accepted under `Any`.
+- Docs: ADR-0030 (release N+1 notes), `architecture.md`, `guides/consume-a-bundle.md`,
+  `guides/openbao-signer.md`, `guides/install.md` (upgrade order), `developer/index.md`,
+  roadmap 06, `ROADMAPS.md`.
+
+### Why
+With `Any` the default, a consumer that set nothing accepted a bundle a quantum attacker could
+forge from the Ed25519 public key (post-quantum rule, items 1 and 4; ADR-0030, decision 7, step
+4). Not to merge before consumers trust the ML-DSA key: one that moves its pin without it refuses
+every bundle.
+
+### Tests
+`tests/hybrid.rs`: the default is `Hybrid`, the default refuses an Ed25519-only envelope and
+accepts a hybrid one, `accept` and `accept_audience` refuse it and leave the floor alone,
+`accept_with` under `Any` takes it. `openbao_tests`: an Ed25519 key alone is refused for both
+signers, naming the variable. `signer_tests`: both halves signed, either key missing at the
+consumer refuses. `tests/floor.rs` signs hybrid; `bundle.rs`, `audience.rs` and `v4.rs` ask for
+`Any` by name. fmt-check, lint, test (492), manifests-check, docs-reference-check,
+conformance-check, bundle-deps-check, air-check, license-check, policy-lint and `make docs` green.
+`make kind-e2e-ci E2E_SUITE=all` on a fresh cluster: all nine suites, 24 of 24, every bundle
+verified with the defaults against both of OpenBao's keys.
+
+### Threat model pass
+Full pass, stamp bumped to 2026-12-04. The hybrid row is now required on both sides; the T8.2
+custody row names two keys and the refusal of one; the "Not covered yet" quantum row narrows to
+consumers on an earlier crate or on `Any` by name. No knob, lint rule, RBAC, admission or network
+change. `docs/air/` unchanged.
+
+### Impact
+- [x] Breaking change (CRD schema, bundle schema, public API): `VerifyOptions::at`, `accept` and
+  `accept_audience` require both signatures; `TransitConfig`, `SignerChoice` and `sign_ml_dsa`
+  changed shape. The bundle format is unchanged.
+- [x] Requires cluster rollout (CRDs, profiles or controller): a controller without
+  `NOTAIO_OPENBAO_ML_DSA_KEY` no longer starts.
+- [ ] Config or examples change only
+- [ ] Documentation only
+
 ## [2026-12-04 15:30] - Release prep for v0.12.1
 
 **Author:** Erick Bourgeois

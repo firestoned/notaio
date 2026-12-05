@@ -24,7 +24,11 @@ fn no_signer_configured() {
 
 #[test]
 fn development_signer_with_its_default_key_id() {
-    let c = choose_signer(env(&[("NOTAIO_SIGNING_KEY_FILE", "/k/seed")])).unwrap();
+    let c = choose_signer(env(&[
+        ("NOTAIO_SIGNING_KEY_FILE", "/k/seed"),
+        ("NOTAIO_SIGNING_ML_DSA_KEY_FILE", "/k/mldsa"),
+    ]))
+    .unwrap();
     let SignerChoice::Development {
         key_file,
         key_id,
@@ -35,7 +39,7 @@ fn development_signer_with_its_default_key_id() {
     };
     assert_eq!(key_file, PathBuf::from("/k/seed"));
     assert_eq!(key_id, "dev");
-    assert_eq!(ml_dsa, None, "Ed25519 alone unless asked for");
+    assert_eq!(ml_dsa, (PathBuf::from("/k/mldsa"), "dev-mldsa".to_string()));
 }
 
 #[test]
@@ -43,6 +47,7 @@ fn openbao_signer_with_defaults() {
     let c = choose_signer(env(&[
         ("NOTAIO_OPENBAO_ADDR", "https://openbao.openbao.svc:8200"),
         ("NOTAIO_OPENBAO_CA_FILE", "/ca/ca.crt"),
+        ML_DSA,
     ]))
     .unwrap();
     let SignerChoice::OpenBao(t) = c else {
@@ -58,13 +63,20 @@ fn openbao_signer_with_defaults() {
         PathBuf::from("/var/run/secrets/openbao/token")
     );
     assert_eq!(t.key_version, None, "unpinned signs with the latest");
-    assert_eq!(t.ml_dsa, None, "Ed25519 alone unless asked for (ADR-0030)");
+    assert_eq!(
+        t.ml_dsa,
+        TransitKey {
+            name: "notaio-mldsa".into(),
+            version: None
+        }
+    );
 }
 
 fn openbao_with_version(v: &str) -> Result<SignerChoice, SignError> {
     choose_signer(env(&[
         ("NOTAIO_OPENBAO_ADDR", "https://openbao.openbao.svc:8200"),
         ("NOTAIO_OPENBAO_CA_FILE", "/ca/ca.crt"),
+        ML_DSA,
         ("NOTAIO_OPENBAO_KEY_VERSION", v),
     ]))
 }
@@ -180,10 +192,33 @@ fn a_login_response_without_a_token_is_refused() {
     }
 }
 
-// ADR-0030: the second, ML-DSA-65, half of a hybrid, behind configuration.
+// ADR-0030: the second, ML-DSA-65, half of the hybrid, required since release N+1.
 
 const ADDR: (&str, &str) = ("NOTAIO_OPENBAO_ADDR", "https://openbao.openbao.svc:8200");
 const CA: (&str, &str) = ("NOTAIO_OPENBAO_CA_FILE", "/ca/ca.crt");
+const ML_DSA: (&str, &str) = ("NOTAIO_OPENBAO_ML_DSA_KEY", "notaio-mldsa");
+
+/// Release N+1 (ADR-0030, decision 7, step 4): notaio refuses to start with an Ed25519 key
+/// alone, and the refusal names the variable that is missing.
+#[test]
+fn openbao_with_an_ed25519_key_alone_is_refused() {
+    let e = openbao(&[]).unwrap_err();
+    assert!(matches!(e, SignError::Config(_)), "{e:?}");
+    let message = e.to_string();
+    assert!(message.contains("NOTAIO_OPENBAO_ML_DSA_KEY"), "{message}");
+    assert!(message.contains("ADR-0030"), "{message}");
+}
+
+#[test]
+fn a_development_seed_with_an_ed25519_key_alone_is_refused() {
+    let e = choose_signer(env(&[("NOTAIO_SIGNING_KEY_FILE", "/k/seed")])).unwrap_err();
+    assert!(matches!(e, SignError::Config(_)), "{e:?}");
+    let message = e.to_string();
+    assert!(
+        message.contains("NOTAIO_SIGNING_ML_DSA_KEY_FILE"),
+        "{message}"
+    );
+}
 
 fn openbao(extra: &[(&str, &str)]) -> Result<SignerChoice, SignError> {
     let mut pairs = vec![ADDR, CA];
@@ -200,10 +235,10 @@ fn an_ml_dsa_transit_key_makes_openbao_sign_hybrid() {
     };
     assert_eq!(
         t.ml_dsa,
-        Some(TransitKey {
+        TransitKey {
             name: "notaio-mldsa".into(),
             version: None
-        })
+        }
     );
 }
 
@@ -216,7 +251,7 @@ fn the_ml_dsa_key_version_can_be_pinned_on_its_own() {
     .unwrap() else {
         panic!("not the OpenBao signer");
     };
-    assert_eq!(t.ml_dsa.unwrap().version, Some(2));
+    assert_eq!(t.ml_dsa.version, Some(2));
     assert_eq!(t.key_version, None, "the Ed25519 pin is separate");
 }
 
@@ -247,10 +282,7 @@ fn a_development_ml_dsa_seed_makes_the_development_signer_hybrid() {
     let SignerChoice::Development { ml_dsa, .. } = c else {
         panic!("not the development signer: {c:?}");
     };
-    assert_eq!(
-        ml_dsa,
-        Some((PathBuf::from("/k/mldsa"), "dev-mldsa".to_string()))
-    );
+    assert_eq!(ml_dsa, (PathBuf::from("/k/mldsa"), "dev-mldsa".to_string()));
 }
 
 #[test]
@@ -258,7 +290,7 @@ fn an_ml_dsa_seed_without_a_development_signer_is_refused() {
     // Alone it would be an ML-DSA signer without its Ed25519 half; with OpenBao, two custodies.
     let r = choose_signer(env(&[("NOTAIO_SIGNING_ML_DSA_KEY_FILE", "/k/mldsa")]));
     assert!(r.is_err(), "{r:?}");
-    let r = openbao(&[("NOTAIO_SIGNING_ML_DSA_KEY_FILE", "/k/mldsa")]);
+    let r = openbao(&[ML_DSA, ("NOTAIO_SIGNING_ML_DSA_KEY_FILE", "/k/mldsa")]);
     assert!(r.is_err(), "{r:?}");
 }
 

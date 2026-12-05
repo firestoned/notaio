@@ -8,7 +8,7 @@
 //! published, test-only key and fixed clocks, so they are byte for byte reproducible, and
 //! `make conformance-check` fails CI when the checked-in files drift. A consumer reads
 //! [`VECTORS_JSON`] through its git dependency, verifies each vector its own way, and compares with
-//! [`Vector::expect`]; [`run`] does exactly that with this crate's [`accept`].
+//! [`Vector::expect`]; [`run`] does exactly that with this crate's [`accept_with`].
 //!
 //! The key is for these vectors only. Never trust it anywhere else.
 
@@ -17,7 +17,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::floor::{
-    accept, audience_floor_name, check_audience, next_audience_floor, FloorEntry, MemoryFloor,
+    accept_with, audience_floor_name, check_audience, next_audience_floor, FloorEntry, MemoryFloor,
     VersionFloor,
 };
 use crate::{
@@ -200,7 +200,7 @@ pub fn error_name(e: &BundleError) -> &'static str {
     }
 }
 
-/// Checks `vector` with this crate's [`accept`], asking for the suite's policy, and a fresh
+/// Checks `vector` with this crate's [`accept_with`], asking for the suite's policy, and a fresh
 /// in-memory floor: what any consumer's verifier must reproduce. A vector with a `minVersion` is first verified with it.
 ///
 /// # Errors
@@ -208,10 +208,11 @@ pub fn error_name(e: &BundleError) -> &'static str {
 pub fn run(suite: &Suite, vector: &Vector, keys: &TrustedKeys) -> Result<(), String> {
     let (ns, name) = (suite.policy.namespace.as_str(), suite.policy.name.as_str());
     let mut floor = seeded(ns, name, vector)?;
+    let opts = classical(vector.now);
     let outcome = match vector.min_version {
         Some(min) => crate::verify_bundle(&vector.envelope, keys, &with_min(vector.now, min))
-            .and_then(|_| accept(&vector.envelope, keys, vector.now, ns, name, &mut floor)),
-        None => accept(&vector.envelope, keys, vector.now, ns, name, &mut floor),
+            .and_then(|_| accept_with(&vector.envelope, keys, &opts, ns, name, &mut floor)),
+        None => accept_with(&vector.envelope, keys, &opts, ns, name, &mut floor),
     };
     judge(vector, outcome.map(|p| p.meta.version), &floor, ns, name)
 }
@@ -233,7 +234,7 @@ pub fn run_audience(
     let mut floor = seeded(ns, &name, vector)?;
     let opts = match vector.min_version {
         Some(min) => with_min(vector.now, min),
-        None => VerifyOptions::at(vector.now),
+        None => classical(vector.now),
     };
     let outcome = verify_audience_bundle(&vector.envelope, keys, &opts).and_then(|payload| {
         check_audience(&payload, ns, &suite.audience.name)?;
@@ -244,10 +245,18 @@ pub fn run_audience(
     judge(vector, outcome, &floor, ns, &name)
 }
 
+/// The options of the policy and audience suites. Their vectors are signed with one Ed25519 key
+/// and exercise everything but the signature requirement, so they are verified under
+/// `SignatureRequirement::Any`, asked for by name; the hybrid suite ([`run_hybrid`]) is where the
+/// requirement, and a consumer's default, are checked (ADR-0030, decision 8).
+fn classical(now: Timestamp) -> VerifyOptions {
+    VerifyOptions::at(now).with_signatures(SignatureRequirement::Any)
+}
+
 fn with_min(now: Timestamp, min: u64) -> VerifyOptions {
     VerifyOptions {
         min_version: Some(min),
-        ..VerifyOptions::at(now)
+        ..classical(now)
     }
 }
 

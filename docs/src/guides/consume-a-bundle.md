@@ -49,11 +49,12 @@ During a [key rotation](rotate-the-signing-key.md) you trust two versions for a 
 
 ### Hybrid signatures (ADR-0030)
 
-notaio can sign each bundle twice, Ed25519 and ML-DSA-65 (FIPS 204), so that a quantum computer
+notaio signs each bundle twice, Ed25519 and ML-DSA-65 (FIPS 204), so that a quantum computer
 that breaks Ed25519 still cannot forge one
-([ADR-0030](../adr/0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md)). Trust the ML-DSA key
-by its own key id (`notaio-mldsa:v<N>`), with its algorithm; the algorithm comes from your
-configuration, never from the signature:
+([ADR-0030](../adr/0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md)), and the verifier
+requires both signatures by default. Trust the ML-DSA key by its own key id
+(`notaio-mldsa:v<N>`), with its algorithm; the algorithm comes from your configuration, never
+from the signature:
 
 ```rust
 keys.insert("notaio:v1", ed25519_public)?;                    // [u8; 32]
@@ -61,20 +62,26 @@ keys.insert_ml_dsa_65("notaio-mldsa:v1", &ml_dsa_public)?;    // 1952 bytes, FIP
 // or, from configuration that names each key's algorithm:
 keys.insert_key(id, SignatureAlgorithm::parse("ml-dsa-65").unwrap(), &raw)?;
 
-let mut opts = VerifyOptions::at(now);
-opts.signatures = SignatureRequirement::Hybrid;               // both halves required
+let opts = VerifyOptions::at(now);                            // both halves required
 let payload = verify_bundle(&envelope, &keys, &opts)?;
 ```
 
-`VerifyOptions::at` defaults to `SignatureRequirement::Any`, which accepts one valid signature
-from a trusted key, as every release before did. Under `Hybrid`, an envelope missing a valid
+`VerifyOptions::at` defaults to `SignatureRequirement::Hybrid`: an envelope missing a valid
 signature of either algorithm from a trusted key is refused with
-`BundleError::HybridIncomplete { missing }`. A consumer that trusts only the Ed25519 key keeps
-accepting hybrid envelopes: it skips the signature under the key id it does not know. So the order
-is free: notaio can sign hybrid before you trust the ML-DSA key, and you switch to `Hybrid` once
-you do. A later release makes `Hybrid` the default. The `hybrid-vectors.json` conformance suite
-(`conformance::hybrid_suite`, `run_hybrid`) covers both requirements; the policy and audience
-suites are unchanged by it.
+`BundleError::HybridIncomplete { missing }`. `floor::accept` and `floor::accept_audience` use the
+same default. So a consumer that trusts only the Ed25519 key refuses every bundle once it builds
+against this release: add the ML-DSA key to your trust store **before** you move your pin.
+
+`SignatureRequirement::Any`, one valid signature from a trusted key of either algorithm, is what
+every release before did. It is still there, asked for by name
+(`VerifyOptions::at(now).with_signatures(SignatureRequirement::Any)`, with `floor::accept_with`
+and `floor::accept_audience_with`), for a consumer whose signer is not hybrid yet. A bundle
+accepted that way is one a quantum attacker could forge from the Ed25519 public key, so do not
+leave it on.
+
+The `hybrid-vectors.json` conformance suite (`conformance::hybrid_suite`, `run_hybrid`) covers
+both requirements. The policy and audience suites are signed with one Ed25519 key and exercise
+everything else, so run them under `Any`, as `conformance::run` and `run_audience` do.
 
 ## Verify, record, then act
 
@@ -153,7 +160,8 @@ enforce(payload);
 kubectl -n team-docs get configmap docs-agent-bundle \
   -o jsonpath='{.data.bundle\.dsse\.json}' > bundle.dsse.json
 cargo run -p sandboxpolicy-bundle --example verify_and_record -- \
-    bundle.dsse.json notaio:v1 <public-key-base64> floor.json team-docs docs-agent
+    bundle.dsse.json notaio:v1 <public-key-base64> \
+    notaio-mldsa:v1 <ml-dsa-public-key-base64> floor.json team-docs docs-agent
 # accepted: team-docs/docs-agent version 1 (uid ...), valid until ...
 ```
 

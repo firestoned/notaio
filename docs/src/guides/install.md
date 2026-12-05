@@ -187,6 +187,23 @@ ConfigMap's annotation.
     move the consumer forward, then delete the variable. `NOTAIO_BUNDLE_SCHEMA=v4` still starts,
     with a warning to delete it.
 
+!!! warning "Upgrading to required hybrid signatures (ADR-0030)"
+    From the release after v0.12, notaio signs every bundle with two keys, Ed25519 and ML-DSA-65,
+    and does not start with an Ed25519 key alone: the controller stops at startup and names
+    `NOTAIO_OPENBAO_ML_DSA_KEY`. The bundle crate of that release requires both signatures by
+    default. Do this on v0.12, in order, before upgrading anything:
+
+    1. Create the `mldsa-65` transit key (OpenBao 2.7 or later), allow `update` on its
+       `transit/sign` path in notaio's policy, and set `NOTAIO_OPENBAO_ML_DSA_KEY` on the v0.12
+       controller ([Sign with OpenBao](openbao-signer.md)). Bundles then carry both signatures,
+       and every consumer still accepts them.
+    2. Give every consumer the ML-DSA public key, under its key id, and have it require both
+       ([Consume a bundle](consume-a-bundle.md)).
+    3. Upgrade the controller, then move the consumers' pin.
+
+    A consumer that moves its pin without the ML-DSA key refuses every bundle
+    (`HybridIncomplete`) and keeps the last one it accepted until that expires.
+
 !!! warning "A registry audience (ADR-0022)"
     From v0.9.1 a `SandboxAudience` may say `role: registry`, which notaio signs as
     `audience-bundle/v2`. A consumer older than v0.9.1 refuses that bundle, so mark an audience

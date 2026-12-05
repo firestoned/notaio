@@ -5,7 +5,7 @@
 use jiff::{SignedDuration, Timestamp};
 use sandboxpolicy_bundle::{
     verify_audience_bundle, verify_bundle, AudienceBundleContent, AudienceRef, BundleContent,
-    BundleMeta, PolicyRef, ProfileRef, SignatureRequirement, Subjects, TrustedKeys, VerifyOptions,
+    BundleError, BundleMeta, PolicyRef, ProfileRef, Subjects, TrustedKeys, VerifyOptions,
 };
 use sandboxpolicy_types::{
     AudienceCredential, AudienceDefinition, Backend, Budgets, CredentialFormat, Lease, Placement,
@@ -100,57 +100,56 @@ fn both_keys() -> TrustedKeys {
     k
 }
 
-fn hybrid_opts() -> VerifyOptions {
-    let mut o = VerifyOptions::at(now());
-    o.signatures = SignatureRequirement::Hybrid;
-    o
+/// What a consumer does when it sets nothing: both halves required (ADR-0030, release N+1).
+fn default_opts() -> VerifyOptions {
+    VerifyOptions::at(now())
 }
 
 #[tokio::test]
-async fn a_hybrid_development_signer_signs_both_halves() {
+async fn the_development_signer_signs_both_halves() {
     let s = BundleSigner::Development {
         ed25519: ed(),
-        ml_dsa: Some(Box::new(ml())),
+        ml_dsa: Box::new(ml()),
     };
-    assert!(s.is_hybrid());
     let env = s.sign(&policy_payload()).await.unwrap();
     assert_eq!(env.signatures.len(), 2);
-    verify_bundle(&env, &both_keys(), &hybrid_opts()).unwrap();
+    verify_bundle(&env, &both_keys(), &default_opts()).unwrap();
     let env = s.sign_audience(&audience_payload()).await.unwrap();
-    verify_audience_bundle(&env, &both_keys(), &hybrid_opts()).unwrap();
+    assert_eq!(env.signatures.len(), 2);
+    verify_audience_bundle(&env, &both_keys(), &default_opts()).unwrap();
 }
 
+/// Each half is needed: a consumer that trusts only one of the development keys refuses the
+/// bundle, so neither signature is decoration.
 #[tokio::test]
-async fn an_ed25519_only_development_signer_is_not_hybrid() {
+async fn a_consumer_missing_either_development_key_refuses_the_bundle() {
     let s = BundleSigner::Development {
         ed25519: ed(),
-        ml_dsa: None,
+        ml_dsa: Box::new(ml()),
     };
-    assert!(!s.is_hybrid());
     let env = s.sign(&policy_payload()).await.unwrap();
-    assert_eq!(env.signatures.len(), 1);
-    verify_bundle(&env, &both_keys(), &VerifyOptions::at(now())).unwrap();
-    assert!(verify_bundle(&env, &both_keys(), &hybrid_opts()).is_err());
+    let mut ed_only = TrustedKeys::new();
+    ed_only.insert("dev", ed().verifying_key_bytes()).unwrap();
+    let mut ml_only = TrustedKeys::new();
+    ml_only
+        .insert_ml_dsa_65("dev-mldsa", &ml().verifying_key_bytes())
+        .unwrap();
+    for keys in [ed_only, ml_only] {
+        assert!(matches!(
+            verify_bundle(&env, &keys, &default_opts()),
+            Err(BundleError::HybridIncomplete { .. })
+        ));
+    }
 }
 
 #[test]
-fn the_description_says_whether_it_is_hybrid() {
-    let hybrid = BundleSigner::Development {
+fn the_description_names_both_keys() {
+    let s = BundleSigner::Development {
         ed25519: ed(),
-        ml_dsa: Some(Box::new(ml())),
+        ml_dsa: Box::new(ml()),
     };
-    assert!(
-        hybrid.describe().contains("hybrid"),
-        "{}",
-        hybrid.describe()
-    );
-    let alone = BundleSigner::Development {
-        ed25519: ed(),
-        ml_dsa: None,
-    };
-    assert!(
-        alone.describe().contains("not hybrid"),
-        "{}",
-        alone.describe()
-    );
+    let d = s.describe();
+    assert!(d.contains("\"dev\""), "{d}");
+    assert!(d.contains("hybrid with"), "{d}");
+    assert!(d.contains("\"dev-mldsa\""), "{d}");
 }

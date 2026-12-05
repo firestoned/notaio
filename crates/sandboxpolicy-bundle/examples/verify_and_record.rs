@@ -2,16 +2,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The consumer loop (ADR-0008): verify a bundle, check it against the persisted version floor,
 //! record the new floor, and only then act on it. mediatore, mediatore-guest and the gateway do
-//! exactly this, with their own way of obtaining the envelope and the trusted key.
+//! exactly this, with their own way of obtaining the envelope and the trusted keys.
 //!
 //! ```sh
 //! cargo run -p sandboxpolicy-bundle --example verify_and_record -- \
-//!     bundle.dsse.json <key-id> <public-key-base64> /var/lib/consumer/floor.json <namespace> <policy>
+//!     bundle.dsse.json <key-id> <public-key-base64> <ml-dsa-key-id> <ml-dsa-public-key-base64> \
+//!     /var/lib/consumer/floor.json <namespace> <policy>
 //! ```
 //!
 //! `bundle.dsse.json` is the `bundle.dsse.json` key of a published `<policy>-bundle` ConfigMap,
 //! and `<namespace>` and `<policy>` name the policy you asked for: a bundle signed for any other
-//! policy is refused (ADR-0008, decision 7).
+//! policy is refused (ADR-0008, decision 7). A consumer trusts two keys, the signer's Ed25519 key
+//! and its ML-DSA-65 key, and a bundle must carry a valid signature from each (ADR-0030): that is
+//! the verifier's default, and this example changes nothing about it.
 //! Exit codes: 0 accepted, 1 refused, 2 bad arguments or unreadable input.
 
 use std::path::Path;
@@ -20,21 +23,42 @@ use std::process::ExitCode;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use jiff::Timestamp;
 use sandboxpolicy_bundle::floor::{accept, FileFloor};
-use sandboxpolicy_bundle::{Envelope, TrustedKeys};
+use sandboxpolicy_bundle::{Envelope, SignatureAlgorithm, TrustedKeys};
 
 const EXIT_REFUSED: u8 = 1;
 const EXIT_USAGE: u8 = 2;
 
+/// One trusted key from the command line: its id and its base64 public key.
+struct KeyArg<'a> {
+    id: &'a str,
+    public_b64: &'a str,
+    algorithm: SignatureAlgorithm,
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [envelope, key_id, public_key, floor, namespace, name] = args.as_slice() else {
+    let [envelope, key_id, public_key, ml_key_id, ml_public_key, floor, namespace, name] =
+        args.as_slice()
+    else {
         eprintln!(
-            "usage: verify_and_record <envelope.json> <key-id> <public-key-base64> <floor.json> \
-             <namespace> <policy>"
+            "usage: verify_and_record <envelope.json> <key-id> <public-key-base64> \
+             <ml-dsa-key-id> <ml-dsa-public-key-base64> <floor.json> <namespace> <policy>"
         );
         return ExitCode::from(EXIT_USAGE);
     };
-    match run(envelope, key_id, public_key, floor, (namespace, name)) {
+    let keys = [
+        KeyArg {
+            id: key_id,
+            public_b64: public_key,
+            algorithm: SignatureAlgorithm::Ed25519,
+        },
+        KeyArg {
+            id: ml_key_id,
+            public_b64: ml_public_key,
+            algorithm: SignatureAlgorithm::MlDsa65,
+        },
+    ];
+    match run(envelope, &keys, floor, (namespace, name)) {
         Ok(Ok(summary)) => {
             println!("accepted: {summary}");
             ExitCode::SUCCESS
@@ -51,24 +75,31 @@ fn main() -> ExitCode {
     }
 }
 
+/// The trust store: each key under its own algorithm, never inferred from its length (ADR-0030,
+/// decision 4).
+fn trust(keys: &[KeyArg<'_>]) -> Result<TrustedKeys, String> {
+    let mut trusted = TrustedKeys::new();
+    for key in keys {
+        let raw = STANDARD
+            .decode(key.public_b64.trim())
+            .map_err(|e| format!("public key {}: {e}", key.id))?;
+        trusted
+            .insert_key(key.id, key.algorithm, &raw)
+            .map_err(|e| format!("public key {}: {e}", key.id))?;
+    }
+    Ok(trusted)
+}
+
 /// Outer `Err` is bad input; inner `Err` is a refusal by the verifier or the floor.
 fn run(
     envelope: &str,
-    key_id: &str,
-    public_key: &str,
+    keys: &[KeyArg<'_>],
     floor: &str,
     (namespace, name): (&str, &str),
 ) -> Result<Result<String, String>, String> {
     let text = std::fs::read_to_string(envelope).map_err(|e| format!("{envelope}: {e}"))?;
     let env: Envelope = serde_json::from_str(&text).map_err(|e| format!("{envelope}: {e}"))?;
-    let raw = STANDARD
-        .decode(public_key.trim())
-        .map_err(|e| format!("public key: {e}"))?;
-    let public: [u8; 32] = raw
-        .try_into()
-        .map_err(|_| "public key: must be 32 bytes".to_string())?;
-    let mut keys = TrustedKeys::new();
-    keys.insert(key_id, public).map_err(|e| e.to_string())?;
+    let keys = trust(keys)?;
     let mut floor = FileFloor::open(Path::new(floor)).map_err(|e| e.to_string())?;
 
     Ok(

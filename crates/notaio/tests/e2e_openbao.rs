@@ -21,8 +21,8 @@ use kube::api::{DeleteParams, ListParams, LogParams, Patch, PatchParams, PostPar
 use kube::{Api, Client};
 use sandboxpolicy_api::{ExposureCeiling, SandboxPolicy};
 use sandboxpolicy_bundle::{
-    verify_bundle, Envelope, SignatureAlgorithm, SignatureRequirement, TrustedKeys, VerifyOptions,
-    ML_DSA_65_SIGNATURE_LEN,
+    verify_bundle, BundleError, Envelope, SignatureAlgorithm, SignatureRequirement, TrustedKeys,
+    VerifyOptions, ML_DSA_65_SIGNATURE_LEN,
 };
 use serde_json::json;
 
@@ -148,14 +148,19 @@ async fn signs_through_openbao_and_fails_closed_without_it() {
         .expect("bundle ConfigMap");
     let env: Envelope =
         serde_json::from_str(&cm.data.unwrap()[BUNDLE_KEY]).expect("a DSSE envelope");
-    assert_eq!(env.signatures.len(), 1);
-    assert_eq!(env.signatures[0].keyid, key_id, "signed by OpenBao's key");
+    let (ml_key_id, _) = openbao_ml_dsa_key();
+    let ids: Vec<&str> = env.signatures.iter().map(|s| s.keyid.as_str()).collect();
+    assert_eq!(
+        ids,
+        [key_id.as_str(), ml_key_id.as_str()],
+        "signed by OpenBao's two keys, Ed25519 first"
+    );
     assert!(
         key_id.starts_with("notaio:v"),
         "key id names the key version"
     );
     let payload = verify_bundle(&env, &trusted_keys(), &VerifyOptions::at(Timestamp::now()))
-        .expect("the bundle verifies against OpenBao's public key");
+        .expect("the bundle verifies against OpenBao's public keys");
     assert_eq!(payload.content.policy.name, signed);
 
     // 2. A pinned key version is the one used (ADR-0004, amended). A version OpenBao does not have
@@ -287,10 +292,10 @@ async fn a_controller_negotiates_x25519mlkem768_with_openbao() {
     assert!(openbao.contains("post-quantum (ADR-0031)"), "{openbao}");
 }
 
-/// ADR-0030: with `NOTAIO_OPENBAO_ML_DSA_KEY`, every bundle carries an Ed25519 and an ML-DSA-65
-/// signature from OpenBao transit, and verifies under `Hybrid`; a consumer that trusts only the
-/// Ed25519 key, as every consumer before release N, still accepts it. Runs before the signing
-/// test (name order), and leaves the controller as it found it.
+/// ADR-0030, release N+1: the deployment as it ships names the ML-DSA-65 transit key, so every
+/// bundle carries an Ed25519 and an ML-DSA-65 signature from OpenBao transit and verifies with
+/// the verifier's defaults. A consumer that trusts only the Ed25519 key refuses it by default,
+/// and accepts it only by asking for `Any` by name.
 #[tokio::test]
 #[ignore = "needs a cluster with dev/openbao: make kind-e2e-openbao"]
 async fn a_hybrid_controller_signs_with_both_transit_keys() {
@@ -300,7 +305,21 @@ async fn a_hybrid_controller_signs_with_both_transit_keys() {
     let (ml_id, ml_public) = openbao_ml_dsa_key();
     let ml_name = ml_id.rsplit_once(":v").expect("<key>:v<N>").0.to_string();
 
-    set_controller_env(&client, "NOTAIO_OPENBAO_ML_DSA_KEY", Some(&ml_name)).await;
+    let deployments: Api<Deployment> = Api::namespaced(client.clone(), &controller_namespace());
+    let d = deployments.get("notaio").await.expect("deployment/notaio");
+    let configured = d.spec.template.spec.unwrap().containers[0]
+        .env
+        .clone()
+        .unwrap_or_default()
+        .into_iter()
+        .find(|e| e.name == "NOTAIO_OPENBAO_ML_DSA_KEY")
+        .and_then(|e| e.value);
+    assert_eq!(
+        configured.as_deref(),
+        Some(ml_name.as_str()),
+        "the deployment as shipped names the ML-DSA-65 transit key"
+    );
+
     let name = unique_name("hybrid");
     create_capped_policy(&client, &ns, &name).await;
     let policies: Api<SandboxPolicy> = Api::namespaced(client.clone(), &ns);
@@ -329,14 +348,21 @@ async fn a_hybrid_controller_signs_with_both_transit_keys() {
     both.insert(&ed_id, ed_public).unwrap();
     both.insert_key(&ml_id, SignatureAlgorithm::MlDsa65, &ml_public)
         .expect("OpenBao's ML-DSA-65 public key is a FIPS 204 encoding");
-    let mut hybrid = VerifyOptions::at(Timestamp::now());
-    hybrid.signatures = SignatureRequirement::Hybrid;
-    let payload = verify_bundle(&env, &both, &hybrid)
+    let defaults = VerifyOptions::at(Timestamp::now());
+    assert_eq!(defaults.signatures, SignatureRequirement::Hybrid);
+    let payload = verify_bundle(&env, &both, &defaults)
         .expect("both halves verify: OpenBao's ML-DSA is pure, empty context");
     assert_eq!(payload.content.policy.name, name);
-    verify_bundle(&env, &trusted_keys(), &VerifyOptions::at(Timestamp::now()))
-        .expect("a consumer trusting only the Ed25519 key still accepts it");
+
+    let err = verify_bundle(&env, &ed25519_only_keys(), &defaults)
+        .expect_err("a consumer trusting only the Ed25519 key refuses by default");
+    assert!(
+        matches!(err, BundleError::HybridIncomplete { .. }),
+        "{err:?}"
+    );
+    let any = VerifyOptions::at(Timestamp::now()).with_signatures(SignatureRequirement::Any);
+    verify_bundle(&env, &ed25519_only_keys(), &any)
+        .expect("the same consumer accepts it only by asking for Any");
 
     delete_capped_policy(&client, &ns, &name).await;
-    set_controller_env(&client, "NOTAIO_OPENBAO_ML_DSA_KEY", None).await;
 }

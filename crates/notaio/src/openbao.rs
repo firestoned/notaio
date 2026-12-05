@@ -116,8 +116,9 @@ pub struct TransitConfig {
     pub token_file: PathBuf,
     /// The key version to sign with; None for the latest.
     pub key_version: Option<u32>,
-    /// The `mldsa-65` key for the second half of a hybrid (ADR-0030); None signs Ed25519 alone.
-    pub ml_dsa: Option<TransitKey>,
+    /// The `mldsa-65` key for the second half of the hybrid. Required since release N+1: notaio
+    /// never signs with an Ed25519 key alone (ADR-0030, decision 7, step 4).
+    pub ml_dsa: TransitKey,
 }
 
 /// A transit key by name, and the version notaio signs with (None for the latest).
@@ -132,12 +133,12 @@ pub struct TransitKey {
 pub enum SignerChoice {
     /// None configured: notaio validates and reports, and publishes nothing.
     None,
-    /// A seed on disk, opt-in for local experiments only (ADR-0004), and optionally an ML-DSA-65
-    /// seed and key id for the second half of a hybrid (ADR-0030).
+    /// A seed on disk, opt-in for local experiments only (ADR-0004), and the ML-DSA-65 seed and
+    /// key id for the second half of the hybrid (ADR-0030).
     Development {
         key_file: PathBuf,
         key_id: String,
-        ml_dsa: Option<(PathBuf, String)>,
+        ml_dsa: (PathBuf, String),
     },
     /// OpenBao transit, the production signer.
     OpenBao(TransitConfig),
@@ -147,7 +148,8 @@ pub enum SignerChoice {
 ///
 /// # Errors
 /// `SignError::Config` when both signers are configured, when the OpenBao address is not
-/// `https://`, or when it has no CA file.
+/// `https://`, when it has no CA file, or when a signer has no ML-DSA-65 key: an Ed25519 key alone
+/// is refused, never signed with (ADR-0030, decision 7, step 4).
 pub fn choose_signer(lookup: impl Fn(&str) -> Option<String>) -> Result<SignerChoice, SignError> {
     let dev = lookup(ENV_DEV_KEY_FILE);
     let addr = lookup(ENV_ADDR);
@@ -164,16 +166,19 @@ pub fn choose_signer(lookup: impl Fn(&str) -> Option<String>) -> Result<SignerCh
         (Some(_), Some(_)) => Err(SignError::Config(format!(
             "both {ENV_DEV_KEY_FILE} and {ENV_ADDR} are set; configure one signer"
         ))),
-        (Some(key_file), None) => Ok(SignerChoice::Development {
-            key_file: key_file.into(),
-            key_id: or(ENV_DEV_KEY_ID, DEFAULT_DEV_KEY_ID),
-            ml_dsa: lookup(ENV_DEV_ML_DSA_KEY_FILE).map(|f| {
-                (
-                    f.into(),
+        (Some(key_file), None) => {
+            let Some(ml_dsa_file) = lookup(ENV_DEV_ML_DSA_KEY_FILE) else {
+                return Err(ed25519_alone(ENV_DEV_ML_DSA_KEY_FILE));
+            };
+            Ok(SignerChoice::Development {
+                key_file: key_file.into(),
+                key_id: or(ENV_DEV_KEY_ID, DEFAULT_DEV_KEY_ID),
+                ml_dsa: (
+                    ml_dsa_file.into(),
                     or(ENV_DEV_ML_DSA_KEY_ID, DEFAULT_DEV_ML_DSA_KEY_ID),
-                )
-            }),
-        }),
+                ),
+            })
+        }
         (None, Some(addr)) => {
             if !addr.starts_with("https://") {
                 return Err(SignError::Config(format!(
@@ -189,19 +194,17 @@ pub fn choose_signer(lookup: impl Fn(&str) -> Option<String>) -> Result<SignerCh
             let key = or(ENV_KEY, DEFAULT_KEY);
             let ml_dsa_version =
                 parse_key_version(ENV_ML_DSA_KEY_VERSION, lookup(ENV_ML_DSA_KEY_VERSION))?;
-            let ml_dsa = match (lookup(ENV_ML_DSA_KEY), ml_dsa_version) {
-                (None, None) => None,
-                (None, Some(_)) => {
-                    return Err(SignError::Config(format!(
-                        "{ENV_ML_DSA_KEY_VERSION} is set without {ENV_ML_DSA_KEY}"
-                    )))
-                }
-                (Some(name), _) if name == key => {
-                    return Err(SignError::Config(format!(
-                        "{ENV_ML_DSA_KEY} names the Ed25519 key {key:?}: a hybrid needs two keys"
-                    )))
-                }
-                (Some(name), version) => Some(TransitKey { name, version }),
+            let Some(ml_dsa_name) = lookup(ENV_ML_DSA_KEY) else {
+                return Err(ed25519_alone(ENV_ML_DSA_KEY));
+            };
+            if ml_dsa_name == key {
+                return Err(SignError::Config(format!(
+                    "{ENV_ML_DSA_KEY} names the Ed25519 key {key:?}: a hybrid needs two keys"
+                )));
+            }
+            let ml_dsa = TransitKey {
+                name: ml_dsa_name,
+                version: ml_dsa_version,
             };
             Ok(SignerChoice::OpenBao(TransitConfig {
                 key_version,
@@ -215,6 +218,17 @@ pub fn choose_signer(lookup: impl Fn(&str) -> Option<String>) -> Result<SignerCh
             }))
         }
     }
+}
+
+/// The refusal of a signer with no ML-DSA-65 key, naming the variable `missing` that supplies it.
+/// A bundle signed by Ed25519 alone can be forged from the public key by a quantum attacker, and
+/// consumers refuse it by default, so notaio does not start that way (ADR-0030, decision 7, step
+/// 4).
+fn ed25519_alone(missing: &str) -> SignError {
+    SignError::Config(format!(
+        "{missing} is required: notaio signs hybrid, Ed25519 and ML-DSA-65, never with an \
+         Ed25519 key alone (ADR-0030)"
+    ))
 }
 
 /// A key version from `env`: unset is None, anything but a whole number of 1 or more is refused.
@@ -411,29 +425,26 @@ impl TransitSigner {
         self.sign_with(&key, message).await
     }
 
-    /// The `mldsa-65` key's id and signature of `message`, the second half of a hybrid
-    /// (ADR-0030); `None` when no ML-DSA key is configured. Retries, re-logs in and refuses an
-    /// unpinned version as [`TransitSigner::sign`] does.
+    /// The `mldsa-65` key's id and signature of `message`, the second half of the hybrid
+    /// (ADR-0030). Retries, re-logs in and refuses an unpinned version as
+    /// [`TransitSigner::sign`] does.
     ///
     /// # Errors
     /// As [`TransitSigner::sign`].
-    pub async fn sign_ml_dsa(
-        &self,
-        message: &[u8],
-    ) -> Option<Result<(String, Vec<u8>), SignError>> {
-        let ml = self.cfg.ml_dsa.as_ref()?;
+    pub async fn sign_ml_dsa(&self, message: &[u8]) -> Result<(String, Vec<u8>), SignError> {
+        let ml = &self.cfg.ml_dsa;
         let key = KeyToSign {
             name: &ml.name,
             version: ml.version,
             signature_len: sandboxpolicy_bundle::ML_DSA_65_SIGNATURE_LEN,
             version_env: ENV_ML_DSA_KEY_VERSION,
         };
-        Some(self.sign_with(&key, message).await)
+        self.sign_with(&key, message).await
     }
 
-    /// The configured ML-DSA key, if any.
-    pub fn ml_dsa_key(&self) -> Option<&TransitKey> {
-        self.cfg.ml_dsa.as_ref()
+    /// The ML-DSA-65 transit key.
+    pub fn ml_dsa_key(&self) -> &TransitKey {
+        &self.cfg.ml_dsa
     }
 
     async fn sign_with(

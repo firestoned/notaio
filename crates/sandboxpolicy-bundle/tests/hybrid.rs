@@ -97,11 +97,83 @@ fn incomplete(missing: SignatureAlgorithm) -> BundleError {
 }
 
 #[test]
-fn verify_options_default_to_any() {
+fn verify_options_default_to_hybrid() {
     assert_eq!(
         VerifyOptions::at(now()).signatures,
-        SignatureRequirement::Any
+        SignatureRequirement::Hybrid
     );
+    assert_eq!(
+        SignatureRequirement::default(),
+        SignatureRequirement::Hybrid
+    );
+}
+
+/// Release N+1 (ADR-0030, decision 7, step 4): a consumer that sets nothing refuses the bundle a
+/// quantum attacker could forge from the Ed25519 public key.
+#[test]
+fn the_default_refuses_an_ed25519_only_envelope() {
+    let env = sign_bundle(&payload(), &ed()).unwrap();
+    let err = verify_bundle(&env, &keys(true, true), &VerifyOptions::at(now())).unwrap_err();
+    assert_eq!(err, incomplete(SignatureAlgorithm::MlDsa65));
+}
+
+#[test]
+fn the_default_accepts_a_hybrid_envelope() {
+    verify_bundle(&hybrid(), &keys(true, true), &VerifyOptions::at(now())).unwrap();
+}
+
+#[test]
+fn any_is_asked_for_by_name() {
+    let env = sign_bundle(&payload(), &ed()).unwrap();
+    let opts = VerifyOptions::at(now()).with_signatures(SignatureRequirement::Any);
+    assert!(opts.signatures.is_any());
+    verify_bundle(&env, &keys(true, true), &opts).unwrap();
+}
+
+#[test]
+fn accept_refuses_an_ed25519_only_envelope_by_default() {
+    let env = sign_bundle(&payload(), &ed()).unwrap();
+    let mut floor = floor::MemoryFloor::default();
+    let (ns, name) = (
+        payload().content.policy.namespace,
+        payload().content.policy.name,
+    );
+    let err = floor::accept(&env, &keys(true, true), now(), &ns, &name, &mut floor).unwrap_err();
+    assert_eq!(err, incomplete(SignatureAlgorithm::MlDsa65));
+    assert_eq!(
+        floor::VersionFloor::get(&floor, &ns, &name),
+        None,
+        "a refused bundle never moves the floor"
+    );
+    floor::accept(&hybrid(), &keys(true, true), now(), &ns, &name, &mut floor).unwrap();
+}
+
+#[test]
+fn accept_with_any_takes_an_ed25519_only_envelope() {
+    let env = sign_bundle(&payload(), &ed()).unwrap();
+    let mut floor = floor::MemoryFloor::default();
+    let (ns, name) = (
+        payload().content.policy.namespace,
+        payload().content.policy.name,
+    );
+    let opts = VerifyOptions::at(now()).with_signatures(SignatureRequirement::Any);
+    floor::accept_with(&env, &keys(true, true), &opts, &ns, &name, &mut floor).unwrap();
+}
+
+#[test]
+fn accept_audience_refuses_an_ed25519_only_envelope_by_default() {
+    let p = audience_payload();
+    let env = sign_audience_bundle(&p, &ed()).unwrap();
+    let mut floor = floor::MemoryFloor::default();
+    let (ns, name) = (
+        p.content.audience.namespace.clone(),
+        p.content.audience.name.clone(),
+    );
+    let err =
+        floor::accept_audience(&env, &keys(true, true), now(), &ns, &name, &mut floor).unwrap_err();
+    assert_eq!(err, incomplete(SignatureAlgorithm::MlDsa65));
+    let opts = VerifyOptions::at(now()).with_signatures(SignatureRequirement::Any);
+    floor::accept_audience_with(&env, &keys(true, true), &opts, &ns, &name, &mut floor).unwrap();
 }
 
 #[test]

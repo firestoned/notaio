@@ -67,8 +67,18 @@ pub fn openbao_ml_dsa_key() -> (String, Vec<u8>) {
     )
 }
 
-/// What a consumer trusts: OpenBao's public key and nothing else.
+/// What a consumer trusts: OpenBao's two public keys, Ed25519 and ML-DSA-65, and nothing else.
+/// Every suite verifies with the verifier's defaults, so both halves are required (ADR-0030).
 pub fn trusted_keys() -> sandboxpolicy_bundle::TrustedKeys {
+    let mut keys = ed25519_only_keys();
+    let (ml_id, ml_public) = openbao_ml_dsa_key();
+    keys.insert_ml_dsa_65(&ml_id, &ml_public)
+        .expect("OpenBao's ML-DSA-65 public key is a FIPS 204 encoding");
+    keys
+}
+
+/// A consumer from before ADR-0030: it trusts OpenBao's Ed25519 key only.
+pub fn ed25519_only_keys() -> sandboxpolicy_bundle::TrustedKeys {
     let (key_id, public) = openbao_key();
     let mut keys = sandboxpolicy_bundle::TrustedKeys::new();
     keys.insert(&key_id, public).expect("an ed25519 public key");

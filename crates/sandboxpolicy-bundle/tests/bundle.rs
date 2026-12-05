@@ -69,6 +69,12 @@ fn payload(version: u64) -> BundlePayload {
     .unwrap()
 }
 
+/// These tests are about everything but the signature requirement, so they sign with one Ed25519
+/// key and ask for `Any` by name; `tests/hybrid.rs` covers the requirement and its default.
+fn any_at(now: Timestamp) -> VerifyOptions {
+    VerifyOptions::at(now).with_signatures(SignatureRequirement::Any)
+}
+
 fn signer() -> Ed25519Signer {
     Ed25519Signer::from_seed("test-key", [7u8; 32])
 }
@@ -83,7 +89,7 @@ fn trusted(s: &Ed25519Signer) -> TrustedKeys {
 fn round_trip_verifies() {
     let s = signer();
     let env = sign_bundle(&payload(3), &s).unwrap();
-    let out = verify_bundle(&env, &trusted(&s), &VerifyOptions::at(now())).unwrap();
+    let out = verify_bundle(&env, &trusted(&s), &any_at(now())).unwrap();
     assert_eq!(out.meta.version, 3);
     assert_eq!(out.content.policy.name, "agent-default");
 }
@@ -113,7 +119,7 @@ fn tampered_payload_is_rejected() {
     let pos = raw.len() / 2;
     raw[pos] ^= 0x01;
     env.payload = STANDARD.encode(raw);
-    let err = verify_bundle(&env, &trusted(&s), &VerifyOptions::at(now())).unwrap_err();
+    let err = verify_bundle(&env, &trusted(&s), &any_at(now())).unwrap_err();
     assert_eq!(err, BundleError::NoValidSignature);
 }
 
@@ -125,7 +131,7 @@ fn unknown_key_is_rejected() {
     let mut keys = TrustedKeys::new();
     keys.insert("other", other.verifying_key_bytes()).unwrap();
     assert_eq!(
-        verify_bundle(&env, &keys, &VerifyOptions::at(now())).unwrap_err(),
+        verify_bundle(&env, &keys, &any_at(now())).unwrap_err(),
         BundleError::NoValidSignature
     );
 }
@@ -149,7 +155,7 @@ fn a_key_id_is_trusted_once() {
     let env = sign_bundle(&payload(3), &s).unwrap();
     let mut only_v1 = TrustedKeys::new();
     only_v1.insert("test-key", s.verifying_key_bytes()).unwrap();
-    assert!(verify_bundle(&env, &only_v1, &VerifyOptions::at(now())).is_ok());
+    assert!(verify_bundle(&env, &only_v1, &any_at(now())).is_ok());
 }
 
 #[test]
@@ -158,7 +164,7 @@ fn right_keyid_wrong_key_is_rejected() {
     let env = sign_bundle(&payload(3), &s).unwrap();
     let other = Ed25519Signer::from_seed("test-key", [9u8; 32]);
     assert_eq!(
-        verify_bundle(&env, &trusted(&other), &VerifyOptions::at(now())).unwrap_err(),
+        verify_bundle(&env, &trusted(&other), &any_at(now())).unwrap_err(),
         BundleError::NoValidSignature
     );
 }
@@ -169,7 +175,7 @@ fn expired_bundle_is_rejected() {
     let env = sign_bundle(&payload(3), &s).unwrap();
     let later = now() + SignedDuration::from_hours(2);
     assert!(matches!(
-        verify_bundle(&env, &trusted(&s), &VerifyOptions::at(later)).unwrap_err(),
+        verify_bundle(&env, &trusted(&s), &any_at(later)).unwrap_err(),
         BundleError::Expired(_)
     ));
 }
@@ -195,7 +201,7 @@ fn a_bundle_signed_to_outlive_the_maximum_lifetime_is_rejected() {
     let max = SignedDuration::from_secs(MAX_BUNDLE_LIFETIME_SECONDS);
     let env = lasting(max + SignedDuration::from_secs(1));
     assert_eq!(
-        verify_bundle(&env, &trusted(&signer()), &VerifyOptions::at(now())).unwrap_err(),
+        verify_bundle(&env, &trusted(&signer()), &any_at(now())).unwrap_err(),
         BundleError::LifetimeTooLong {
             lifetime_seconds: MAX_BUNDLE_LIFETIME_SECONDS + 1,
             max_seconds: MAX_BUNDLE_LIFETIME_SECONDS,
@@ -208,7 +214,7 @@ fn the_longest_lifetime_notaio_signs_is_accepted() {
     // The default maximum is the controller's own upper bound (ADR-0018), never below it.
     assert_eq!(MAX_BUNDLE_LIFETIME_SECONDS, 86_400);
     let env = lasting(SignedDuration::from_secs(MAX_BUNDLE_LIFETIME_SECONDS));
-    verify_bundle(&env, &trusted(&signer()), &VerifyOptions::at(now())).unwrap();
+    verify_bundle(&env, &trusted(&signer()), &any_at(now())).unwrap();
 }
 
 #[test]
@@ -216,7 +222,7 @@ fn a_consumer_may_lower_the_maximum_lifetime() {
     let env = lasting(SignedDuration::from_hours(1));
     let opts = VerifyOptions {
         max_lifetime: SignedDuration::from_mins(30),
-        ..VerifyOptions::at(now())
+        ..any_at(now())
     };
     assert!(matches!(
         verify_bundle(&env, &trusted(&signer()), &opts).unwrap_err(),
@@ -230,7 +236,7 @@ fn future_bundle_is_rejected() {
     let env = sign_bundle(&payload(3), &s).unwrap();
     let earlier = now() - SignedDuration::from_hours(1);
     assert!(matches!(
-        verify_bundle(&env, &trusted(&s), &VerifyOptions::at(earlier)).unwrap_err(),
+        verify_bundle(&env, &trusted(&s), &any_at(earlier)).unwrap_err(),
         BundleError::NotYetValid(_)
     ));
 }
@@ -239,7 +245,7 @@ fn future_bundle_is_rejected() {
 fn downgrade_is_rejected() {
     let s = signer();
     let env = sign_bundle(&payload(3), &s).unwrap();
-    let mut opts = VerifyOptions::at(now());
+    let mut opts = any_at(now());
     opts.min_version = Some(4);
     assert_eq!(
         verify_bundle(&env, &trusted(&s), &opts).unwrap_err(),
@@ -257,7 +263,7 @@ fn consistent_signature_over_inconsistent_digest_is_rejected() {
     p.content_digest = "sha256:deadbeef".into();
     let env = sign_bundle(&p, &s).unwrap();
     assert_eq!(
-        verify_bundle(&env, &trusted(&s), &VerifyOptions::at(now())).unwrap_err(),
+        verify_bundle(&env, &trusted(&s), &any_at(now())).unwrap_err(),
         BundleError::DigestMismatch
     );
 }
@@ -268,7 +274,7 @@ fn wrong_payload_type_is_rejected() {
     let mut env = sign_bundle(&payload(3), &s).unwrap();
     env.payload_type = "text/plain".into();
     assert!(matches!(
-        verify_bundle(&env, &trusted(&s), &VerifyOptions::at(now())).unwrap_err(),
+        verify_bundle(&env, &trusted(&s), &any_at(now())).unwrap_err(),
         BundleError::PayloadType(_)
     ));
 }
@@ -332,7 +338,7 @@ fn verification_refuses_content_without_a_canonical_form() {
     p.content.budgets.max_egress_bytes = 1 << 53;
     let env = sign_bundle(&p, &s).unwrap();
     assert!(matches!(
-        verify_bundle(&env, &trusted(&s), &VerifyOptions::at(now())),
+        verify_bundle(&env, &trusted(&s), &any_at(now())),
         Err(BundleError::NonCanonical(_))
     ));
 }
@@ -347,7 +353,7 @@ fn split_signing_produces_the_same_envelope() {
     let sig = s.sign(&input.message).unwrap();
     let env = envelope(&input, s.key_id(), &sig);
     assert_eq!(env, sign_bundle(&p, &s).unwrap());
-    verify_bundle(&env, &trusted(&s), &VerifyOptions::at(now())).unwrap();
+    verify_bundle(&env, &trusted(&s), &any_at(now())).unwrap();
 }
 
 /// A bundle signed by notaio v0.5.2, its timestamps carrying the fractional seconds that release
@@ -359,7 +365,7 @@ fn a_v3_bundle_signed_by_an_earlier_release_is_refused_by_its_payload_type() {
     let s = signer();
     let at = now() + SignedDuration::from_mins(1);
     assert_eq!(
-        verify_bundle(&env, &trusted(&s), &VerifyOptions::at(at)),
+        verify_bundle(&env, &trusted(&s), &any_at(at)),
         Err(BundleError::PayloadType(
             "application/vnd.firestoned.sandboxpolicy.bundle.v3+json".into()
         ))
@@ -392,7 +398,7 @@ fn fractional_second_timestamps_as_an_earlier_release_wrote_them_verify() {
         }],
     };
     let at = now() + SignedDuration::from_mins(1);
-    let out = verify_bundle(&env, &trusted(&s), &VerifyOptions::at(at)).unwrap();
+    let out = verify_bundle(&env, &trusted(&s), &any_at(at)).unwrap();
     assert_eq!(out.meta.version, 3);
     assert_eq!(
         out.meta.issued_at,

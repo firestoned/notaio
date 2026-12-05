@@ -69,7 +69,9 @@ In `audience-vectors.json`, with `audience-bundle-v1.schema.json` and `audience-
 
 ## Hybrid signatures
 
-In `hybrid-vectors.json`, through `conformance::hybrid_suite` and `run_hybrid` ([ADR-0030](../adr/0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md)). A file of its own, so the suites above are unchanged by it. Each vector names the keys the consumer trusts, from `conformance:v1` (ed25519) and `conformance-mldsa:v1` (ml-dsa-65), each with its algorithm, and the requirement it verifies under: `any` (one valid signature, every consumer before ADR-0030) or `hybrid` (a valid Ed25519 **and** ML-DSA-65 signature). No floor is involved.
+In `hybrid-vectors.json`, through `conformance::hybrid_suite` and `run_hybrid` ([ADR-0030](../adr/0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md)). A file of its own, so the suites above are unchanged by it. Each vector names the keys the consumer trusts, from `conformance:v1` (ed25519) and `conformance-mldsa:v1` (ml-dsa-65), each with its algorithm, and the requirement it verifies under: `hybrid` (a valid Ed25519 **and** ML-DSA-65 signature, the verifier's default) or `any` (one valid signature, what every consumer did before ADR-0030, now asked for by name). No floor is involved.
+
+The policy and audience suites above are signed with one Ed25519 key and exercise everything but this requirement, so a runner verifies them under `any`, as `conformance::run` and `run_audience` do. This suite is where a consumer proves it requires both halves.
 
 | Vector | Bundle | Requirement | Trusted | Verdict | What it checks |
 | --- | --- | --- | --- | --- | --- |
