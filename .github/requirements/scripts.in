@@ -1,0 +1,2 @@
+# Python packages the scripts under scripts/ import (make python-tools).
+pyyaml
