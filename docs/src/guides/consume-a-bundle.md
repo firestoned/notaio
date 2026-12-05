@@ -4,12 +4,12 @@
 
 For authors of the components that enforce policy: mediatore, mediatore-guest and the egress
 gateway. A consumer never evaluates policy; it verifies the bundle and enforces what it says
-([ADR-0002](../adr/0002-bundle-contract.md)). `sandboxpolicy-bundle` is the only crate you need,
+(see [The bundle](../concepts/bundle.md)). `sandboxpolicy-bundle` is the only crate you need,
 and it has no Kubernetes dependency.
 
 ## Depend on the crate
 
-Pin a release tag ([ADR-0014](../adr/0014-consumer-distribution.md)):
+Pin a release tag:
 
 ```toml
 [dependencies]
@@ -29,8 +29,7 @@ schema is called out there.
 
 ## Where the bundle is
 
-A ConfigMap `<policy>-bundle` in the policy's namespace, key `bundle.dsse.json`
-([ADR-0003](../adr/0003-bundle-distribution.md)). mediatore reads it through the API server and
+A ConfigMap `<policy>-bundle` in the policy's namespace, key `bundle.dsse.json`. mediatore reads it through the API server and
 relays it unchanged to the guest. A guest, which has no route to any API server, gets it only that
 way. Where you read it from does not affect whether you trust it.
 
@@ -47,11 +46,10 @@ keys.insert("notaio:v1", public_key_bytes)?;     // [u8; 32]
 
 During a [key rotation](rotate-the-signing-key.md) you trust two versions for a while.
 
-### Hybrid signatures (ADR-0030)
+### Hybrid signatures
 
 notaio signs each bundle twice, Ed25519 and ML-DSA-65 (FIPS 204), so that a quantum computer
-that breaks Ed25519 still cannot forge one
-([ADR-0030](../adr/0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md)), and the verifier
+that breaks Ed25519 still cannot forge one, and the verifier
 requires both signatures by default. Trust the ML-DSA key by its own key id
 (`notaio-mldsa:v<N>`), with its algorithm; the algorithm comes from your configuration, never
 from the signature:
@@ -99,8 +97,7 @@ OpenBao cannot sign with it, or a flaw is found in the `ml-dsa` crate (the verif
 its answer untrustworthy. A bundle accepted under `Any` is one a quantum attacker could forge from
 the Ed25519 public key, so go back only as long as the cause lasts.
 
-**Back: every consumer first, then notaio**
-([ADR-0030](../adr/0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md), amended 2026-12-05).
+**Back: every consumer first, then notaio.**
 While a consumer requires `Hybrid`, it refuses a bundle signed by Ed25519 alone, so notaio must
 not drop the ML-DSA signature before every consumer has stepped back.
 
@@ -115,14 +112,15 @@ not drop the ML-DSA signature before every consumer has stepped back.
     - restore or re-create the ML-DSA key (a new `mldsa-65` key, or a new version of
       `notaio-mldsa`), give consumers its public key, and keep signing hybrid; or
     - run a v0.12.x image, which signs with Ed25519 alone when `NOTAIO_OPENBAO_ML_DSA_KEY` is
-      unset.
+      unset. v0.12.x predates the trap catalogue, so it publishes no trap catalogue bundle while
+      it runs, and the last one expires like any other bundle.
 
 To come forward again, repeat the forward steps once the cause is fixed.
 
 ## Verify, record, then act
 
 Keep the highest version accepted per policy across restarts, and write it down before acting on
-a bundle ([ADR-0008](../adr/0008-consumer-version-floor.md)):
+a bundle:
 
 ```rust
 use sandboxpolicy_bundle::floor::{accept, FileFloor};
@@ -159,8 +157,7 @@ store if a file does not suit you.
 A valid signature says notaio compiled the bundle, not that it is the one for your sandbox. The
 ConfigMap is only where the bundle travels: anyone who can write ConfigMaps in a namespace can put
 another policy's bundle there, validly signed. `accept` takes the namespace and name you looked
-up and refuses any other (`WrongSubject`), before the floor is read
-([ADR-0008](../adr/0008-consumer-version-floor.md), decision 7). If you keep the floor yourself,
+up and refuses any other (`WrongSubject`), before the floor is read. If you keep the floor yourself,
 call the same check, `floor::check_policy(&payload, namespace, name)`.
 
 Key everything you keep (the floor, a cache) by the namespace and name inside the signed payload,
@@ -168,7 +165,7 @@ never by the ConfigMap's own.
 
 ## Audience bundles
 
-With audience definitions on ([ADR-0020](../adr/0020-sandbox-audience.md)), each
+With audience definitions on, each
 [SandboxAudience](../concepts/audiences.md) is published the same way: ConfigMap
 `<audience>-audience`, key `audience.dsse.json`. Verify it with `verify_audience_bundle` and keep
 its floor with `floor::accept_audience` (or `floor::check_audience` and `next_audience_floor`); a
@@ -243,7 +240,7 @@ verifier must follow to agree with notaio's:
 
 ## Bundle schema v4
 
-notaio signs bundle schema v4 ([ADR-0026](../adr/0026-bundle-schema-v4-and-its-rollout.md)),
+notaio signs bundle schema v4,
 which adds who may use the policy (`subjects`), a composite's includes and the include behind each
 entry (`includes`, `from`), and places for `resources` and `sources`. Since v0.10.0 (release N+2),
 v4 is the only schema: v3 is gone from the verifier, the types and the
@@ -275,7 +272,7 @@ builds a payload, in a test, writes `.into()` where it put a shared `AudienceGra
 `ToolRef`. And `envelope()` takes the `SigningInput`, so the payload type follows the schema being
 signed.
 
-v0.9.1 adds registry audiences ([ADR-0022](../adr/0022-a-registry-audience-marked-by-role.md)): a
+v0.9.1 adds registry audiences: a
 definition carries `role: api | registry`, and a registry definition is published under
 `sandbox.firestoned.io/audience-bundle/v2`. `verify_audience_bundle` accepts `v1` and `v2` and
 refuses a schema and role that disagree (`Schema`). A consumer on v0.9.0 or earlier refuses every
@@ -283,8 +280,7 @@ refuses a schema and role that disagree (`Schema`). A consumer on v0.9.0 or earl
 every other audience is unchanged. Code that builds an `AudienceDefinition` writes `role` (or
 `Default::default()`) in the struct literal.
 
-v0.10.0 also pins an audience's CA
-([ADR-0027](../adr/0027-a-signed-digest-for-the-ca-reference.md)), compatibly in both directions.
+v0.10.0 also pins an audience's CA, compatibly in both directions.
 `AudienceBundlePayload` gains `ca_sha256: Option<String>` (`caSha256` in JSON), the SHA-256 of the
 exact bytes of the ConfigMap's `data[key]` that the definition's `caRef` names. It sits at the
 payload's top level: signed, but outside the content and its digest, so the schemas stay `v1` and
@@ -299,8 +295,7 @@ top-level payload field you do not know: notaio adds one only when ignoring it f
 that builds an `AudienceBundlePayload` in a struct literal writes `ca_sha256`;
 `AudienceBundlePayload::new` leaves it out and `with_ca_sha256` sets it.
 
-v0.12.0 signs a tripwire mark the same way
-([ADR-0029](../adr/0029-a-signed-mark-that-skips-tripwire-body-checks.md)).
+v0.12.0 signs a tripwire mark the same way.
 `AudienceBundlePayload` gains `traps: AudienceTraps` (`traps` in JSON, `{"body": "skip"}`), from
 `sandboxpolicy-types`, present only when the audience's request bodies are not to be matched for
 tripwire bait. A payload without it reads as `body: match` (`AudienceTraps::default()`), and a

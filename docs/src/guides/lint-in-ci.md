@@ -1,7 +1,7 @@
 # Lint a policy repository
 
 `notaio lint` runs the controller's own checks on policy files, so a change that would not publish
-fails its pull request instead ([ADR-0006](../adr/0006-notaio-lint-cli.md)). Same rules, same
+fails its pull request instead. Same rules, same
 codes, same ceilings, no cluster needed.
 
 ## Running it

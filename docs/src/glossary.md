@@ -70,12 +70,12 @@ What notaio implements, supports or leaves: [Threat Model Mapping](security/thre
 
 | Form | Is | Where |
 | --- | --- | --- |
-| `ADR-0013` | an architecture decision record, never renumbered | [Decisions](adr/index.md) |
+| `ADR-NNNN` | an architecture decision record, never renumbered | [Decisions](adr/index.md) |
 | `M0` to `M5` | a roadmap milestone | [Roadmap](roadmap.md) |
 | roadmap `00` | a detailed plan for a milestone | `.github/community/` in the repository |
 | `notaio:v1` | a signing key id: key name and version | [The Bundle](concepts/bundle.md#who-signs) |
 | `v1alpha2` | the API version of the six kinds | [CRD API](reference/crds.md) |
-| `bundle/v4` | the bundle schema, the only one notaio signs and verifies; `bundle/v3`, the one before it, is refused by its payload type (ADR-0026) | [The Bundle](concepts/bundle.md) |
+| `bundle/v4` | the bundle schema, the only one notaio signs and verifies; `bundle/v3`, the one before it, is refused by its payload type | [The Bundle](concepts/bundle.md) |
 
 ## Terms
 
@@ -93,7 +93,7 @@ the proxy or a token, and needs `K4.1` above `R0`.
 ConfigMap `<policy>-bundle`. [The Bundle](concepts/bundle.md).
 
 **Canonical form.** The exact bytes the content digest is taken over: RFC 8785 JSON, so any
-language computes the same digest (ADR-0005).
+language computes the same digest.
 
 **Conformance vectors.** Signed sample bundles, each with the verdict every consumer must reach, so
 a consumer's verifier can be checked against notaio's own.
@@ -120,7 +120,7 @@ audiences and their endpoints, hosts, tools, write capability, lease. Computed i
 never have produced. It never fires in a correct build; `notaio_fail_open_total` counts it.
 
 **Floor, version floor.** The highest bundle version a consumer has accepted per policy, kept
-across restarts, so an older, looser bundle is refused (ADR-0008).
+across restarts, so an older, looser bundle is refused.
 
 **Incarnation.** One life of a policy, identified by its `uid`. Deleting and recreating a policy
 starts a new incarnation at version 1; the floor orders incarnations by `issuedAt`.
@@ -128,8 +128,7 @@ starts a new incarnation at version 1; the floor orders incarnations by `issuedA
 **KnobGrant, relaxation.** A time-boxed, approved, one-step loosening of one knob for one policy.
 [KnobGrant](concepts/grants.md).
 
-**Leader.** The one controller replica holding the Lease `notaio`, which alone reconciles and signs
-(ADR-0011).
+**Leader.** The one controller replica holding the Lease `notaio`, which alone reconciles and signs.
 
 **`notAfter`, lifetime, refresh.** A bundle is valid until `notAfter`: one bundle lifetime (15 minutes
 by default, 5 minutes to a day) after it is issued, never later than its earliest grant's expiry. The controller
@@ -142,7 +141,7 @@ re-signs it at half its lifetime.
 
 **SBOM, provenance, VEX.** What ships with each image: the list of everything in it (SBOM), a signed
 statement of how and from what it was built (SLSA provenance), and signed statements of which
-scanner findings cannot affect it and why (OpenVEX). ADR-0009, ADR-0012.
+scanner findings cannot affect it and why (OpenVEX).
 
 **Transit key, key version, pin.** The signing key lives in OpenBao transit and never leaves it;
 each rotation adds a version; `NOTAIO_OPENBAO_KEY_VERSION` pins the one notaio signs with.

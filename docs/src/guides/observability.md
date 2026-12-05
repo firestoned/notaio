@@ -1,7 +1,7 @@
 # Observe notaio
 
 notaio serves `/healthz`, `/readyz` and `/metrics` on port 8080 and records Kubernetes Events on
-transitions ([ADR-0010](../adr/0010-health-metrics-and-events.md)). Nothing else listens.
+transitions. Nothing else listens.
 
 ## Scraping
 
@@ -92,7 +92,7 @@ Lease's 15 seconds, so two minutes rules out a normal failover.
 `NotaioRelaxationPastExpiry` waits five minutes because the gauge is briefly non-zero between an
 expiry and the reconcile it schedules. A bundle normally refreshes at half its lifetime, so
 `NotaioBundleNearExpiry`, under a quarter left, means a refresh was missed, whatever the lifetime
-(`notaio_bundle_lifetime_seconds`, ADR-0018). With the default 15 minutes it fires about four
+(`notaio_bundle_lifetime_seconds`). With the default 15 minutes it fires about four
 minutes before the bundle expires; `NotaioSigningFailing` usually fires first.
 
 ## Dashboard

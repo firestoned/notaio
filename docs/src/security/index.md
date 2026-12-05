@@ -21,17 +21,17 @@ The full policy, including response times and scope, is in
 | --- | --- | --- |
 | No unsigned bundle is ever published | the controller has no unsigned publish path; with no key it reports `Ready=False, NoSigner` | unit tests; `e2e_bundle` verifies every published bundle |
 | A consumer refuses a forged, expired or downgraded bundle (T5.4) | `verify_bundle`, failing closed on every check | `sandboxpolicy-bundle` tests; `e2e_bundle` (wrong key, version floor) |
-| The controller cannot create, edit or delete a policy object (T8.2) | `deploy/controller/10-rbac.yaml`: read plus status writes, `create`/`patch` on Events ([ADR-0010](../adr/0010-health-metrics-and-events.md)), and its own Lease in its own namespace ([ADR-0011](../adr/0011-leader-election.md)) | `e2e_rbac`, through SubjectAccessReview against the deployed role |
+| The controller cannot create, edit or delete a policy object (T8.2) | `deploy/controller/10-rbac.yaml`: read plus status writes, `create`/`patch` on Events, and its own Lease in its own namespace | `e2e_rbac`, through SubjectAccessReview against the deployed role |
 | No direct edits, only reviewed GitOps changes (T8.2, S6) | `deploy/admission/gitops-only.yaml` | `e2e_admission`: denied for cluster-admin, admitted for the GitOps identity |
-| With signed delivery, a ceiling reaches the cluster only with Security's signature (T8.2) | Flux `OCIRepository` verification of two signed artifacts, outside notaio ([ADR-0015](../adr/0015-signed-policy-delivery.md)) | shown on a test cluster: a ceiling signed only by CI, and an unsigned policy, refused ([the guide](../guides/deliver-signed-policies.md#check-it)) |
+| With signed delivery, a ceiling reaches the cluster only with Security's signature (T8.2) | Flux `OCIRepository` verification of two signed artifacts, outside notaio | shown on a test cluster: a ceiling signed only by CI, and an unsigned policy, refused ([the guide](../guides/deliver-signed-policies.md#check-it)) |
 | The controller reads no Secrets through the API, and writes bundles only where allowed | per-namespace Role, no Secret verbs | `e2e_rbac` |
-| Known vulnerabilities in the image are found, fixed or accounted for | Grype on every published image, failing on fixable High and Critical; VEX statements in `.vex/` only with evidence about the binary ([ADR-0012](../adr/0012-image-scanning-and-vex.md)) | `make vex-evidence` on every pull request, for both architectures; findings in Code Scanning |
-| No inbound connection that can influence signing; egress to DNS, the API server and OpenBao only | `deploy/controller/30-networkpolicy.yaml`: ingress only to the health and metrics port, from the monitoring namespace; the listener serves three fixed `GET` paths and reads no body (ADR-0010) | applied in every e2e run; `crates/notaio/src/http_tests.rs` |
+| Known vulnerabilities in the image are found, fixed or accounted for | Grype on every published image, failing on fixable High and Critical; VEX statements in `.vex/` only with evidence about the binary | `make vex-evidence` on every pull request, for both architectures; findings in Code Scanning |
+| No inbound connection that can influence signing; egress to DNS, the API server and OpenBao only | `deploy/controller/30-networkpolicy.yaml`: ingress only to the health and metrics port, from the monitoring namespace; the listener serves three fixed `GET` paths and reads no body | applied in every e2e run; `crates/notaio/src/http_tests.rs` |
 | A bundle the evaluator should never have produced is not signed | the fail-open guard (`crates/notaio/src/guard.rs`), counted in `notaio_fail_open_total`, which must be 0 | unit tests; `e2e_install` reads the deployed counters |
 | Toxic combinations, wildcard audiences, multi-step grants are refused | lint rules L001 to L013 | `sandboxpolicy-core` tests |
-| Every endpoint is an exact name, reachable one way only, and no direct-IP egress | lint rules L007, L017, L018 ([ADR-0013](../adr/0013-bundle-v3-routes-and-v1alpha2.md)) | `sandboxpolicy-core` tests |
+| Every endpoint is an exact name, reachable one way only, and no direct-IP egress | lint rules L007, L017, L018 | `sandboxpolicy-core` tests |
 | Every consumer refuses what notaio's verifier refuses | the conformance vectors (`crates/sandboxpolicy-bundle/conformance/`) | `tests/conformance.rs` runs each through `accept`; `make conformance-check` in CI |
-| No policy publishes past its approved exposure, and none publishes without one | ExposureCeiling and lint rules L014 to L016 ([ADR-0007](../adr/0007-exposure-ceiling.md)), checked by `notaio lint` and by the controller | `sandboxpolicy-core` tests; `e2e_bundle` (no ceiling, no bundle) |
+| No policy publishes past its approved exposure, and none publishes without one | ExposureCeiling and lint rules L014 to L016, checked by `notaio lint` and by the controller | `sandboxpolicy-core` tests; `e2e_bundle` (no ceiling, no bundle) |
 
 ## Supply chain
 
@@ -44,15 +44,14 @@ The full policy, including response times and scope, is in
 
 - Every published image, `ghcr.io/firestoned/notaio`, is built by this repository's CI for
   amd64 and arm64, Cosign-signed by digest (keyless), and carries a CycloneDX SBOM and build
-  provenance ([ADR-0009](../adr/0009-release-and-supply-chain.md)). A release attaches its install
+  provenance. A release attaches its install
   manifest with the image pinned to that digest, signed the same way. How to check it yourself:
   the developer guide's "Verifying a release".
 
 ## Known gaps
 
-The default deployment signs with [ADR-0004](../adr/0004-signing-key-custody.md)'s
-non-exportable OpenBao transit keys, one Ed25519 and one ML-DSA-65
-([ADR-0030](../adr/0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md)): notaio may ask for
+The default deployment signs with non-exportable OpenBao transit keys, one Ed25519 and one
+ML-DSA-65: notaio may ask for
 signatures and can never take either key. The
 development seed, which anyone who can read its Secret could use, survives only as an opt-in
 patch for local experiments (`deploy/signer/development-patch.yaml`). The other open items

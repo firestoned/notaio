@@ -3,7 +3,7 @@
 For a team that wants its sandboxes to use a credential the team already owns: a service account
 for its artifact registry, a token for its own API. You define a **team audience** in your own
 namespace, and the credential never passes through the platform team
-([ADR-0020](../adr/0020-sandbox-audience.md)).
+(see [Audiences](../concepts/audiences.md)).
 
 Your platform must have audience definitions turned on (`NOTAIO_AUDIENCE_PLATFORM_NAMESPACE` set
 on notaio, and the same namespace configured on the consumer). Ask your platform team which

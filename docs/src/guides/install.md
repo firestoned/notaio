@@ -8,7 +8,7 @@ NetworkPolicy, and the built-in profiles. It takes about fifteen minutes once Op
 - **The management cluster.** notaio is part of AgentSandbox's trusted control plane, next to
   banlieue and mediatore. Never install it in a general-purpose cluster that runs other workloads.
 - **Kubernetes 1.33 or later.** The controller offers only post-quantum TLS key exchange by
-  default ([ADR-0031](../adr/0031-post-quantum-key-exchange-for-the-controller.md)), and an API
+  default, and an API
   server negotiates `X25519MLKEM768` from 1.33. On 1.30 to 1.32 (the GitOps-only admission
   policy is a ValidatingAdmissionPolicy, GA in 1.30), set `NOTAIO_TLS_REQUIRE_PQ=false` on the
   Deployment. notaio is tested on kind (1.36) and k0s (1.36).
@@ -21,7 +21,7 @@ NetworkPolicy, and the built-in profiles. It takes about fifteen minutes once Op
 
 ## 1. Download and verify the release
 
-Each release attaches two manifests ([ADR-0009](../adr/0009-release-and-supply-chain.md)):
+Each release attaches two manifests:
 `notaio-<version>-crds.yaml`, the four CustomResourceDefinitions, and `notaio-<version>.yaml`, the
 controller and the built-in profiles with the image pinned by digest. They are separate because
 the profiles need the CRDs to exist before `kubectl` can even read them. Verify both before you
@@ -108,8 +108,7 @@ kubectl get sandboxprofiles
 
 With Flux, make the CRDs one Kustomization and the rest another that `dependsOn` it.
 
-Two replicas start. One takes the Lease and leads; the other waits, ready to take over
-([ADR-0011](../adr/0011-leader-election.md)):
+Two replicas start. One takes the Lease and leads; the other waits, ready to take over:
 
 ```sh
 kubectl -n notaio-system get lease notaio -o jsonpath='{.spec.holderIdentity}{"\n"}'
@@ -144,7 +143,7 @@ kubectl apply -f gitops-only.yaml
 From then on only that identity can create, change or delete the six kinds, cluster-admin
 included. The same file holds a second policy, `sandbox-status-notaio-only`: the status of those
 kinds is notaio's own record, which it reads back to number the next bundle, so only notaio's
-ServiceAccount may write it (ADR-0021). If you installed notaio in a namespace other than
+ServiceAccount may write it. If you installed notaio in a namespace other than
 `notaio-system`, change that username too.
 
 ## 6. Check it
@@ -162,9 +161,9 @@ Then follow [Write a policy](write-a-policy.md) to publish the first bundle, and
 ## Upgrading
 
 Apply the next release's manifest the same way. The CRDs are alpha; a change to their schema or to
-the bundle schema is called out in the release notes and in an ADR.
+the bundle schema is called out in the release notes.
 
-!!! warning "Upgrading to v1alpha2 (ADR-0013)"
+!!! warning "Upgrading to v1alpha2"
     v1alpha2 replaces v1alpha1, which is retired rather than converted: serving both would need a
     conversion webhook. Before applying the release, rewrite the policy repository's objects as
     v1alpha2 (`apiVersion`, audience `endpoints` and `rules`, direct `egress` as
@@ -174,7 +173,7 @@ the bundle schema is called out in the release notes and in an ADR.
 backwards across an upgrade: the controller takes the higher of the status and the published
 ConfigMap's annotation.
 
-!!! warning "Upgrading to bundle v4 (ADR-0026)"
+!!! warning "Upgrading to bundle v4"
     From v0.9.2, notaio signs bundle schema v4 by default, which adds who may use a policy
     (`subjects`) and where a composite's entries came from. A consumer older than v0.9.0 refuses
     every v4 bundle, so every consumer (mediatore and anything else that verifies bundles) must run
@@ -190,7 +189,7 @@ ConfigMap's annotation.
     move the consumer forward, then delete the variable. `NOTAIO_BUNDLE_SCHEMA=v4` still starts,
     with a warning to delete it.
 
-!!! warning "Upgrading to required hybrid signatures (ADR-0030)"
+!!! warning "Upgrading to required hybrid signatures"
     From v0.13.0, notaio signs every bundle with two keys, Ed25519 and ML-DSA-65,
     and does not start with an Ed25519 key alone: the controller stops at startup and names
     `NOTAIO_OPENBAO_ML_DSA_KEY`. The bundle crate of that release requires both signatures by
@@ -209,37 +208,37 @@ ConfigMap's annotation.
     [Move to hybrid, and back](consume-a-bundle.md#move-to-hybrid-and-back): consumers first,
     then notaio.
 
-!!! warning "A registry audience (ADR-0022)"
+!!! warning "A registry audience"
     From v0.9.1 a `SandboxAudience` may say `role: registry`, which notaio signs as
     `audience-bundle/v2`. A consumer older than v0.9.1 refuses that bundle, so mark an audience
     `registry` only once every consumer runs v0.9.1 or later. An audience without `role` is `api`,
     signed exactly as before.
 
-!!! note "A CA reference pinned by its digest (ADR-0027)"
+!!! note "A CA reference pinned by its digest"
     From v0.10.0 a `SandboxAudience` with a `caRef` takes `caSha256`, the SHA-256 of the exact
     bytes of the ConfigMap's `data[key]`
     (`kubectl get configmap <name> -o jsonpath='{.data.<key>}' | sha256sum`). Nothing has to
     happen before the upgrade: every audience is signed exactly as before until its author adds
     the digest, which moves that audience's version once. A `caRef` without it gets an `L038`
-    warning and keeps being published, but a consumer that serves CAs (mediatore's ADR-0084)
+    warning and keeps being published, but a consumer that serves CAs (mediatore)
     routes it only once the digest is there. From v0.11.0 the warning is in the audience's
     `Valid` condition message; before that, only `notaio lint` shows it.
 
-!!! note "A registry audience is outside K5.3 (ADR-0028)"
+!!! note "A registry audience is outside K5.3"
     `L005` does not count a grant of a `role: registry` audience against K5.3 when the registry
     places nothing in the pool VM: no credential (`credential.backend: none`), or a credential
     placed at the gateway. A `hardened` or `standard` policy can then grant its one audience and
     the registry its image comes from: a shared mirror, or a team's private registry with its pull
     secret at the gateway. v0.11.0 left out only a registry with no credential; v0.11.1 to v0.12.1
     left out every registry, a credential placed in the proxy included. From v0.13.0 such a
-    registry counts again (ADR-0028, amended 2026-12-04): before upgrading, move its credential
+    registry counts again: before upgrading, move its credential
     to the gateway or give the policy a K5.3 `R2` grant, or the policy gets `L005` and stops
     publishing. Only the count changes, and only where the audience definitions are read
     (`NOTAIO_AUDIENCE_PLATFORM_NAMESPACE` set): no bundle, schema or version moves on the upgrade.
     Pin `notaio lint` in CI to the same release, or it reports a different `L005` from the
     controller's.
 
-!!! note "A tripwire mark on an audience (ADR-0029)"
+!!! note "A tripwire mark on an audience"
     From v0.12.0 a `SandboxAudience` may say `traps: {body: skip}`, and an
     `ExposureCeiling` audience entry may approve it with the same field. Nothing has to happen
     before the upgrade: every audience is signed exactly as before until its author marks it,

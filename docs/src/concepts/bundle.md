@@ -4,8 +4,7 @@
 
 The **bundle** is what notaio publishes for each Ready policy: the complete, effective policy,
 signed. Every enforcement point (the gateway, mediatore, mediatore-guest inside the VM) verifies it
-itself before acting on it. The contract is [ADR-0002](../adr/0002-bundle-contract.md); this page
-is the overview.
+itself before acting on it. This page is the overview of that contract.
 
 ## What is in it
 
@@ -34,17 +33,15 @@ JSON payload:
 
 - **`content`** is everything that decides what a sandbox may do. Every knob is present, with
   grants applied, so a consumer never has to know the profile or the grants.
-- **`subjects.groups`** is who may claim a sandbox under the policy
-  ([ADR-0024](../adr/0024-subjects-in-the-signed-bundle.md)): identity provider groups, matched
-  exactly, sorted. `[]` means nobody. Always present: a payload without it is malformed.
-- **`includes`** and **`from`** appear only in a composite
-  ([ADR-0023](../adr/0023-composed-policies.md)): the policies it includes, as its status records
+- **`subjects.groups`** is who may claim a sandbox under the policy: identity provider
+  groups, matched exactly, sorted. `[]` means nobody. Always present: a payload without it is malformed.
+- **`includes`** and **`from`** appear only in a composite: the policies
+  it includes, as its status records
   them, and on each audience, egress rule or tool the include that supplied it. An entry the
   composite wrote itself has no `from`.
-- **`resources`** and **`sources`** have places in v4 and are left out until ADR-0019 and ADR-0016
-  are built. A member with no value is omitted, never written as `null`.
-- **`contentDigest`** is SHA-256 over the RFC 8785 canonical form of `content`
-  ([ADR-0005](../adr/0005-canonical-form-rfc-8785.md)), so a consumer in any language can recompute
+- **`resources`** and **`sources`** have places in v4 and are left out until resource sizes and
+  sources are built. A member with no value is omitted, never written as `null`.
+- **`contentDigest`** is SHA-256 over the RFC 8785 canonical form of `content`, so a consumer in any language can recompute
   it.
 - **`meta.version`** moves only when the digest moves, and never goes backwards. The move to v4
   moved it once for every policy.
@@ -52,7 +49,7 @@ JSON payload:
   earliest expiry of any grant in it.
 
 v4 is the only schema notaio signs and verifies since v0.10.0, release N+2 of
-[ADR-0026](../adr/0026-bundle-schema-v4-and-its-rollout.md). A v3 bundle is refused by its payload
+the v4 rollout. A v3 bundle is refused by its payload
 type, however it is signed.
 
 ## How a consumer decides to trust it
@@ -62,8 +59,7 @@ type, however it is signed.
 1. The payload type is the v4 one above. Any other, v3 included, is refused.
 2. By default (`SignatureRequirement::Hybrid`), one Ed25519 and one ML-DSA-65 signature each
    verify against a key the consumer trusts, by key id. `SignatureRequirement::Any`, one valid
-   signature of either algorithm, applies only when a consumer asks for it by name
-   ([ADR-0030](../adr/0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md)).
+   signature of either algorithm, applies only when a consumer asks for it by name.
 3. The schema is v4, the one the payload type pairs with, and the payload parses: a payload
    without `subjects` is refused.
 4. The content digest, taken over `content` exactly as signed, matches `contentDigest`, and the
@@ -75,8 +71,7 @@ type, however it is signed.
 8. The version is not below the consumer's floor.
 
 The floor is the highest version the consumer has accepted for that policy, persisted before the
-bundle is acted on, so a restart cannot reopen a downgrade
-([ADR-0008](../adr/0008-consumer-version-floor.md)). It is keyed by namespace and name, with the
+bundle is acted on, so a restart cannot reopen a downgrade. It is keyed by namespace and name, with the
 policy's `uid` ordered by `issuedAt`, so a recreated policy is accepted and a replay from its old
 incarnation is refused. `sandboxpolicy_bundle::floor` implements it, and refuses a bundle whose
 signed content names another policy than the one the consumer asked for, before the floor is read.
@@ -108,7 +103,7 @@ own, in its CI. If both pass, they agree. The list is in
 ## Why the transport does not matter
 
 The bundle is published as a ConfigMap, `<policy>-bundle`, read by mediatore through the API and
-relayed unchanged to guests ([ADR-0003](../adr/0003-bundle-distribution.md)). Anyone who can write
+relayed unchanged to guests. Anyone who can write
 that ConfigMap can withhold a bundle or replay an older one, and nothing more: a forged bundle
 fails the signature, an older one fails the floor, and a stale one expires. Withholding is a denial
 of service, bounded by the bundle lifetime: past `notAfter` the consumer refuses the bundle it
@@ -118,8 +113,7 @@ never be to run looser than the last bundle it verified.
 ## Who signs
 
 In production, two non-exportable keys in OpenBao transit, `notaio` (ed25519) and `notaio-mldsa`
-(mldsa-65), under the same custody ([ADR-0004](../adr/0004-signing-key-custody.md),
-[ADR-0030](../adr/0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md)). notaio authenticates
+(mldsa-65), under the same custody. notaio authenticates
 with its ServiceAccount and may only request signatures; it never holds either key, and OpenBao
 audits every request. Each signature's key id in the envelope names its key version,
 `notaio:v<N>` and `notaio-mldsa:v<N>`, so a rotation is visible to consumers.
@@ -132,8 +126,7 @@ nothing new: the policy's `Ready` condition gives the reason
 already published stays in place, valid until its `notAfter`.
 
 1. **Only the leader signs.** A replica without the Lease does nothing, and the leader checks it
-   still holds the Lease again just before it asks for a signature
-   ([ADR-0011](../adr/0011-leader-election.md)).
+   still holds the Lease again just before it asks for a signature.
 2. **The evaluator compiles a bundle.** The profile exists and passes lint; grants that expired or
    lack an approval are left out; the policy passes every lint rule against the effective knobs;
    the exposure, active grants included, is within an approved ExposureCeiling; the content has a
@@ -141,11 +134,11 @@ already published stays in place, valid until its `notAfter`.
    one bundle lifetime away, or the earliest active grant's expiry if that is sooner.
 3. **Something changed.** An unchanged policy is not signed again until its bundle is within half
    its lifetime of `notAfter`, so with the default 15 minutes a policy nobody touches is re-signed
-   about every 7.5 minutes, at the same version (ADR-0018).
+   about every 7.5 minutes, at the same version.
 4. **The fail-open guard agrees.** A second, independent check of what the evaluator already
    guarantees: a ceiling exists, no lint finding is an error, no applied grant has expired, and
    `notAfter` is in the future. It never refuses in a correct build; `notaio_fail_open_total`
-   counts it if it does ([ADR-0010](../adr/0010-health-metrics-and-events.md)).
+   counts it if it does.
 5. **OpenBao signs.** A refusal, an unreachable OpenBao or a sealed one is `SigningFailed`, a
    Warning Event and `notaio_signing_failures_total`; the policy's status keeps the previous
    version and digest, which are what consumers still hold.
@@ -165,6 +158,5 @@ The two cannot replace each other. A signature over the delivered policy is chec
 is pulled, and covers what someone wrote; the bundle is computed in the cluster from the policy, its
 profile, the grants active at that moment and its ceiling, re-signed as grants expire and its
 lifetime runs out, and checked by every consumer, which does not trust the Kubernetes API it reads
-the bundle from. Signing what is delivered is the subject of
-[ADR-0015](../adr/0015-signed-policy-delivery.md) and its guide,
+the bundle from. Signing what is delivered is the subject of the guide
 [Deliver signed policies](../guides/deliver-signed-policies.md).

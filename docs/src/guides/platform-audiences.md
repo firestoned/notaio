@@ -2,7 +2,7 @@
 
 For the platform team. Turning on audience definitions moves each audience's definition out of the
 consumer's configuration file and under notaio's signature, and lets teams bring their own
-credentials ([ADR-0020](../adr/0020-sandbox-audience.md)).
+credentials (see [Audiences](../concepts/audiences.md)).
 
 ## 1. Choose the platform audience namespace
 
@@ -71,7 +71,7 @@ kubectl get sandboxaudiences -A
 
 Then configure each consumer with the same namespace and the same trusted signing keys, Ed25519
 and ML-DSA-65 (mediatore's
-ADR-0055 has its side, including a shadow period that compares the bundles with its file).
+documentation has its side, including a shadow period that compares the bundles with its file).
 
 ## Onboarding a team
 
