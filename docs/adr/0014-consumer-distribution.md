@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-10-31
 - **Deciders:** Erick Bourgeois
+- **Amended:** 2026-12-05 (Consequences: 48 crates with `ml-dsa`, by ADR-0030)
 - **Related:** roadmap 00 (M3), decision D1; ADR-0002 (the bundle contract); ADR-0009 (releases)
 
 ## Context
@@ -39,7 +40,8 @@ sandbox VM and has no use for a JSON Schema generator.
 ## Consequences
 
 - A consumer compiles 36 crates for the bundle crate, none of them networking or async; before,
-  `schemars` and its derive came too.
+  `schemars` and its derive came too. *Amended 2026-12-05:* 48 since `ml-dsa`, pure Rust, joined
+  for hybrid signatures ([ADR-0030](0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md)); still none networking, async or C crypto.
 - A change to the bundle crate reaches a consumer only when it moves its tag, on its own schedule,
   with the release notes in hand.
 - Consumers build notaio's crates under their own toolchain: the bundle crate keeps a

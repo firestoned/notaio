@@ -2,6 +2,70 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-05 19:14] - Roadmap 06 audit: downgrade vectors for every signed artifact, `Any` for trap catalogues, the external sites surveyed
+
+**Author:** Erick Bourgeois
+
+### Added
+- `floor::accept_trap_catalogue_with`: a trap catalogue consumer can step back to `Any` by name,
+  as policy and audience consumers already could (`accept_with`, `accept_audience_with`).
+  `accept_trap_catalogue` delegates to it under the default, `Hybrid`.
+- Conformance kit: `BundleKind::TrapCatalogue` (`trapCatalogue` in the JSON), and eight vectors in
+  `hybrid-vectors.json` (12 to 20): the trap catalogue accepted hybrid, refused with its ML-DSA
+  half stripped, either half forged, or Ed25519 alone; the audience suite gains its stripped and
+  forged-half vectors. Tests require every kind to carry an accepted hybrid vector and a
+  `HybridIncomplete` refusal.
+- Roadmap 06 section 8: the external sites (S8 to S12) surveyed against upstream on 2026-12-05,
+  each with the issue it waits on. S11 (the ServiceAccount token notaio presents to OpenBao) and
+  S12 (the server certificates notaio checks) were not in the first survey.
+- `docs/src/guides/consume-a-bundle.md`: "Move to hybrid, and back", the forward order and the
+  rollback order (every consumer to `Any` first, then notaio, which since v0.13.0 means restoring
+  the ML-DSA key or running v0.12.x).
+
+### Changed
+- A conformance key's `algorithm` is required; a key without one no longer parses as Ed25519
+  (post-quantum rule, item 3).
+- `sign_bundle`, `sign_audience_bundle` and `sign_trap_catalogue_bundle` are deprecated (since
+  0.14.0) in favour of the `_with` variants with both signers (rule, item 2). Not removed, so
+  consumers keep compiling. Production never called them.
+- `tls::current()` falls back to the post-quantum-only provider when none is installed, so a
+  client built before `install()` fails closed (ADR-0031). Latent: `run_controller` installs it
+  first.
+- ADR-0030 amended again (2026-12-05) for the above; ADR-0002, ADR-0004, ADR-0008 and ADR-0014
+  amended to say two keys and the `_with` variants; `docs/architecture.md`, `SECURITY.md`, the
+  deployment comment and `.claude/rules/post-quantum-cryptography.md` say `Hybrid` by default,
+  `Any` by name only.
+- Guides (OpenBao signer, key rotation, troubleshooting, install, platform audiences, developer,
+  bundle concepts): two keys where they said one, rotation of `notaio-mldsa` with its own pin,
+  start-up failures for a missing ML-DSA key and for a server with no post-quantum group.
+- Roadmap 06: section 2 dated as the 2026-12-03 survey, phases 2 to 6 marked as replaced by
+  section 7, phase 6's last step marked dropped, "Done when" rewritten for `Any` as the rollback
+  path. `ROADMAPS.md` row and M4 entry updated.
+- Threat model mapping: full pass, stamp bumped.
+
+### Why
+An audit of the tree against the post-quantum rule after v0.13.0 found no regression, but the trap
+catalogue (ADR-0033) had no downgrade vector and no `Any` rollback through the floor, the kit
+inferred Ed25519 from a missing field, one-key signing helpers stayed public, and the docs still
+described one signing key in a dozen places.
+
+### Tests
+On the build host: `fmt-check`, `clippy`, `test`, `manifests-check`, `docs-reference-check`,
+`bundle-deps-check`, `conformance-check`, `license-check`, `air-check` pass; `make docs` (strict)
+passes. New: `tests/traps.rs` (Ed25519-only catalogue refused by default, accepted under `Any`;
+hybrid accepted under both), `tests/conformance.rs` (every kind has its hybrid and downgrade
+vectors; a key without `algorithm` fails to parse), `tls_tests.rs` (no installed provider offers
+post-quantum groups only). The TLS tests were written alongside the fix, not before it.
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API): no. The deprecations warn; a
+  consumer building with `-D warnings` (mediatore's testkit, policy crate and trap slice call
+  the helpers) must move to the `_with` variants when it takes this release.
+- [ ] Requires cluster rollout (CRDs, profiles or controller)
+- [x] Config or examples change only: the conformance kit's JSON (a new kind, eight vectors, a
+  required field).
+- [ ] Documentation only
+
 ## [2026-12-05 20:40] - The script targets run on any machine: a pinned virtualenv for PyYAML
 
 **Author:** Erick Bourgeois

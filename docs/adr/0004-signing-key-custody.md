@@ -3,6 +3,8 @@
 - **Status:** Accepted
 - **Date:** 2026-10-16
 - **Deciders:** Erick Bourgeois
+- **Amended:** 2026-12-05 (decision 1: a second transit key, type `mldsa-65`, with the same
+  custody, by ADR-0030)
 - **Resolves:** [ADR-0002](0002-bundle-contract.md) open decision 2 (signing key custody)
 - **Related:** threat model T8.2 and scenario S6; mediatore's STS key, which uses the same
   OpenBao transit backend (mediatore threat model, asset A-1)
@@ -40,6 +42,11 @@ Options considered:
    A new `Signer` implementation calls `transit/sign/<key>` with the DSSE pre-authentication
    encoding and returns the raw signature. The private key never exists in notaio's memory, on its
    disk, or anywhere in the cluster.
+
+   *Amended 2026-12-05 by [ADR-0030](0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md):* a second transit key of type
+   `mldsa-65` (`NOTAIO_OPENBAO_ML_DSA_KEY`, `notaio-mldsa` in the shipped deployment), also
+   non-exportable, with the same custody: the policy allows `update` on `transit/sign/<key>` for
+   each key and nothing else. Every envelope carries one signature from each.
 2. **notaio authenticates with OpenBao's Kubernetes auth method,** bound to the
    `notaio-system/notaio` ServiceAccount, with short-lived tokens. Its OpenBao policy allows
    `update` on `transit/sign/<key>` and nothing else: no read of the key's private part, no

@@ -1,6 +1,6 @@
 # anatomy.md
 
-> Auto-maintained by OpenWolf. Last scanned: 2026-12-05T13:41:09.247Z
+> Auto-maintained by OpenWolf. Last scanned: 2026-12-05T23:15:14.405Z
 > Files: 122 tracked | Anatomy hits: 0 | Misses: 0
 
 > Project structure index. Auto-maintained by OpenWolf hooks and daemon.
@@ -187,7 +187,7 @@
 
 - `architecture.md` — Architecture (~6317 tok)
 - `framework-mapping.md` — Mapping to the FINOS AI Governance Framework (~4117 tok)
-- `threat-model-mapping.md` — Mapping to the AgentSandbox threat model (~4860 tok)
+- `threat-model-mapping.md` — Mapping to the AgentSandbox threat model (~10127 tok)
 
 ## docs/adr/
 

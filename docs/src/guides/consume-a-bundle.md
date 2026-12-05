@@ -36,9 +36,9 @@ way. Where you read it from does not affect whether you trust it.
 
 ## Which keys to trust
 
-The public keys of the signer, by key id `notaio:v<N>`, from
-[the signer setup](openbao-signer.md#4-give-consumers-the-public-key). Configure them; never read
-them from the same place as the bundle.
+The public keys of the signer, by key id `notaio:v<N>` (Ed25519) and `notaio-mldsa:v<N>`
+(ML-DSA-65), from [the signer setup](openbao-signer.md#4-give-consumers-the-public-keys). Configure
+them; never read them from the same place as the bundle.
 
 ```rust
 let mut keys = TrustedKeys::new();
@@ -73,20 +73,51 @@ same default. So a consumer that trusts only the Ed25519 key refuses every bundl
 against this release: add the ML-DSA key to your trust store **before** you move your pin.
 
 `SignatureRequirement::Any`, one valid signature from a trusted key of either algorithm, is what
-every release before did. It is still there, asked for by name
-(`VerifyOptions::at(now).with_signatures(SignatureRequirement::Any)`, with `floor::accept_with`
-and `floor::accept_audience_with`), for a consumer whose signer is not hybrid yet, and as the way
-back: while you require `Hybrid`, notaio must not return to Ed25519 alone, so a rollback moves
-your consumers to `Any` first and notaio second
-([ADR-0030](../adr/0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md), amended 2026-12-05).
-A bundle accepted under `Any` is one a quantum attacker could forge from the Ed25519 public key,
-so do not leave it on.
+every release before v0.13 did. It is still there, asked for by name, for a consumer whose signer
+is not hybrid yet and as the way back: see [Move to hybrid, and back](#move-to-hybrid-and-back).
 
 The `hybrid-vectors.json` conformance suite (`conformance::hybrid_suite`, `run_hybrid`) covers
 both requirements. The policy and audience suites are signed hybrid, like every bundle notaio
 publishes, and are verified under the default `Hybrid`, as `conformance::run` and
 `run_audience` do. Their `trustedKeys` list one key of each algorithm, each with an `algorithm`
 (`ed25519` when absent): load each key as its algorithm, never by its length.
+
+## Move to hybrid, and back
+
+**Forward.** A consumer that still verifies with `SignatureRequirement::Any` (a pin before
+v0.13.0, or `Any` asked for by name) moves in this order:
+
+1. Trust both keys, `notaio:v<N>` and `notaio-mldsa:v<N>`, while still on `Any`. notaio (v0.13.0
+   or later, or v0.12.x with `NOTAIO_OPENBAO_ML_DSA_KEY` set) already signs every bundle with both.
+2. Switch to the default `Hybrid`: drop the `with_signatures(SignatureRequirement::Any)` and go
+   back from the `_with` calls to `floor::accept`, `floor::accept_audience` and
+   `floor::accept_trap_catalogue`, or move your pin to v0.13.0 or later. A consumer that switches
+   before it trusts the ML-DSA key refuses every bundle (`HybridIncomplete`).
+
+**When to go back.** Only when the ML-DSA-65 half cannot be used: the ML-DSA key is lost or
+OpenBao cannot sign with it, or a flaw is found in the `ml-dsa` crate (the verifier) that makes
+its answer untrustworthy. A bundle accepted under `Any` is one a quantum attacker could forge from
+the Ed25519 public key, so go back only as long as the cause lasts.
+
+**Back: every consumer first, then notaio**
+([ADR-0030](../adr/0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md), amended 2026-12-05).
+While a consumer requires `Hybrid`, it refuses a bundle signed by Ed25519 alone, so notaio must
+not drop the ML-DSA signature before every consumer has stepped back.
+
+1. Every consumer asks for `Any` by name, through whichever call it uses:
+   `VerifyOptions::at(now).with_signatures(SignatureRequirement::Any)` with `verify_bundle`, or
+   `floor::accept_with`, `floor::accept_audience_with` and `floor::accept_trap_catalogue_with`
+   with those options. Keep the Ed25519 key trusted.
+2. Then notaio. Since v0.13.0 the controller refuses an Ed25519 key alone: it does not start
+   without `NOTAIO_OPENBAO_ML_DSA_KEY` (or, with the development signer,
+   `NOTAIO_SIGNING_ML_DSA_KEY_FILE`). There is no switch to sign Ed25519 alone. Stepping notaio
+   back means one of:
+    - restore or re-create the ML-DSA key (a new `mldsa-65` key, or a new version of
+      `notaio-mldsa`), give consumers its public key, and keep signing hybrid; or
+    - run a v0.12.x image, which signs with Ed25519 alone when `NOTAIO_OPENBAO_ML_DSA_KEY` is
+      unset.
+
+To come forward again, repeat the forward steps once the cause is fixed.
 
 ## Verify, record, then act
 

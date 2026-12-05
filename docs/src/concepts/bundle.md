@@ -60,7 +60,10 @@ type, however it is signed.
 `sandboxpolicy_bundle::verify_bundle` fails closed, in this order:
 
 1. The payload type is the v4 one above. Any other, v3 included, is refused.
-2. At least one signature verifies (ed25519) against a key the consumer trusts, by key id.
+2. By default (`SignatureRequirement::Hybrid`), one Ed25519 and one ML-DSA-65 signature each
+   verify against a key the consumer trusts, by key id. `SignatureRequirement::Any`, one valid
+   signature of either algorithm, applies only when a consumer asks for it by name
+   ([ADR-0030](../adr/0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md)).
 3. The schema is v4, the one the payload type pairs with, and the payload parses: a payload
    without `subjects` is refused.
 4. The content digest, taken over `content` exactly as signed, matches `contentDigest`, and the
@@ -114,10 +117,12 @@ never be to run looser than the last bundle it verified.
 
 ## Who signs
 
-In production, a non-exportable ed25519 key in OpenBao transit
-([ADR-0004](../adr/0004-signing-key-custody.md)). notaio authenticates with its ServiceAccount and
-may only request signatures; it never holds the key, and OpenBao audits every request. The key id
-in the envelope names the key version, `notaio:v<N>`, so a rotation is visible to consumers.
+In production, two non-exportable keys in OpenBao transit, `notaio` (ed25519) and `notaio-mldsa`
+(mldsa-65), under the same custody ([ADR-0004](../adr/0004-signing-key-custody.md),
+[ADR-0030](../adr/0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md)). notaio authenticates
+with its ServiceAccount and may only request signatures; it never holds either key, and OpenBao
+audits every request. Each signature's key id in the envelope names its key version,
+`notaio:v<N>` and `notaio-mldsa:v<N>`, so a rotation is visible to consumers.
 
 ## When notaio signs
 

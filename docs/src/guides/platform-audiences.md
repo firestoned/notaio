@@ -69,7 +69,8 @@ Each valid audience is published to `<audience>-audience` beside it:
 kubectl get sandboxaudiences -A
 ```
 
-Then configure each consumer with the same namespace and the same trusted signing key (mediatore's
+Then configure each consumer with the same namespace and the same trusted signing keys, Ed25519
+and ML-DSA-65 (mediatore's
 ADR-0055 has its side, including a shadow period that compares the bundles with its file).
 
 ## Onboarding a team

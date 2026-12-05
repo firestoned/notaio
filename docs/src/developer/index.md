@@ -74,8 +74,9 @@ release and after a policy merge.
 The production signer is an OpenBao transit key (ADR-0004). `dev/openbao/` stands one up on a
 test cluster: a single OpenBao 2.7 with PostgreSQL 18 as its storage backend, TLS 1.3 from a
 namespaced cert-manager CA, the audit device on, and exactly what ADR-0004 asks for. That's a
-non-exportable ed25519 key `notaio`, a policy that allows `update` on `transit/sign/notaio` and
-nothing else, and a Kubernetes auth role for `notaio-system/notaio` (audience `openbao`, 15 minute
+non-exportable ed25519 key `notaio` and a non-exportable mldsa-65 key `notaio-mldsa` (ADR-0030), a
+policy that allows `update` on `transit/sign/notaio` and `transit/sign/notaio-mldsa` and nothing
+else, and a Kubernetes auth role for `notaio-system/notaio` (audience `openbao`, 15 minute
 tokens). Only `notaio-system` can reach it.
 
 ```sh
@@ -84,14 +85,14 @@ make openbao-dev-check OPENBAO_KUBECONFIG=<kubeconfig> OPENBAO_STATE=<same dir>
 ```
 
 `openbao-dev-check` checks it from the outside, the way the signer will use it: the storage
-backend, the key's type and exportability, that `notaio-system/notaio` can sign and can do
+backend, each key's type and exportability, that `notaio-system/notaio` can sign and can do
 nothing else, that another ServiceAccount cannot log in, that another namespace cannot reach it,
 and that the audit log records the signature. It exits non-zero on any surprise and removes what
 it creates.
 
 It needs cert-manager and a default StorageClass. The recovery key and root token go to
-`$OPENBAO_STATE/init.json` (mode 600), the public key consumers trust to
-`$OPENBAO_STATE/notaio-public-key.txt`. It unseals itself after a restart, with the `static` seal
+`$OPENBAO_STATE/init.json` (mode 600), the public keys consumers trust to
+`$OPENBAO_STATE/notaio-public-key.txt` and `$OPENBAO_STATE/notaio-mldsa-public-key.txt`. It unseals itself after a restart, with the `static` seal
 and its key in Secret `openbao-seal` (roadmap 02); running the target against an instance set up
 before that migrates it, with its old unseal key, which becomes the recovery key. It is a test
 instance: one replica, one recovery share, and the seal key in the cluster beside the storage.
@@ -111,7 +112,7 @@ make openbao-e2e CLUSTER_KUBECONFIG=<kubeconfig> OPENBAO_STATE=<dir> \
 ```
 
 `e2e_openbao` checks that the controller holds no development seed, that a bundle is signed by
-`notaio:v<N>` and verifies against OpenBao's public key, and that with OpenBao gone nothing is
+`notaio:v<N>` and `notaio-mldsa:v<N>` and verifies against OpenBao's public keys, and that with OpenBao gone nothing is
 published and the policy reports `Ready=False, SigningFailed`. Both targets unseal OpenBao
 afterwards.
 

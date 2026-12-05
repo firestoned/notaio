@@ -88,7 +88,7 @@ change, which is why they sit in small crates with their own ADR.
 | Trap catalogue bundle location | notaio | mediatore's broker, through a Role with one `resourceNames` entry | **Secret** `<name>-traps` in notaio's own namespace, key `traps.dsse.json`, the same annotations, owned by the `SandboxTrapCatalogue` (`deploy/trap-catalogue/notaio-traps.yaml`) | implemented |
 | Platform audience namespace: which namespace holds platform audiences; every other holds team audiences | the operator, on both sides | notaio (`NOTAIO_AUDIENCE_PLATFORM_NAMESPACE`), each consumer | [ADR-0020](adr/0020-sandbox-audience.md), decision 2 | implemented; no default |
 | Consumer version floor: the highest version accepted per policy, keyed by namespace and name, with the incarnation's `uid` | each consumer, on its own disk | that consumer | `crates/sandboxpolicy-bundle/src/floor.rs`, [ADR-0008](adr/0008-consumer-version-floor.md) | implemented; consumers adopt it in M3 |
-| Signing key and its public half | OpenBao transit, non-exportable; notaio may only request signatures | every consumer, configured out of band, key id `<name>:v<N>` | [ADR-0004](adr/0004-signing-key-custody.md), `deploy/signer/` | implemented, and the default |
+| Signing keys (Ed25519, ML-DSA-65) and their public halves | OpenBao transit, two non-exportable keys; notaio may only request signatures | every consumer, configured out of band, each key id `<name>:v<N>` with its algorithm | [ADR-0004](adr/0004-signing-key-custody.md), [ADR-0030](adr/0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md), `deploy/signer/` | implemented, and the default |
 | Policy status: `Ready`, version, digest, `maxExposure`, active grants | notaio | operators, reviewers, dashboards | `crates/sandboxpolicy-api` | implemented |
 
 ### The life of a change
@@ -172,10 +172,10 @@ sequenceDiagram
   kinds, status writes, Events, its own leader Lease, and bundle writes in named namespaces.
 - **Duties are split on purpose.** banlieue holds the keys to the VMs, mediatore holds the power to
   mint tokens, and notaio holds the power to sign policy. The threat model requires that whoever
-  holds the keys to the VMs does not also sign the policy (T8.2, scenario S6). In production the
-  signing key sits in OpenBao transit, where it cannot be exported: notaio may only ask for
-  signatures, and every request is audited outside the cluster
-  ([ADR-0004](adr/0004-signing-key-custody.md)).
+  holds the keys to the VMs does not also sign the policy (T8.2, scenario S6). In production
+  both signing keys, Ed25519 and ML-DSA-65, sit in OpenBao transit, where they cannot be
+  exported: notaio may only ask for signatures, and every request is audited outside the cluster
+  ([ADR-0004](adr/0004-signing-key-custody.md), [ADR-0030](adr/0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md)).
 - **What notaio sends is post-quantum.** Every TLS connection the controller opens, to OpenBao
   and to the API server, offers only post-quantum key exchange groups, `X25519MLKEM768` first,
   from one `aws-lc-rs` provider, and a server that offers none is refused; the group each server

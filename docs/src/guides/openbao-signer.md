@@ -1,9 +1,11 @@
 # Set up the OpenBao signer
 
-notaio signs bundles with an ed25519 key in OpenBao's transit engine, which never leaves OpenBao
-([ADR-0004](../adr/0004-signing-key-custody.md)). notaio logs in with its Kubernetes
-ServiceAccount and may ask for signatures from that one key, and nothing else. This guide sets
-that up in an OpenBao you run.
+notaio signs bundles hybrid with two keys in OpenBao's transit engine, an `ed25519` key and an
+`mldsa-65` key, neither of which leaves OpenBao
+([ADR-0004](../adr/0004-signing-key-custody.md),
+[ADR-0030](../adr/0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md)). notaio logs in with its
+Kubernetes ServiceAccount and may ask for signatures from those two keys, and nothing else. This
+guide sets that up in an OpenBao you run.
 
 !!! tip "Just testing?"
     `make openbao-dev` stands up a complete test OpenBao (PostgreSQL storage, TLS, audit, the key,
@@ -15,8 +17,8 @@ that up in an OpenBao you run.
 
 | Item | Value |
 | --- | --- |
-| Transit key | `notaio`, type `ed25519`, `exportable=false` |
-| Policy | `update` on `transit/sign/notaio`, nothing else |
+| Transit keys | `notaio`, type `ed25519`, and `notaio-mldsa`, type `mldsa-65` (OpenBao 2.7 or later), both `exportable=false` |
+| Policy | `update` on `transit/sign/notaio` and `transit/sign/notaio-mldsa`, nothing else |
 | Kubernetes auth role | `notaio`, bound to ServiceAccount `notaio` in `notaio-system`, audience `openbao` |
 | Token lifetime | short; the test setup uses 15 minutes |
 | Audit | a device on, so every signature request is recorded outside notaio |
@@ -40,9 +42,8 @@ bao write -f transit/keys/notaio-mldsa type=mldsa-65 exportable=false
 The deployment names it with `NOTAIO_OPENBAO_ML_DSA_KEY=notaio-mldsa` (and, to stage a rotation,
 `NOTAIO_OPENBAO_ML_DSA_KEY_VERSION`). The variable is required: the controller does not start
 with an Ed25519 key alone. Every bundle carries both signatures, and nothing is published if
-either fails. Give consumers both public keys
-(`bao read -format=json transit/keys/notaio-mldsa`, key id `notaio-mldsa:v<N>`): they require a
-valid signature from each.
+either fails. Give consumers both public keys ([step 4](#4-give-consumers-the-public-keys)):
+they require a valid signature from each.
 
 ## 2. The policy
 
@@ -75,18 +76,22 @@ The Deployment mounts a projected token with audience `openbao` at
 differently, set `NOTAIO_OPENBAO_AUTH_PATH`, `NOTAIO_OPENBAO_ROLE` or `NOTAIO_OPENBAO_KEY` on the
 Deployment.
 
-## 4. Give consumers the public key
+## 4. Give consumers the public keys
 
-Consumers verify bundles against the public key, by key id `notaio:v<N>`, where `N` is the key
-version:
+Consumers verify bundles against both public keys, by key id `notaio:v<N>` and
+`notaio-mldsa:v<N>`, where `N` is the key version:
 
 ```sh
 bao read -format=json transit/keys/notaio \
   | jq -r '.data.keys | to_entries | max_by(.key | tonumber) | "notaio:v\(.key) \(.value.public_key)"'
+bao read -format=json transit/keys/notaio-mldsa \
+  | jq -r '.data.keys | to_entries | max_by(.key | tonumber) | "notaio-mldsa:v\(.key) \(.value.public_key)"'
 ```
 
-Distribute that line through whatever configures mediatore, mediatore-guest and the gateway. It is
-public; it does not need to be secret, only authentic.
+Distribute both lines through whatever configures mediatore, mediatore-guest and the gateway. They
+are public; they do not need to be secret, only authentic. A consumer on a release before v0.13
+that still verifies with `SignatureRequirement::Any` moves to the default `Hybrid` once it trusts
+both keys: see [Move to hybrid, and back](consume-a-bundle.md#move-to-hybrid-and-back).
 
 ## 5. Check it
 
@@ -94,7 +99,7 @@ Once notaio is installed:
 
 ```sh
 kubectl -n notaio-system logs deploy/notaio | grep 'signing bundles'
-# {"message":"signing bundles","signer":"OpenBao transit key \"notaio\""}
+# {"message":"signing bundles","signer":"OpenBao transit key \"notaio\", latest version, hybrid with ML-DSA-65 transit key \"notaio-mldsa\", latest version"}
 ```
 
 The controller also logs the TLS key exchange group OpenBao negotiated
@@ -112,8 +117,9 @@ listener `tls_key_exchange_preferences` to put `X25519MLKEM768` first. Until you
 `NOTAIO_TLS_REQUIRE_PQ=false` on the controller's Deployment: it then falls back to a classical
 group, and a `warn` line names it.
 
-After the first policy publishes, OpenBao's audit log shows a `transit/sign/notaio` request from
-the `notaio` role, and the bundle's signature key id is `notaio:v1`.
+After the first policy publishes, OpenBao's audit log shows a `transit/sign/notaio` and a
+`transit/sign/notaio-mldsa` request from the `notaio` role, and the bundle carries two signatures,
+key ids `notaio:v1` and `notaio-mldsa:v1`.
 
 ## What happens when OpenBao is down
 
