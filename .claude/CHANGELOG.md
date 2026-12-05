@@ -2,6 +2,37 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-05 15:30] - CI reviews the VEX statements on every published image
+
+**Author:** Erick Bourgeois
+
+### Added
+- `scripts/check_vex_review.py`, `scripts/test_check_vex_review.py`: compares `.vex/` with a Grype
+  scan that applied no VEX. Names each statement no finding matches (stale) and each statement
+  covering a finding that has a fix, with the package and the fixed version. A scan with no
+  findings or an invalid database is an error, never a list of stale statements.
+- `Makefile`: `vex-review IMAGE=<image@digest>` (the scan, then the check; `VEX_REVIEW_STRICT=1`
+  fails on a finding) and `vex-review-test`.
+- `.github/workflows/build.yaml`: `make vex-review-test` beside the evidence checker's tests, and
+  `make vex-review` in the scan job before the gate, as warning annotations.
+- `.gitignore`: `grype.review.json`.
+
+### Changed
+- `.claude/rules/vex-review.md`: says what CI does and what stays a person's job (whether the
+  base tag has moved; reading the warnings).
+
+### Why
+The rule alone relies on someone opening the repository. With 13 statements waiting on a rebuilt
+base image, each Build run on `main` now says so until the base is bumped and they are removed.
+It warns and does not fail: a statement with checked evidence is allowed to wait for a base that
+does not exist yet, and a red `main` for it would hide a real gate failure.
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [ ] Requires cluster rollout (CRDs, profiles or controller)
+- [x] Config or examples change only: build tooling and CI.
+- [ ] Documentation only
+
 ## [2026-12-05 14:40] - VEX review: 15 statements removed
 
 **Author:** Erick Bourgeois

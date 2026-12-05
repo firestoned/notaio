@@ -185,6 +185,10 @@ jobs:
       - name: VEX evidence checker
         run: make vex-evidence-test
 
+      # A stale statement and one hiding a fix are named; an unusable scan fails (ADR-0012).
+      - name: VEX review checker
+        run: make vex-review-test
+
   security:
     name: 🛡️ Security Vulnerability Scan
     if: needs.changes.outputs.code == 'true'
@@ -465,6 +469,11 @@ jobs:
           name: notaio-vex
           path: notaio.vex.json
           if-no-files-found: error
+
+      # Warns about a statement no finding matches, or one covering a finding that now has a
+      # fix (.claude/rules/vex-review.md). Before the gate, so it reports when the gate fails.
+      - name: Review the VEX statements against a scan with no VEX
+        run: make vex-review IMAGE="$IMAGE"
 
       # Fails on a High or Critical finding that has a fix: bump the base image.
       - name: Gate on fixable High and Critical

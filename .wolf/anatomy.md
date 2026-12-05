@@ -1,7 +1,7 @@
 # anatomy.md
 
-> Auto-maintained by OpenWolf. Last scanned: 2026-12-05T13:24:19.093Z
-> Files: 120 tracked | Anatomy hits: 0 | Misses: 0
+> Auto-maintained by OpenWolf. Last scanned: 2026-12-05T13:41:09.247Z
+> Files: 122 tracked | Anatomy hits: 0 | Misses: 0
 
 > Project structure index. Auto-maintained by OpenWolf hooks and daemon.
 > Run `openwolf scan` to generate, or wait for the first Claude Code session.
@@ -237,3 +237,5 @@
 ## scripts/
 
 - `check_air_mapping.py` — Validate docs/air/mapping.yaml against the repo and render docs/framework-mapping.md. (~1916 tok)
+- `check_vex_review.py` — Compare the VEX statements with a scan of the image that applied no VEX (ADR-0012). (~1554 tok)
+- `test_check_vex_review.py` — Tests for check_vex_review.py: a statement nothing matches, and one that hides a fix, are named. (~1314 tok)
