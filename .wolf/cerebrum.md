@@ -12,6 +12,8 @@ budget_tokens: 2000
 
 <!-- How the user likes things done. Code style, tools, patterns, communication. -->
 
+- [2026-12-05] Commit subjects never carry the conventional-commit `!` breaking marker (`feat(bundle)!:`). Write `feat(bundle):` and say BREAKING in a body paragraph.
+
 ## Key Learnings
 
 - **Project:** sicario
