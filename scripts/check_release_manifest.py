@@ -31,8 +31,8 @@ FORBIDDEN = {
     "ValidatingAdmissionPolicy",
     "ValidatingAdmissionPolicyBinding",
 }
-# notaio-<version>-crds.yaml: the five CRDs and nothing else.
-EXPECTED_CRDS = {"CustomResourceDefinition": 5}
+# notaio-<version>-crds.yaml: the six CRDs (SandboxTrapCatalogue since ADR-0033) and nothing else.
+EXPECTED_CRDS = {"CustomResourceDefinition": 6}
 CONTROLLER_NAMESPACE = "notaio-system"
 
 
