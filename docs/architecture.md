@@ -79,9 +79,9 @@ change, which is why they sit in small crates with their own ADR.
 | Contract | Written by | Read by | Defined in | State |
 | --- | --- | --- | --- | --- |
 | `SandboxProfile`, `SandboxPolicy`, `KnobGrant`, `ExposureCeiling`, `SandboxAudience` (`sandbox.firestoned.io/v1alpha2`) | GitOps reconciler (spec), notaio (status only; the only status writer, by admission, ADR-0021) | notaio; banlieue admission (M3) | `crates/sandboxpolicy-api`, `deploy/crds/` | v1alpha2 |
-| Signed bundle: a DSSE envelope over the compiled content, canonicalised with RFC 8785 | notaio, and only notaio | mediatore, mediatore-guest, gateway | `crates/sandboxpolicy-bundle`, [ADR-0002](adr/0002-bundle-contract.md), [ADR-0005](adr/0005-canonical-form-rfc-8785.md), [ADR-0026](adr/0026-bundle-schema-v4-and-its-rollout.md) | implemented; schema v4 only (the policy's groups, a composite's includes and each entry's origin signed); a v3 bundle is refused by its payload type, and `NOTAIO_BUNDLE_SCHEMA` set to anything but `v4` stops the controller |
+| Signed bundle: a DSSE envelope over the compiled content, canonicalised with RFC 8785 | notaio, and only notaio | mediatore, mediatore-guest, gateway | `crates/sandboxpolicy-bundle`, [ADR-0002](adr/0002-bundle-contract.md), [ADR-0005](adr/0005-canonical-form-rfc-8785.md), [ADR-0026](adr/0026-bundle-schema-v4-and-its-rollout.md), [ADR-0034](adr/0034-a-signed-key-exchange-setting-for-the-upstreams-a-bundle-names.md) | implemented; schema v4 (the policy's groups, a composite's includes and each entry's origin signed), and v5, the same with `keyExchange: hybrid-only` on a direct egress entry, chosen by the content; a v3 bundle is refused by its payload type, and `NOTAIO_BUNDLE_SCHEMA` set to anything but `v4` stops the controller |
 | Bundle location | notaio | mediatore through the API; guests through mediatore's relay | ConfigMap `<policy>-bundle` beside the policy, with version and digest annotations ([ADR-0003](adr/0003-bundle-distribution.md)) | published today; the relay is M3 |
-| Signed audience bundle: one `SandboxAudience`'s definition, its own DSSE payload type and schema `audience-bundle/v1` (`v2` for a `role: registry` definition, [ADR-0022](adr/0022-a-registry-audience-marked-by-role.md)), with the CA digest of a `caRef` signed beside the content as `caSha256` ([ADR-0027](adr/0027-a-signed-digest-for-the-ca-reference.md)) and the tripwire mark as `traps` ([ADR-0029](adr/0029-a-signed-mark-that-skips-tripwire-body-checks.md)), so it never verifies as a policy bundle | notaio, and only notaio, when the platform audience namespace is set | mediatore | `crates/sandboxpolicy-bundle/src/audience.rs`, [ADR-0020](adr/0020-sandbox-audience.md) | implemented; mediatore adopts it in its ADR-0055 |
+| Signed audience bundle: one `SandboxAudience`'s definition, its own DSSE payload type and schema `audience-bundle/v1` (`v2` for a `role: registry` definition, [ADR-0022](adr/0022-a-registry-audience-marked-by-role.md); `v3` for a `keyExchange: hybrid-only` definition of either role, [ADR-0034](adr/0034-a-signed-key-exchange-setting-for-the-upstreams-a-bundle-names.md)), with the CA digest of a `caRef` signed beside the content as `caSha256` ([ADR-0027](adr/0027-a-signed-digest-for-the-ca-reference.md)) and the tripwire mark as `traps` ([ADR-0029](adr/0029-a-signed-mark-that-skips-tripwire-body-checks.md)), so it never verifies as a policy bundle | notaio, and only notaio, when the platform audience namespace is set | mediatore | `crates/sandboxpolicy-bundle/src/audience.rs`, [ADR-0020](adr/0020-sandbox-audience.md) | implemented; mediatore adopts it in its ADR-0055 |
 | Audience bundle location | notaio | mediatore through the API | ConfigMap `<audience>-audience` beside the audience, key `audience.dsse.json`, the same annotations, owned by the `SandboxAudience` | implemented |
 | `SandboxTrapCatalogue` (`sandbox.firestoned.io/v1alpha2`), the deployment's trap catalogue in the consumer's own spelling | GitOps reconciler (spec), notaio (status) | notaio, only the one named by `NOTAIO_TRAP_CATALOGUE` in its own namespace | `crates/sandboxpolicy-api/src/traps.rs`, `crates/sandboxpolicy-types/src/traps.rs`, [ADR-0033](adr/0033-sandboxtrapcatalogue-a-signed-trap-catalogue-in-notaios-namespace.md) | implemented; off until named |
 | Signed trap catalogue bundle: one catalogue, its own DSSE payload type and schema `trap-catalogue-bundle/v1`, the consumer's bounds checked at verification, so it never verifies as a policy or audience bundle | notaio, and only notaio | mediatore's broker alone (its ADR-0080, `tripwires.catalogue.source: bundle`) | `crates/sandboxpolicy-bundle/src/traps.rs`, [ADR-0033](adr/0033-sandboxtrapcatalogue-a-signed-trap-catalogue-in-notaios-namespace.md) | implemented; the floor `traps/<name>` |
@@ -278,13 +278,26 @@ egress entries and tools to the composite's own; everything sandbox-wide (profil
 lease, budgets, knobs and their grants) stays the composite's. Steps 3 to 8 then run on that
 effective content, against the composite's profile and its own ExposureCeiling, so Security
 approves the combination as a whole. An entry the composite declares replaces an included one with
-the same key; two includes supplying the same key are refused (L031), as is an include that has
+the same key, its `keyExchange` included; two includes supplying the same key are refused (L031), as is an include that has
 includes of its own (L032) or a composite whose subjects reach groups an include does not grant
 (L033). A policy with `spec.publish: false` is linted but never compiled or signed, and exists
 only to be included, and reports `Ready=True` with reason `NotPublished`. A missing include reports
 `IncludeNotFound`. The controller watches policies for this: a change to an include, or its
 deletion, re-evaluates every composite that includes it, and each include reports the composites
 that include it in `status.includedBy`.
+
+### The key exchange to an upstream
+
+[ADR-0034](adr/0034-a-signed-key-exchange-setting-for-the-upstreams-a-bundle-names.md) lets a `SandboxAudience` and a direct egress
+entry of a `SandboxPolicy` say how the consumer negotiates TLS with the upstream:
+`keyExchange: hybrid-first` (the default, X25519MLKEM768 first and a classical fallback) or
+`hybrid-only` (X25519MLKEM768 alone, the handshake refused otherwise). notaio signs the setting
+inside the content and never dials the upstream itself. Only `hybrid-only` is written, so a bundle
+without it keeps its bytes. With it, the bundle moves to a schema an older consumer refuses:
+`audience-bundle/v3` for an audience and bundle schema v5 for a policy. An older consumer
+therefore refuses the bundle instead of dialling with the fallback. Neither the ceiling nor a lint
+rule governs it, because it only narrows what the consumer accepts. The CALM step of ADR-0034 is
+this section, until the CALM model is bootstrapped.
 
 The lint rules and their codes are documented at the top of
 `crates/sandboxpolicy-core/src/lint.rs`.

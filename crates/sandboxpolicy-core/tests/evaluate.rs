@@ -218,6 +218,7 @@ fn fortress_refuses_audiences_and_egress() {
     po.spec.egress.push(EgressRule {
         endpoint: "git.internal.example:443".into(),
         rules: vec![],
+        key_exchange: Default::default(),
     });
     let o = run(&po, Some(&pr), &[], None);
     assert!(o.bundle.is_none());
@@ -655,6 +656,7 @@ fn l018_refuses_an_endpoint_reachable_two_ways() {
     po.spec.egress.push(EgressRule {
         endpoint: a.endpoints[0].clone(),
         rules: vec![],
+        key_exchange: Default::default(),
     });
     let o = run(&po, Some(&pr), &[], None);
     assert!(codes_of(&o).contains(&"L018"), "{:?}", o.findings);
@@ -675,6 +677,7 @@ fn l007_checks_direct_egress_in_its_new_shape() {
             EgressRule {
                 endpoint: "pkg.example:443".into(),
                 rules: vec![],
+                key_exchange: Default::default(),
             },
             false,
         ),
@@ -682,6 +685,7 @@ fn l007_checks_direct_egress_in_its_new_shape() {
             EgressRule {
                 endpoint: "pkg.example".into(),
                 rules: vec![],
+                key_exchange: Default::default(),
             },
             true,
         ),
@@ -689,6 +693,7 @@ fn l007_checks_direct_egress_in_its_new_shape() {
             EgressRule {
                 endpoint: "192.0.2.1:443".into(),
                 rules: vec![],
+                key_exchange: Default::default(),
             },
             true,
         ),
@@ -696,6 +701,7 @@ fn l007_checks_direct_egress_in_its_new_shape() {
             EgressRule {
                 endpoint: "*.example:443".into(),
                 rules: vec![],
+                key_exchange: Default::default(),
             },
             true,
         ),
@@ -703,6 +709,7 @@ fn l007_checks_direct_egress_in_its_new_shape() {
             EgressRule {
                 endpoint: "pkg.example:443".into(),
                 rules: vec![rule("GET", "/simple/**")],
+                key_exchange: Default::default(),
             },
             true,
         ),
@@ -730,6 +737,7 @@ fn l019_warns_of_direct_egress_the_gateway_cannot_enforce() {
             EgressRule {
                 endpoint: "pkg.example:443".into(),
                 rules: vec![rule("GET", "/simple/**")],
+                key_exchange: Default::default(),
             },
             true,
         ),
@@ -737,6 +745,7 @@ fn l019_warns_of_direct_egress_the_gateway_cannot_enforce() {
             EgressRule {
                 endpoint: "*.example:443".into(),
                 rules: vec![],
+                key_exchange: Default::default(),
             },
             true,
         ),
@@ -744,6 +753,7 @@ fn l019_warns_of_direct_egress_the_gateway_cannot_enforce() {
             EgressRule {
                 endpoint: "pkg.example:443".into(),
                 rules: vec![],
+                key_exchange: Default::default(),
             },
             false,
         ),
@@ -765,6 +775,7 @@ fn l019_warns_of_direct_egress_the_gateway_cannot_enforce() {
     po.spec.egress.push(EgressRule {
         endpoint: "pkg.example:443".into(),
         rules: vec![],
+        key_exchange: Default::default(),
     });
     let o = run(&po, Some(&profile("standard")), &[], None);
     assert!(!codes_of(&o).contains(&"L019"), "{:?}", o.findings);
@@ -888,6 +899,7 @@ fn definition_of(name: &str, ns: &str, endpoint: &str) -> SandboxAudience {
                 rules: vec![],
                 max_ttl_seconds: 900,
                 ca_ref: None,
+                key_exchange: Default::default(),
             },
             ca_sha256: None,
             traps: Default::default(),

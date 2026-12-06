@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::EndpointRule;
+use crate::{EndpointRule, KeyExchange};
 
 /// What an audience is for (ADR-0022).
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -259,4 +259,9 @@ pub struct AudienceDefinition {
     /// A CA bundle for an upstream on a private PKI.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ca_ref: Option<ConfigMapKeyRef>,
+    /// The key exchange the consumer offers the audience's endpoints: `hybrid-first` (the
+    /// default, left out when signed) or `hybrid-only`. A `hybrid-only` definition is published
+    /// under `audience-bundle/v3` (ADR-0034).
+    #[serde(default, skip_serializing_if = "KeyExchange::is_hybrid_first")]
+    pub key_exchange: KeyExchange,
 }

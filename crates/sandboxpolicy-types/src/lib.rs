@@ -6,6 +6,7 @@
 //! sandbox VM and must be able to verify and read a bundle without pulling in a cluster client.
 
 mod audience;
+mod key_exchange;
 mod knob;
 mod parts;
 mod traps;
@@ -16,6 +17,7 @@ pub use audience::{
     SecretRef, TrapsBody,
 };
 
+pub use key_exchange::KeyExchange;
 pub use knob::{KnobId, Role, Step};
 pub use parts::{
     Access, AudienceGrant, Budgets, DataScope, EgressRule, EndpointRule, Lease, ToolRef,

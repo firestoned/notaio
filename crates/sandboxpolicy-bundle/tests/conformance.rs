@@ -10,14 +10,15 @@ use std::collections::BTreeSet;
 
 use sandboxpolicy_bundle::conformance::{
     audience_suite, run, run_audience, suite, Expect, AUDIENCE_PAYLOAD_SCHEMA_JSON,
-    AUDIENCE_PAYLOAD_SCHEMA_V2_JSON, PAYLOAD_SCHEMA_JSON, PAYLOAD_SCHEMA_V4_JSON,
+    AUDIENCE_PAYLOAD_SCHEMA_V2_JSON, AUDIENCE_PAYLOAD_SCHEMA_V3_JSON, PAYLOAD_SCHEMA_JSON,
+    PAYLOAD_SCHEMA_V4_JSON, PAYLOAD_SCHEMA_V5_JSON,
 };
 use sandboxpolicy_bundle::conformance::{
     hybrid_suite, run_hybrid, BundleKind, TrustedKey, Vector, Verdict,
 };
 use sandboxpolicy_bundle::{
     SignatureAlgorithm, SignatureRequirement, AUDIENCE_PAYLOAD_TYPE, AUDIENCE_SCHEMA, PAYLOAD_TYPE,
-    SCHEMA, SCHEMA_V4,
+    PAYLOAD_TYPE_V5, SCHEMA, SCHEMA_V4, SCHEMA_V5,
 };
 
 #[test]
@@ -73,7 +74,8 @@ fn the_suite_and_its_schema_are_for_this_bundle_schema() {
     // The shape v3 had is still in the schema: an audience's endpoints and rules.
     let text = PAYLOAD_SCHEMA_JSON;
     assert!(text.contains("\"endpoints\"") && text.contains("\"rules\""));
-    // Every vector but `v3-refused` and the ones about payload types is under the v4 type.
+    // Every vector but `v3-refused`, the v5 ones and the ones about payload types is under the
+    // v4 type; a v5 vector is under the v5 type, but for the one that shows it under v4's.
     for v in &s.vectors {
         if v.name == "v3-refused"
             || v.name.ends_with("-envelope")
@@ -81,7 +83,12 @@ fn the_suite_and_its_schema_are_for_this_bundle_schema() {
         {
             continue;
         }
-        assert_eq!(v.envelope.payload_type, PAYLOAD_TYPE, "{}", v.name);
+        let expected = if v.name.starts_with("v5-") && !v.name.ends_with("-under-v4-type") {
+            PAYLOAD_TYPE_V5
+        } else {
+            PAYLOAD_TYPE
+        };
+        assert_eq!(v.envelope.payload_type, expected, "{}", v.name);
     }
 }
 
@@ -414,4 +421,101 @@ fn a_trusted_key_without_an_algorithm_does_not_parse() {
     let stated = r#"{"keyId":"k","algorithm":"ed25519","publicKey":"AAAA"}"#;
     let k: TrustedKey = serde_json::from_str(stated).unwrap();
     assert_eq!(k.algorithm, SignatureAlgorithm::Ed25519);
+}
+
+/// The vectors of ADR-0034 decision 9: `keyExchange` on a policy's egress entry and on an
+/// audience definition, accepted under the schema it calls for, absent, refused when unknown,
+/// written out as the default, or under a schema that disagrees with the content.
+#[test]
+fn the_key_exchange_vectors_cover_adr_0034() {
+    let s = suite().unwrap();
+    let a = audience_suite().unwrap();
+    let verdict = |vectors: &[Vector], name: &str| {
+        vectors
+            .iter()
+            .find(|v| v.name == name)
+            .map(|v| v.expect.clone())
+            .unwrap_or_else(|| panic!("no vector {name}"))
+    };
+    for name in [
+        "v5-accepted-key-exchange-hybrid-only",
+        "v4-accepted-key-exchange-absent",
+    ] {
+        assert!(
+            matches!(verdict(&s.vectors, name), Expect::Accepted { .. }),
+            "{name}"
+        );
+    }
+    for (name, error) in [
+        ("v5-refused-key-exchange-unknown", "Malformed"),
+        ("v5-refused-key-exchange-hybrid-first-written", "Malformed"),
+        ("v4-refused-key-exchange-under-v4", "Schema"),
+        ("v5-refused-without-key-exchange", "Schema"),
+        ("v5-refused-v5-under-v4-type", "Schema"),
+    ] {
+        assert_eq!(
+            verdict(&s.vectors, name),
+            Expect::Refused {
+                error: error.into()
+            },
+            "{name}"
+        );
+    }
+    for name in [
+        "accepted-key-exchange-hybrid-only-v3",
+        "accepted-registry-key-exchange-hybrid-only-v3",
+        "accepted-key-exchange-absent",
+    ] {
+        assert!(
+            matches!(verdict(&a.vectors, name), Expect::Accepted { .. }),
+            "{name}"
+        );
+    }
+    for (name, error) in [
+        ("refused-key-exchange-unknown", "Malformed"),
+        (
+            "refused-key-exchange-hybrid-first-written",
+            "DigestMismatch",
+        ),
+        ("refused-v1-with-key-exchange", "Schema"),
+        ("refused-v2-with-key-exchange", "Schema"),
+        ("refused-v3-without-key-exchange", "Schema"),
+    ] {
+        assert_eq!(
+            verdict(&a.vectors, name),
+            Expect::Refused {
+                error: error.into()
+            },
+            "{name}"
+        );
+    }
+}
+
+/// The v5 and audience `v3` schema files carry `keyExchange` with its two values; the v4, `v1`
+/// and `v2` files do not, so each file describes exactly its schema (ADR-0034, decision 9).
+#[test]
+fn only_the_v5_and_v3_schema_files_carry_key_exchange() {
+    let v5: serde_json::Value = serde_json::from_str(PAYLOAD_SCHEMA_V5_JSON).unwrap();
+    assert_eq!(v5["properties"]["schema"]["const"], SCHEMA_V5);
+    assert!(v5["$defs"]["BundleEgress"]["properties"]
+        .get("keyExchange")
+        .is_some());
+    let v3: serde_json::Value = serde_json::from_str(AUDIENCE_PAYLOAD_SCHEMA_V3_JSON).unwrap();
+    assert!(v3["$defs"]["AudienceDefinition"]["properties"]
+        .get("keyExchange")
+        .is_some());
+    for with in [PAYLOAD_SCHEMA_V5_JSON, AUDIENCE_PAYLOAD_SCHEMA_V3_JSON] {
+        assert!(with.contains("\"hybrid-first\"") && with.contains("\"hybrid-only\""));
+    }
+
+    let v4: serde_json::Value = serde_json::from_str(PAYLOAD_SCHEMA_V4_JSON).unwrap();
+    assert_eq!(v4["properties"]["schema"]["const"], SCHEMA_V4);
+    for without in [
+        PAYLOAD_SCHEMA_V4_JSON,
+        AUDIENCE_PAYLOAD_SCHEMA_JSON,
+        AUDIENCE_PAYLOAD_SCHEMA_V2_JSON,
+    ] {
+        assert!(!without.contains("keyExchange"));
+        assert!(!without.contains("KeyExchange"));
+    }
 }

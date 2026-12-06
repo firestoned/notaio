@@ -3,8 +3,10 @@
 //! Writes the conformance kit (roadmap 00, phase 0) into a directory: `vectors.json`, signed
 //! bundles of schema v4 with the verdict each consumer must reach, and `bundle-v4.schema.json`,
 //! the v4 payload's JSON Schema; and the same for audience bundles (ADR-0020),
-//! `audience-vectors.json` and `audience-bundle-v1.schema.json`. v4 is the only bundle schema
-//! since release N+2 (ADR-0026 decision 9); `v3-refused` shows a v3 bundle refused.
+//! `audience-vectors.json` and `audience-bundle-v1.schema.json`. v3 was removed in release N+2
+//! (ADR-0026 decision 9); `v3-refused` shows a v3 bundle refused. A bundle with a `hybrid-only`
+//! egress entry is v5, and a `hybrid-only` audience `audience-bundle/v3` (ADR-0034):
+//! `bundle-v5.schema.json` and `audience-bundle-v3.schema.json`.
 //!
 //! ```sh
 //! make conformance          # writes crates/sandboxpolicy-bundle/conformance/
@@ -30,16 +32,17 @@ use sandboxpolicy_bundle::floor::FloorEntry;
 use sandboxpolicy_bundle::{
     audience_envelope, sign_audience_bundle_with, sign_bundle_with,
     sign_trap_catalogue_bundle_with, AudienceBundleContent, AudienceBundlePayload, AudienceRef,
-    BundleContent, BundleMeta, BundlePayload, BundleTool, Ed25519Signer, Envelope, IncludeRef,
-    MlDsa65Signer, PolicyRef, ProfileRef, Signature, SignatureAlgorithm, SignatureRequirement,
-    Signer as _, Subjects, TrapCatalogueBundlePayload, TrapCatalogueContent, TrapCatalogueRef,
-    AUDIENCE_PAYLOAD_TYPE, AUDIENCE_SCHEMA, AUDIENCE_SCHEMA_V2, MAX_BUNDLE_LIFETIME_SECONDS,
-    PAYLOAD_TYPE, SCHEMA,
+    BundleContent, BundleEgress, BundleMeta, BundlePayload, BundleTool, Ed25519Signer, Envelope,
+    IncludeRef, MlDsa65Signer, PolicyRef, ProfileRef, Signature, SignatureAlgorithm,
+    SignatureRequirement, Signer as _, Subjects, TrapCatalogueBundlePayload, TrapCatalogueContent,
+    TrapCatalogueRef, AUDIENCE_PAYLOAD_TYPE, AUDIENCE_SCHEMA, AUDIENCE_SCHEMA_V2,
+    AUDIENCE_SCHEMA_V3, MAX_BUNDLE_LIFETIME_SECONDS, PAYLOAD_TYPE, PAYLOAD_TYPE_V5, SCHEMA,
+    SCHEMA_V5,
 };
 use sandboxpolicy_types::{
     Access, AudienceCredential, AudienceDefinition, AudienceGrant, AudienceRole, AudienceTraps,
-    Backend, Budgets, ConfigMapKeyRef, CredentialFormat, CredentialSource, EndpointRule, KnobId,
-    Lease, Placement, SecretRef, Step, ToolRef, TrapCatalogue,
+    Backend, Budgets, ConfigMapKeyRef, CredentialFormat, CredentialSource, EgressRule,
+    EndpointRule, KeyExchange, KnobId, Lease, Placement, SecretRef, Step, ToolRef, TrapCatalogue,
 };
 use serde_json::{json, Value};
 
@@ -312,13 +315,124 @@ fn v4_vectors(good: &BundlePayload) -> Result<Vec<Vector>, String> {
     Ok(vectors)
 }
 
-/// The payload's JSON Schema: the payload type's, with the schema string pinned to v4. `subjects`
-/// is required by the type itself (ADR-0026 decision 9).
-fn v4_schema() -> Result<Value, String> {
+/// The same policy with two direct egress entries, the first `hybrid-only` when `hybrid_only`:
+/// the content of the ADR-0034 vectors.
+fn content_egress(hybrid_only: bool) -> BundleContent {
+    let mut c = content(UID);
+    let key_exchange = if hybrid_only {
+        KeyExchange::HybridOnly
+    } else {
+        KeyExchange::HybridFirst
+    };
+    c.egress = vec![
+        BundleEgress::from(EgressRule {
+            endpoint: "api.foo.io:443".into(),
+            rules: vec![],
+            key_exchange,
+        }),
+        BundleEgress::from(EgressRule {
+            endpoint: "pypi.foo.io:443".into(),
+            rules: vec![],
+            key_exchange: KeyExchange::HybridFirst,
+        }),
+    ];
+    c
+}
+
+/// Version 3 at 11:00 of [`content_egress`]: v5 when `hybrid_only`, v4 otherwise.
+fn payload_egress(hybrid_only: bool) -> Result<BundlePayload, String> {
+    BundlePayload::new(
+        BundleMeta {
+            version: 3,
+            issued_at: at(11, 0),
+            not_after: at(13, 0),
+        },
+        content_egress(hybrid_only),
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// `v` with its `contentDigest` recomputed over its content as it now stands: what a signer that
+/// digests what it signs would write.
+fn redigest(mut v: Value) -> Result<Value, String> {
+    v["contentDigest"] = json!(digest_of(&v["content"])?);
+    Ok(v)
+}
+
+/// The vectors of ADR-0034 for policy bundles: `keyExchange` on an egress entry under v5,
+/// absent under v4, and the cases a consumer must refuse.
+fn key_exchange_vectors() -> Result<Vec<Vector>, String> {
+    let v5 = payload_egress(true)?;
+    let v4 = payload_egress(false)?;
+    let v5_json = to_json(&v5)?;
+    let mut unknown = v5_json.clone();
+    unknown["content"]["egress"][0]["keyExchange"] = json!("classical-only");
+    let unknown = redigest(unknown)?;
+    let mut first_written = v5_json.clone();
+    first_written["content"]["egress"][1]["keyExchange"] = json!("hybrid-first");
+    let first_written = redigest(first_written)?;
+    let mut under_v4 = v5_json.clone();
+    under_v4["schema"] = json!(SCHEMA);
+    let mut v5_without = to_json(&v4)?;
+    v5_without["schema"] = json!(SCHEMA_V5);
+    let floor_after = entry(UID, 3, at(11, 0));
+    #[rustfmt::skip]
+    let vectors = vec![
+        accepted("v5-accepted-key-exchange-hybrid-only", "An egress entry with keyExchange: hybrid-only, under schema v5 and its payload type: accepted; the consumer offers that endpoint X25519MLKEM768 alone (ADR-0034).",
+            None, &sign(&v5, TRUSTED_SEED)?, floor_after.clone()),
+        accepted("v4-accepted-key-exchange-absent", "Egress entries without keyExchange, under schema v4: accepted, every entry hybrid-first, the default (ADR-0034, decision 3).",
+            None, &sign(&v4, TRUSTED_SEED)?, floor_after),
+        refused("v5-refused-key-exchange-unknown", "A v5 payload with keyExchange: classical-only, digested with it: refused, an unknown value is never read as the default (ADR-0034, decision 4).",
+            at(12, 0), None, forge_json(PAYLOAD_TYPE_V5, &unknown)?, "Malformed"),
+        refused("v5-refused-key-exchange-hybrid-first-written", "A v5 payload with keyExchange: hybrid-first written out on an entry, digested with it: refused, only absent is canonical for the default (ADR-0034, decision 3).",
+            at(12, 0), None, forge_json(PAYLOAD_TYPE_V5, &first_written)?, "Malformed"),
+        refused("v4-refused-key-exchange-under-v4", "A hybrid-only egress entry under schema v4 and its payload type: refused, the schema does not match the content (ADR-0034, decision 6).",
+            at(12, 0), None, forge_json(PAYLOAD_TYPE, &under_v4)?, "Schema"),
+        refused("v5-refused-without-key-exchange", "Schema v5 under its payload type, but no egress entry carries keyExchange: refused, the schema does not match the content (ADR-0034, decision 6).",
+            at(12, 0), None, forge_json(PAYLOAD_TYPE_V5, &v5_without)?, "Schema"),
+        refused("v5-refused-v5-under-v4-type", "A v5 payload under the v4 payload type: the pair does not match, refused.",
+            at(12, 0), None, forge_json(PAYLOAD_TYPE, &v5_json)?, "Schema"),
+    ];
+    Ok(vectors)
+}
+
+/// `schema` without `keyExchange` on the definition `def`, and without the `KeyExchange`
+/// definition itself: the shape of a schema that predates ADR-0034, whose payloads never carry it.
+fn without_key_exchange(root: &mut serde_json::Map<String, Value>, def: &str) {
+    let Some(defs) = root.get_mut("$defs").and_then(Value::as_object_mut) else {
+        return;
+    };
+    defs.remove("KeyExchange");
+    if let Some(props) = defs
+        .get_mut(def)
+        .and_then(|d| d.get_mut("properties"))
+        .and_then(Value::as_object_mut)
+    {
+        props.remove("keyExchange");
+    }
+}
+
+/// The payload type's JSON Schema with the schema string pinned to `pinned`.
+fn bundle_schema(pinned: &str) -> Result<Value, String> {
     let mut schema =
         serde_json::to_value(schemars::schema_for!(BundlePayload)).map_err(|e| e.to_string())?;
-    schema["properties"]["schema"]["const"] = json!(SCHEMA);
+    schema["properties"]["schema"]["const"] = json!(pinned);
     Ok(schema)
+}
+
+/// The v4 payload's JSON Schema: the schema string pinned to v4, `subjects` required by the type
+/// itself (ADR-0026 decision 9), and no `keyExchange`, which only v5 carries (ADR-0034).
+fn v4_schema() -> Result<Value, String> {
+    let mut schema = bundle_schema(SCHEMA)?;
+    if let Some(root) = schema.as_object_mut() {
+        without_key_exchange(root, "BundleEgress");
+    }
+    Ok(schema)
+}
+
+/// The v5 payload's JSON Schema: v4's, with `keyExchange` on an egress entry (ADR-0034).
+fn v5_schema() -> Result<Value, String> {
+    bundle_schema(SCHEMA_V5)
 }
 
 fn entry(uid: &str, version: u64, issued_at: Timestamp) -> FloorEntry {
@@ -430,6 +544,7 @@ fn suite() -> Result<Suite, String> {
             at(12, 0), None, sign(&overlong()?, TRUSTED_SEED)?, "LifetimeTooLong"),
     ];
     vectors.extend(v4_vectors(&good)?);
+    vectors.extend(key_exchange_vectors()?);
     Ok(Suite {
         schema: "sandbox.firestoned.io/conformance/v1".into(),
         bundle_schema: SCHEMA.into(),
@@ -477,6 +592,7 @@ fn audience_content(uid: &str) -> AudienceBundleContent {
             }],
             max_ttl_seconds: 900,
             ca_ref: None,
+            key_exchange: Default::default(),
         },
     }
 }
@@ -530,6 +646,16 @@ fn sign_audience_with_extra(p: &AudienceBundlePayload, seed: [u8; 32]) -> Result
     let ml_sig = MlDsa65Signer::from_seed(ML_KEY_ID, ml_seed_for(seed))
         .sign(&message)
         .map_err(|e| e.to_string())?;
+    Ok(audience_envelope(&body, KEY_ID, &sig).with_signature(ML_KEY_ID, &ml_sig))
+}
+
+/// `v`, an audience payload as JSON, signed hybrid by the trusted keys exactly as it stands: what
+/// a misbehaving signer could produce.
+fn sign_audience_json(v: &Value) -> Result<Envelope, String> {
+    let body = serde_json::to_vec(v).map_err(|e| e.to_string())?;
+    let message = pae(AUDIENCE_PAYLOAD_TYPE, &body);
+    let sig = ed_signer().sign(&message).map_err(|e| e.to_string())?;
+    let ml_sig = ml_signer().sign(&message).map_err(|e| e.to_string())?;
     Ok(audience_envelope(&body, KEY_ID, &sig).with_signature(ML_KEY_ID, &ml_sig))
 }
 
@@ -612,6 +738,31 @@ fn audience_suite() -> Result<AudienceSuite, String> {
     traps_tampered.payload =
         STANDARD.encode(serde_json::to_vec(&traps_skip).map_err(|e| e.to_string())?);
 
+    // ADR-0034: a hybrid-only definition is audience-bundle/v3, whatever its role; absent, the
+    // schema is v1 or v2 as before. The schema must match the content, and an unknown value or the
+    // default written out is refused.
+    let hybrid_only = |role: AudienceRole| -> Result<AudienceBundlePayload, String> {
+        let mut c = audience_content(uid);
+        c.definition.role = role;
+        c.definition.key_exchange = KeyExchange::HybridOnly;
+        AudienceBundlePayload::new(good.meta.clone(), c).map_err(|e| e.to_string())
+    };
+    let ke_api = hybrid_only(AudienceRole::Api)?;
+    let ke_registry = hybrid_only(AudienceRole::Registry)?;
+    let ke_json = serde_json::to_value(&ke_api).map_err(|e| e.to_string())?;
+    let mut ke_unknown = ke_json.clone();
+    ke_unknown["content"]["definition"]["keyExchange"] = json!("classical-only");
+    let ke_unknown = redigest(ke_unknown)?;
+    let mut ke_first_written = serde_json::to_value(&good).map_err(|e| e.to_string())?;
+    ke_first_written["content"]["definition"]["keyExchange"] = json!("hybrid-first");
+    let ke_first_written = redigest(ke_first_written)?;
+    let mut v1_with_ke = ke_api.clone();
+    v1_with_ke.schema = AUDIENCE_SCHEMA.into();
+    let mut v2_with_ke = ke_registry.clone();
+    v2_with_ke.schema = AUDIENCE_SCHEMA_V2.into();
+    let mut v3_without_ke = good.clone();
+    v3_without_ke.schema = AUDIENCE_SCHEMA_V3.into();
+
     let vectors = vec![
         accepted("accepted-registry-v2", "A registry audience (role: registry) under audience-bundle/v2: accepted and becomes the floor.",
             None, &sign_audience(&registry_good, TRUSTED_SEED)?, entry(uid, 3, at(11, 0))),
@@ -633,6 +784,22 @@ fn audience_suite() -> Result<AudienceSuite, String> {
             at(12, 0), None, sign_audience(&traps_on_registry, TRUSTED_SEED)?, "Malformed"),
         refused("refused-traps-body-tampered", "A bundle signed without traps, its payload replaced by the same one with traps: {body: skip}: refused, the mark is inside the signature (ADR-0029, decision 2).",
             at(12, 0), None, traps_tampered, "NoValidSignature"),
+        accepted("accepted-key-exchange-hybrid-only-v3", "An API definition with keyExchange: hybrid-only under audience-bundle/v3: accepted and becomes the floor; the consumer offers its endpoints X25519MLKEM768 alone (ADR-0034).",
+            None, &sign_audience(&ke_api, TRUSTED_SEED)?, entry(uid, 3, at(11, 0))),
+        accepted("accepted-registry-key-exchange-hybrid-only-v3", "A registry definition (role: registry) with keyExchange: hybrid-only under audience-bundle/v3: accepted; v3 carries either role (ADR-0034, decision 5).",
+            None, &sign_audience(&ke_registry, TRUSTED_SEED)?, entry(uid, 3, at(11, 0))),
+        accepted("accepted-key-exchange-absent", "A definition without keyExchange under audience-bundle/v1, as signed before ADR-0034: accepted, its endpoints hybrid-first, the default.",
+            None, &env, entry(uid, 3, at(11, 0))),
+        refused("refused-key-exchange-unknown", "A v3 definition with keyExchange: classical-only, digested with it: refused, an unknown value is never read as the default (ADR-0034, decision 4).",
+            at(12, 0), None, sign_audience_json(&ke_unknown)?, "Malformed"),
+        refused("refused-key-exchange-hybrid-first-written", "A v1 definition with keyExchange: hybrid-first written out, digested with it: refused, the digest of the content as read differs, only absent is canonical (ADR-0034, decision 3).",
+            at(12, 0), None, sign_audience_json(&ke_first_written)?, "DigestMismatch"),
+        refused("refused-v1-with-key-exchange", "Validly signed, a hybrid-only API definition under the v1 schema: refused, the schema and the content disagree (ADR-0034, decision 5).",
+            at(12, 0), None, sign_audience(&v1_with_ke, TRUSTED_SEED)?, "Schema"),
+        refused("refused-v2-with-key-exchange", "Validly signed, a hybrid-only registry definition under the v2 schema: refused, the schema and the content disagree (ADR-0034, decision 5).",
+            at(12, 0), None, sign_audience(&v2_with_ke, TRUSTED_SEED)?, "Schema"),
+        refused("refused-v3-without-key-exchange", "Validly signed, a definition without keyExchange under the v3 schema: refused, the schema and the content disagree (ADR-0034, decision 5).",
+            at(12, 0), None, sign_audience(&v3_without_ke, TRUSTED_SEED)?, "Schema"),
         accepted("accepted-unknown-top-level-field", "A signed payload with a top-level field this suite does not define: accepted, unknown top-level fields are ignored (ADR-0027, decision 7).",
             None, &sign_audience_with_extra(&good, TRUSTED_SEED)?, entry(uid, 3, at(11, 0))),
         accepted("accepted-first-sight", "No floor yet: a valid audience bundle is accepted and becomes the floor.",
@@ -883,6 +1050,9 @@ fn main() -> ExitCode {
         let schema = serde_json::to_string_pretty(&v4_schema()?).map_err(|e| e.to_string())?;
         std::fs::write(dir.join("bundle-v4.schema.json"), schema + "\n")
             .map_err(|e| e.to_string())?;
+        let schema = serde_json::to_string_pretty(&v5_schema()?).map_err(|e| e.to_string())?;
+        std::fs::write(dir.join("bundle-v5.schema.json"), schema + "\n")
+            .map_err(|e| e.to_string())?;
         let hybrid = serde_json::to_string_pretty(&hybrid_suite()?).map_err(|e| e.to_string())?;
         std::fs::write(dir.join("hybrid-vectors.json"), hybrid + "\n")
             .map_err(|e| e.to_string())?;
@@ -890,17 +1060,27 @@ fn main() -> ExitCode {
             serde_json::to_string_pretty(&audience_suite()?).map_err(|e| e.to_string())?;
         std::fs::write(dir.join("audience-vectors.json"), audience + "\n")
             .map_err(|e| e.to_string())?;
-        let schema = schemars::schema_for!(AudienceBundlePayload);
-        let schema = serde_json::to_string_pretty(&schema).map_err(|e| e.to_string())?;
-        // One struct describes both schema strings; v2 differs by the `schema` value and by
-        // `role: registry`, so the two files carry the same shape (ADR-0022, decision 3). Both
+        // Edited as a `schemars::Schema`, not a `serde_json::Value`, so the files keep the key
+        // order schemars writes.
+        let full = schemars::schema_for!(AudienceBundlePayload);
+        // One struct describes every schema string; v2 differs from v1 by the `schema` value and
+        // by `role: registry`, so the two files carry the same shape (ADR-0022, decision 3). Both
         // carry the optional `caSha256` (ADR-0027, decision 2) and `traps` (ADR-0029, decision 2).
+        // Only v3 carries `keyExchange` (ADR-0034, decision 5).
+        let mut older = full.clone();
+        if let Some(root) = older.as_object_mut() {
+            without_key_exchange(root, "AudienceDefinition");
+        }
+        let older = serde_json::to_string_pretty(&older).map_err(|e| e.to_string())?;
         std::fs::write(
             dir.join("audience-bundle-v1.schema.json"),
-            format!("{schema}\n"),
+            format!("{older}\n"),
         )
         .map_err(|e| e.to_string())?;
-        std::fs::write(dir.join("audience-bundle-v2.schema.json"), schema + "\n")
+        std::fs::write(dir.join("audience-bundle-v2.schema.json"), older + "\n")
+            .map_err(|e| e.to_string())?;
+        let v3 = serde_json::to_string_pretty(&full).map_err(|e| e.to_string())?;
+        std::fs::write(dir.join("audience-bundle-v3.schema.json"), v3 + "\n")
             .map_err(|e| e.to_string())
     };
     match write() {

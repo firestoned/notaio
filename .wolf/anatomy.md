@@ -1,7 +1,7 @@
 # anatomy.md
 
-> Auto-maintained by OpenWolf. Last scanned: 2026-12-05T23:50:25.343Z
-> Files: 122 tracked | Anatomy hits: 0 | Misses: 0
+> Auto-maintained by OpenWolf. Last scanned: 2026-12-06T12:33:38.421Z
+> Files: 126 tracked | Anatomy hits: 0 | Misses: 0
 
 > Project structure index. Auto-maintained by OpenWolf hooks and daemon.
 > Run `openwolf scan` to generate, or wait for the first Claude Code session.
@@ -111,6 +111,7 @@
 - `audience.rs` — ".into(), (~2584 tok)
 - `bundle.rs` (~1688 tok)
 - `hybrid.rs` — Hybrid signatures (ADR-0030): an envelope signed by Ed25519 and ML-DSA-65, verified under (~2839 tok)
+- `key_exchange.rs` — ".into(), (~3698 tok)
 - `v4.rs` — Bundle schema v4 beside v3 (ADR-0026): the v4 members, the pairing of payload type and schema, (~3293 tok)
 
 ## crates/sandboxpolicy-core/
@@ -141,6 +142,8 @@
 ## crates/sandboxpolicy-types/src/
 
 - `audience.rs` — The definition of one audience (ADR-0020): what it is, how the consumer obtains and places its (~2734 tok)
+- `key_exchange_tests.rs` — SPDX-License-Identifier: Apache-2.0 (~928 tok)
+- `key_exchange.rs` — How the consumer negotiates the key exchange with an upstream a bundle names (ADR-0034): (~600 tok)
 - `knob.rs` — A relaxation step for a knob. `R0` is the locked default; higher steps are progressively looser. (~556 tok)
 - `lib.rs` — Pure data types shared by the SandboxPolicy CRDs, the compiler and the signed bundle. (~125 tok)
 - `parts.rs` — Classification of the data a profile may touch. It exists so the toxic-combination rule can be (~683 tok)
@@ -207,6 +210,7 @@
 - `0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md` — ADR-0030: Hybrid bundle signatures, Ed25519 and ML-DSA-65 (~1905 tok)
 - `0031-post-quantum-key-exchange-for-the-controller.md` — ADR-0031: Post-quantum key exchange for every TLS connection the controller opens (~1085 tok)
 - `0032-sha-256-stays-for-digests.md` — ADR-0032: SHA-256 stays the digest for content, CA and image pins (~409 tok)
+- `0034-a-signed-key-exchange-setting-for-the-upstreams-a-bundle-names.md` — ADR-0034: A signed key exchange setting for the upstreams a bundle names (~3540 tok)
 
 ## docs/air/
 

@@ -8,6 +8,7 @@
 - Amended: 2026-11-26 (decisions 1, 2 and 5: schema v4 and its rollout, by ADR-0026; not implemented)
 - Amended: 2026-11-30 (decisions 1 and 2: schema v4 the only schema, v3 removed, by ADR-0026 decision 9)
 - Amended: 2026-12-05 (decision 1: signed with Ed25519 and ML-DSA-65, both required by default, by ADR-0030)
+- Amended: 2026-12-06 (decisions 1, 2 and 5: schema v5 beside v4, for a `keyExchange` on an egress entry, by ADR-0034)
 
 ## Context
 
@@ -90,6 +91,13 @@ N+2:* schema v4 is the only schema. `SCHEMA` is `sandbox.firestoned.io/bundle/v4
 type `application/vnd.firestoned.sandboxpolicy.bundle.v4+json`; a consumer refuses any other
 payload type, v3's included, and `subjects` is required. notaio no longer signs v3, and
 `NOTAIO_BUNDLE_SCHEMA` set to anything but `v4` stops the controller.
+
+*Amended 2026-12-06 by [ADR-0034](0034-a-signed-key-exchange-setting-for-the-upstreams-a-bundle-names.md):* schema v5 beside v4. A direct
+egress entry may carry `keyExchange: hybrid-only`, the key exchange the consumer offers that
+endpoint. A bundle with such an entry is `sandbox.firestoned.io/bundle/v5` under the payload type
+`application/vnd.firestoned.sandboxpolicy.bundle.v5+json`; every other bundle stays v4, byte for
+byte. The content chooses the schema, and decision 5's schema check also refuses a schema that is
+not the one the content calls for (`Schema`). `SCHEMA` and `PAYLOAD_TYPE` stay v4's.
 
 ## Consequences
 

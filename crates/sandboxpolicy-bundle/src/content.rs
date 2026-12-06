@@ -9,31 +9,37 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     jcs, BundleAudience, BundleEgress, BundleError, BundleTool, IncludeRef, Resources, Sources,
-    Subjects, PAYLOAD_TYPE_V4,
+    Subjects, PAYLOAD_TYPE_V4, PAYLOAD_TYPE_V5,
 };
 
 /// Bundle schema v4 (ADR-0026): v3's members plus `subjects`, `includes`, a per-entry `from`, and
-/// places for `resources` and `sources`. The only schema this crate reads and writes: v3 was
-/// removed in release N+2 (ADR-0026 decision 9).
+/// places for `resources` and `sources`. v3 was removed in release N+2 (ADR-0026 decision 9).
 pub const SCHEMA_V4: &str = "sandbox.firestoned.io/bundle/v4";
-/// The schema [`BundlePayload::new`] writes and [`crate::verify_bundle`] accepts: v4.
+/// Bundle schema v5 (ADR-0034): v4, with `keyExchange` on at least one egress entry. Written only
+/// for such content; v4 stays the schema of every other bundle.
+pub const SCHEMA_V5: &str = "sandbox.firestoned.io/bundle/v5";
+/// The schema of a bundle that sets no `keyExchange`: v4. [`BundlePayload::new`] writes the one
+/// the content calls for ([`SchemaVersion::for_content`]), and [`crate::verify_bundle`] reads both.
 pub const SCHEMA: &str = SCHEMA_V4;
 
-/// A bundle schema this crate reads. Only v4 since release N+2 (ADR-0026 decision 9); kept as an
-/// enum so a future schema is added beside it rather than in place of it.
+/// A bundle schema this crate reads. Both are current: the content decides which one a bundle is
+/// (ADR-0034, decision 6). Adding a variant breaks an exhaustive `match` in a consumer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SchemaVersion {
     V4,
+    /// v4 with `keyExchange` on an egress entry (ADR-0034).
+    V5,
 }
 
 impl SchemaVersion {
     /// Every schema this crate reads.
-    const ALL: [SchemaVersion; 1] = [SchemaVersion::V4];
+    const ALL: [SchemaVersion; 2] = [SchemaVersion::V4, SchemaVersion::V5];
 
     /// The payload's `schema` string.
     pub fn schema(self) -> &'static str {
         match self {
             SchemaVersion::V4 => SCHEMA_V4,
+            SchemaVersion::V5 => SCHEMA_V5,
         }
     }
 
@@ -41,7 +47,22 @@ impl SchemaVersion {
     pub fn payload_type(self) -> &'static str {
         match self {
             SchemaVersion::V4 => PAYLOAD_TYPE_V4,
+            SchemaVersion::V5 => PAYLOAD_TYPE_V5,
         }
+    }
+
+    /// The schema `content` is published under: v5 when any egress entry, its own or an
+    /// include's, is `hybrid-only`, v4 otherwise (ADR-0034, decisions 6 and 7). The verifier
+    /// refuses a payload whose schema is not this one.
+    pub fn for_content(content: &BundleContent) -> Self {
+        if content
+            .egress
+            .iter()
+            .any(|e| e.key_exchange.is_hybrid_only())
+        {
+            return SchemaVersion::V5;
+        }
+        SchemaVersion::V4
     }
 
     /// The schema a payload's `schema` string names, when this crate reads it.
@@ -159,12 +180,13 @@ pub struct BundlePayload {
 }
 
 impl BundlePayload {
-    /// A payload of schema v4 ([`SCHEMA`]) for `content`, with its digest.
+    /// A payload for `content`, with its digest, under the schema the content calls for
+    /// ([`SchemaVersion::for_content`]): v4, or v5 when an egress entry is `hybrid-only`.
     ///
     /// # Errors
     /// As [`BundleContent::canonical_bytes`]: content without a canonical form is never wrapped.
     pub fn new(meta: BundleMeta, content: BundleContent) -> Result<Self, BundleError> {
-        Self::with_schema(SchemaVersion::V4, meta, content)
+        Self::with_schema(SchemaVersion::for_content(&content), meta, content)
     }
 
     /// The same as [`BundlePayload::new`], kept for producers written during the migration

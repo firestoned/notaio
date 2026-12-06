@@ -8,8 +8,10 @@ use crate::{BundleError, BundlePayload};
 
 /// The payload type of a v4 bundle (ADR-0026).
 pub const PAYLOAD_TYPE_V4: &str = "application/vnd.firestoned.sandboxpolicy.bundle.v4+json";
-/// The payload type that pairs with [`crate::SCHEMA`]: v4, the only one [`crate::verify_bundle`]
-/// accepts (ADR-0026 decision 9).
+/// The payload type of a v5 bundle: v4 with `keyExchange` on an egress entry (ADR-0034).
+pub const PAYLOAD_TYPE_V5: &str = "application/vnd.firestoned.sandboxpolicy.bundle.v5+json";
+/// The payload type that pairs with [`crate::SCHEMA`]: v4, the type of every bundle that sets no
+/// `keyExchange` (ADR-0034, decision 6).
 pub const PAYLOAD_TYPE: &str = PAYLOAD_TYPE_V4;
 
 /// DSSE envelope, https://github.com/secure-systems-lab/dsse

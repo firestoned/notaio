@@ -241,15 +241,17 @@ impl VerifyOptions {
 
 /// Verify an envelope and return the payload. Fails closed on every check.
 ///
-/// Only bundle schema v4 is read (ADR-0026 decision 9): any other payload type, the v3 one
-/// included, is `PayloadType`, before the signature is checked.
+/// Bundle schemas v4 and v5 are read (ADR-0026 decision 9, ADR-0034): any other payload type, the
+/// v3 one included, is `PayloadType`, before the signature is checked.
 ///
 /// # Errors
 /// `BundleError` for a wrong payload type, no signature from a trusted key, a wrong schema, a
 /// digest that does not match the content, a lifetime over `opts.max_lifetime`, a bundle not yet
 /// valid or expired, or a version below `opts.min_version` (ADR-0002, decision 5; T5.4).
 /// `Schema` for a payload whose schema is not the one its payload type pairs with (ADR-0026
-/// decision 3); `Malformed` for a payload without `subjects`, which v4 always carries.
+/// decision 3), or not the one its content calls for (v5 exactly when an egress entry carries
+/// `keyExchange`, ADR-0034); `Malformed` for a payload without `subjects`, which v4 and v5 always
+/// carry, or with a `keyExchange` value that is not `hybrid-only` or `hybrid-first`.
 pub fn verify_bundle(
     env: &Envelope,
     keys: &TrustedKeys,
@@ -269,8 +271,22 @@ pub fn verify_bundle(
     let payload: BundlePayload =
         serde_json::from_value(raw.clone()).map_err(|e| BundleError::Malformed(e.to_string()))?;
     check_digest(&raw, &payload)?;
+    check_content_schema(&payload, by_type)?;
     check_window(&payload.meta, opts)?;
     Ok(payload)
+}
+
+/// The schema is the one the content calls for (ADR-0034, decision 6): a v4 payload carrying
+/// `keyExchange`, or a v5 payload in which no entry does, is `Schema`. Checked after the digest,
+/// on the content as parsed, so a value the types do not model has already been refused.
+fn check_content_schema(
+    payload: &BundlePayload,
+    by_type: SchemaVersion,
+) -> Result<(), BundleError> {
+    if SchemaVersion::for_content(&payload.content) != by_type {
+        return Err(BundleError::Schema(payload.schema.clone()));
+    }
+    Ok(())
 }
 
 /// The digest is taken over the content exactly as signed, as a verifier in any language takes it,

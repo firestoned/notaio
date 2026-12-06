@@ -251,6 +251,14 @@ spec:
                     endpoint:
                       description: "`host:port`, a DNS name. IP literals are refused; a wildcard host needs K4.1 R3 (lint L007)."
                       type: string
+                    keyExchange:
+                      description: |-
+                        The key exchange the consumer offers this endpoint: `hybrid-first` (the default, left out
+                        when signed) or `hybrid-only`. A bundle with a `hybrid-only` entry is schema v5 (ADR-0034).
+                      enum:
+                      - hybrid-first
+                      - hybrid-only
+                      type: string
                     rules:
                       default: []
                       description: >-
@@ -1045,6 +1053,15 @@ spec:
                 items:
                   type: string
                 type: array
+              keyExchange:
+                description: |-
+                  The key exchange the consumer offers the audience's endpoints: `hybrid-first` (the
+                  default, left out when signed) or `hybrid-only`. A `hybrid-only` definition is published
+                  under `audience-bundle/v3` (ADR-0034).
+                enum:
+                - hybrid-first
+                - hybrid-only
+                type: string
               maxTtlSeconds:
                 description: >-
                   The longest token lifetime any grant may have (L028), and no more than the

@@ -23,6 +23,11 @@ pub const AUDIENCE_SCHEMA: &str = "sandbox.firestoned.io/audience-bundle/v1";
 /// never served as an API one.
 pub const AUDIENCE_SCHEMA_V2: &str = "sandbox.firestoned.io/audience-bundle/v2";
 
+/// The schema of an audience bundle whose definition is `keyExchange: hybrid-only`, whatever its
+/// role (ADR-0034, decision 5). A consumer that predates it refuses the bundle at the schema
+/// check, so it never dials that upstream with a classical fallback.
+pub const AUDIENCE_SCHEMA_V3: &str = "sandbox.firestoned.io/audience-bundle/v3";
+
 /// The DSSE payload type of an audience bundle.
 pub const AUDIENCE_PAYLOAD_TYPE: &str = "application/vnd.firestoned.sandboxaudience.bundle.v1+json";
 
@@ -67,9 +72,13 @@ pub struct AudienceBundleContent {
 }
 
 impl AudienceBundleContent {
-    /// The schema this content is published under: `v2` for a registry definition, `v1` for an
-    /// API one (ADR-0022, decision 3).
+    /// The schema this content is published under: `v3` for a `hybrid-only` definition of either
+    /// role (ADR-0034, decision 5), else `v2` for a registry definition and `v1` for an API one
+    /// (ADR-0022, decision 3).
     pub fn schema(&self) -> &'static str {
+        if self.definition.key_exchange.is_hybrid_only() {
+            return AUDIENCE_SCHEMA_V3;
+        }
         match self.definition.role {
             AudienceRole::Api => AUDIENCE_SCHEMA,
             AudienceRole::Registry => AUDIENCE_SCHEMA_V2,
@@ -221,9 +230,11 @@ pub fn sign_audience_bundle_with(
 ///
 /// # Errors
 /// `BundleError::PayloadType` for anything but [`AUDIENCE_PAYLOAD_TYPE`] (a policy bundle
-/// included), `BundleError::Schema` for a schema that is neither [`AUDIENCE_SCHEMA`] nor
-/// [`AUDIENCE_SCHEMA_V2`] or that does not match the definition's role (a `v1` payload carrying
-/// `role`, a `v2` payload that is not `role: registry`), `BundleError::Malformed` for a
+/// included), `BundleError::Schema` for a schema that is not [`AUDIENCE_SCHEMA`],
+/// [`AUDIENCE_SCHEMA_V2`] or [`AUDIENCE_SCHEMA_V3`], or that does not match the definition (a `v1`
+/// payload carrying `role`, a `v2` payload that is not `role: registry`, a `v1` or `v2` payload
+/// carrying `keyExchange`, a `v3` payload without it: ADR-0022 decision 3, ADR-0034 decision 5),
+/// `BundleError::Malformed` for a `keyExchange` value that does not parse, `BundleError::Malformed` for a
 /// `caSha256` that is not 64 lowercase hexadecimal characters or that comes without a `caRef`
 /// (ADR-0027, decision 4), `BundleError::Malformed` for `traps.body: skip` on a registry
 /// definition or a `traps.body` that is neither `match` nor `skip` (ADR-0029, decisions 5 and 8),

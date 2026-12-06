@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 use serde::{Deserialize, Serialize};
 
+use crate::KeyExchange;
+
 /// Classification of the data a profile may touch. It exists so the toxic-combination rule can be
 /// evaluated: a `LabOnly` profile may combine untrusted content with an outbound channel because it
 /// holds no sensitive data by construction.
@@ -69,6 +71,10 @@ pub struct EgressRule {
     /// What may be called there. Only accepted at K4.1 R2 and above. None means anything.
     #[serde(default)]
     pub rules: Vec<EndpointRule>,
+    /// The key exchange the consumer offers this endpoint: `hybrid-first` (the default, left out
+    /// when signed) or `hybrid-only`. A bundle with a `hybrid-only` entry is schema v5 (ADR-0034).
+    #[serde(default, skip_serializing_if = "KeyExchange::is_hybrid_first")]
+    pub key_exchange: KeyExchange,
 }
 
 /// A tool or MCP server the agent may use, pinned by manifest digest.

@@ -254,6 +254,13 @@ ADR-0030's rollout replaces phases 2 to 6 above, since an old consumer accepts a
    - The guides, ADR-0002, ADR-0004, ADR-0008, ADR-0014, `docs/architecture.md` and
      `SECURITY.md` say two keys where they said one, and `consume-a-bundle.md` documents moving
      to `Hybrid` and stepping back.
+8. **A consumer's key exchange to the upstreams a bundle names (2026-12-06, ADR-0034).** notaio
+   opens none of these connections, so they were not in section 2. But only the bundle can carry
+   the author's choice, and mediatore's roadmap 19 register row K-2 waited on a field for it. An
+   audience definition and a direct egress entry may now carry `keyExchange: hybrid-only`. It is
+   signed inside the content, and it moves the bundle to `audience-bundle/v3` or bundle schema v5,
+   which an older consumer refuses rather than dialling with a classical fallback. Done on notaio's
+   side. Open: mediatore reads it once it pins the release that carries it (its K-2 row).
 
 ## 8. The external sites (phase 7), surveyed 2026-12-05
 
