@@ -4,7 +4,9 @@
 - **Date:** 2026-11-28
 - **Proposed:** 2026-11-23
 - **Deciders:** Erick Bourgeois
-- **Amended:** 2026-11-26 (lint code `L037`, not `L030`, which ADR-0019 reserved first)
+- **Amended:** 2026-11-26 (lint code `L037`, not `L030`, which ADR-0019 reserved first); 2026-12-06
+  (decision 3: a `keyExchange: hybrid-only` definition of either role is `audience-bundle/v3`, by
+  ADR-0034)
 - **Related:** Extends [ADR-0020](0020-sandbox-audience.md) (the `SandboxAudience` definition and
   its signed bundle); ADR-0005 (canonical form); ADR-0008 (the consumer's version floor); ADR-0007
   (the ceiling still decides). In mediatore: ADR-0063 (the image pull goes through the claim's proxy
@@ -75,6 +77,11 @@ Two facts about the current code shape the decision:
    A consumer built before this ADR refuses every `v2` bundle at the schema check, before it looks
    at the content: the registry audience is absent there (no route, no grant, every image on it
    refused), never served as an API. The digest check stays the second line, not the first.
+
+   *Amended 2026-12-06 by [ADR-0034](0034-a-signed-key-exchange-setting-for-the-upstreams-a-bundle-names.md) decision 5:* a definition with
+   `keyExchange: hybrid-only` is published under `sandbox.firestoned.io/audience-bundle/v3`,
+   whichever its role, and `role` in the content says which. `v1` and `v2` are for definitions
+   without it, as before.
 
 4. **The grant needs nothing new.** A `SandboxPolicy` grants a registry audience as it grants any
    other. `L028` keeps the grant's rules inside the definition's, so a grant of a registry

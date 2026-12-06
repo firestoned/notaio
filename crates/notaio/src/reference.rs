@@ -618,8 +618,8 @@ fn conformance() -> String {
         "Conformance Vectors",
         "Signed bundles, each with the verdict every consumer must reach: mediatore, mediatore-guest \
 and the gateway test against these files, which notaio's own verifier passes in CI. They live in \
-`crates/sandboxpolicy-bundle/conformance/` (`vectors.json`, and the payload's JSON Schema, \
-`bundle-v4.schema.json`) and in \
+`crates/sandboxpolicy-bundle/conformance/` (`vectors.json`, and the payload's JSON Schemas, \
+`bundle-v4.schema.json` and `bundle-v5.schema.json`) and in \
 `sandboxpolicy_bundle::conformance`. How to use them is in \
 [Consume a Bundle](../guides/consume-a-bundle.md).",
     );
@@ -628,8 +628,10 @@ and the gateway test against these files, which notaio's own verifier passes in 
     };
     let _ = writeln!(
         out,
-        "\nBundle schema `{}`, the only one since v3 was removed ([ADR-0026](../adr/0026-bundle-schema-v4-and-its-rollout.md)); \
-`v3-refused` is a validly signed v3 bundle, refused by its payload type. Every envelope is signed \
+        "\nBundle schema `{}`; v3 was removed ([ADR-0026](../adr/0026-bundle-schema-v4-and-its-rollout.md)), and \
+`v3-refused` is a validly signed v3 bundle, refused by its payload type. A bundle with a `keyExchange: hybrid-only` \
+egress entry is schema v5 under its own payload type, and the `v5-` vectors cover it \
+([ADR-0034](../adr/0034-a-signed-key-exchange-setting-for-the-upstreams-a-bundle-names.md)). Every envelope is signed \
 hybrid, Ed25519 and ML-DSA-65, and verified under the defaults, which require both \
 ([ADR-0030](../adr/0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md)). Trusted keys, for these vectors only: \
 {}. Every vector concerns the policy `{}/{}`; its floor is the consumer's floor for that policy \
@@ -652,7 +654,9 @@ before the envelope.\n",
     };
     let _ = writeln!(
         out,
-        "\n## Audience bundles\n\nIn `audience-vectors.json`, with `audience-bundle-v1.schema.json` and `audience-bundle-v2.schema.json`, through \
+        "\n## Audience bundles\n\nIn `audience-vectors.json`, with `audience-bundle-v1.schema.json`, `audience-bundle-v2.schema.json` and \
+`audience-bundle-v3.schema.json` (a `keyExchange: hybrid-only` definition, \
+[ADR-0034](../adr/0034-a-signed-key-exchange-setting-for-the-upstreams-a-bundle-names.md)), through \
 `conformance::audience_suite` and `run_audience` ([ADR-0020](../adr/0020-sandbox-audience.md)). Bundle \
 schema `{}`, the same trusted keys, signed hybrid. Every vector concerns the audience `{}/{}`, its floor kept under \
 the name `audience/{}`. A vector with a minimum version is verified with it before the floor. \

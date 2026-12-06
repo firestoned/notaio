@@ -55,6 +55,7 @@ fn def(endpoint: &str) -> AudienceDefinition {
         rules: vec![rule("GET", "/v2/**")],
         max_ttl_seconds: 900,
         ca_ref: None,
+        key_exchange: Default::default(),
     }
 }
 

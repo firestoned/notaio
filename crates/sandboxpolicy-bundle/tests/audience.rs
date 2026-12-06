@@ -39,6 +39,7 @@ fn definition() -> AudienceDefinition {
         }],
         max_ttl_seconds: 3600,
         ca_ref: None,
+        key_exchange: Default::default(),
     }
 }
 

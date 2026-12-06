@@ -57,6 +57,7 @@ Binds subjects to a profile and adds the concrete audiences, egress entries and 
 | `budgets.maxWallClockSeconds` | integer | yes | The most wall-clock time per lease, in seconds. |
 | `egress` | array of object |  | The egress allowlist. |
 | `egress[].endpoint` | string | yes | `host:port`, a DNS name. IP literals are refused; a wildcard host needs K4.1 R3 (lint L007). |
+| `egress[].keyExchange` | string: `hybrid-first`, `hybrid-only` |  | The key exchange the consumer offers this endpoint: `hybrid-first` (the default, left out when signed) or `hybrid-only`. A bundle with a `hybrid-only` entry is schema v5 (ADR-0034). |
 | `egress[].rules` | array of object |  | What may be called there. Only accepted at K4.1 R2 and above. None means anything. |
 | `egress[].rules[].method` | string | yes | An HTTP method, or `*`. |
 | `egress[].rules[].path` | string | yes | A path glob starting with `/`. |
@@ -202,6 +203,7 @@ The definition of one audience (ADR-0020). In the platform audience namespace it
 | `credential.source.secretRef.tokenKey` | string | yes | The key holding the token or password. |
 | `credential.source.secretRef.usernameKey` | string |  | The key holding the username, for `format: basic`. |
 | `endpoints` | array of string | yes | Where the audience is reached, `host:port`, exact names only (L017). Every one must be in the ceiling of each policy that grants the audience (L014). |
+| `keyExchange` | string: `hybrid-first`, `hybrid-only` |  | The key exchange the consumer offers the audience's endpoints: `hybrid-first` (the default, left out when signed) or `hybrid-only`. A `hybrid-only` definition is published under `audience-bundle/v3` (ADR-0034). |
 | `maxTtlSeconds` | integer | yes | The longest token lifetime any grant may have (L028), and no more than the ceiling's (L014). |
 | `role` | string: `api`, `registry` |  | What the audience is for: `api` (the default) or `registry` (ADR-0022). Serialised only when it is `registry`. |
 | `rules` | array of object |  | The widest any grant may be (L028). None means every method and path. |

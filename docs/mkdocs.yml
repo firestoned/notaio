@@ -209,6 +209,7 @@ nav:
       - "ADR-0031: Post-quantum key exchange for the controller": adr/0031-post-quantum-key-exchange-for-the-controller.md
       - "ADR-0032: SHA-256 stays for digests": adr/0032-sha-256-stays-for-digests.md
       - "ADR-0033: SandboxTrapCatalogue, a signed trap catalogue": adr/0033-sandboxtrapcatalogue-a-signed-trap-catalogue-in-notaios-namespace.md
+      - "ADR-0034: A signed key exchange setting for upstreams": adr/0034-a-signed-key-exchange-setting-for-the-upstreams-a-bundle-names.md
   - Reference:
       - Glossary: glossary.md
       - CRD API: reference/crds.md

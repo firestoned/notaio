@@ -30,11 +30,15 @@ use crate::{
 pub const VECTORS_JSON: &str = include_str!("../conformance/vectors.json");
 
 /// The JSON Schema of the bundle payload, schema v4 (ADR-0026): `subjects` required, the schema
-/// pinned. v4 is the only bundle schema since release N+2, so v3's schema file is gone.
+/// pinned, no `keyExchange` (that is v5). v3's schema file is gone since release N+2.
 pub const PAYLOAD_SCHEMA_JSON: &str = include_str!("../conformance/bundle-v4.schema.json");
 
 /// The same as [`PAYLOAD_SCHEMA_JSON`], under the name it had while v3 and v4 were both read.
 pub const PAYLOAD_SCHEMA_V4_JSON: &str = PAYLOAD_SCHEMA_JSON;
+
+/// The JSON Schema of a v5 bundle payload (ADR-0034): v4, with `keyExchange` on an egress entry,
+/// the schema pinned to v5.
+pub const PAYLOAD_SCHEMA_V5_JSON: &str = include_str!("../conformance/bundle-v5.schema.json");
 
 /// The audience bundle vectors (ADR-0020), as generated: the [`AudienceSuite`] in JSON.
 pub const AUDIENCE_VECTORS_JSON: &str = include_str!("../conformance/audience-vectors.json");
@@ -43,6 +47,11 @@ pub const AUDIENCE_VECTORS_JSON: &str = include_str!("../conformance/audience-ve
 /// its own, so the policy and audience suites, and every consumer's runner for them, are unchanged
 /// by it.
 pub const HYBRID_VECTORS_JSON: &str = include_str!("../conformance/hybrid-vectors.json");
+/// The JSON Schema of a `hybrid-only` audience bundle payload (`audience-bundle/v3`, ADR-0034):
+/// the only audience schema file that carries `keyExchange`.
+pub const AUDIENCE_PAYLOAD_SCHEMA_V3_JSON: &str =
+    include_str!("../conformance/audience-bundle-v3.schema.json");
+
 /// The JSON Schema of the registry audience bundle payload (`audience-bundle/v2`, ADR-0022).
 pub const AUDIENCE_PAYLOAD_SCHEMA_V2_JSON: &str =
     include_str!("../conformance/audience-bundle-v2.schema.json");

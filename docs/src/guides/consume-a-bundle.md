@@ -226,7 +226,7 @@ for v in &s.vectors {
 ```
 
 A consumer in another language reads `crates/sandboxpolicy-bundle/conformance/vectors.json` from
-the tag it pins, and the payload's JSON Schema beside it: `bundle-v4.schema.json`. Run them in your CI, so a change to your relay, your key configuration or
+the tag it pins, and the payload's JSON Schemas beside it: `bundle-v4.schema.json` and `bundle-v5.schema.json`. Run them in your CI, so a change to your relay, your key configuration or
 your floor store that would accept what notaio refuses fails there first. Two rules such a
 verifier must follow to agree with notaio's:
 
@@ -234,16 +234,18 @@ verifier must follow to agree with notaio's:
   content after your types have read it. A member written `null` is not the same as an absent one
   (`DigestMismatch`), and a member your schema does not have is refused (`Malformed`), even when
   the digest covers it.
-- **Only v4 is read.** Any payload type other than v4's, v3's included, is `PayloadType`. Under the
-  v4 type, a schema other than v4 is `Schema`, read before the payload is parsed, and a payload
-  without `subjects` is `Malformed`.
+- **Only v4 and v5 are read.** Any other payload type, v3's included, is `PayloadType`. Under
+  each type, a schema other than the one it pairs with is `Schema`, read before the payload is
+  parsed, and a payload without `subjects` is `Malformed`. After the digest, the schema must also
+  be the one the content calls for: v5 exactly when an egress entry carries `keyExchange`
+  (`Schema` otherwise).
 
 ## Bundle schema v4
 
 notaio signs bundle schema v4,
 which adds who may use the policy (`subjects`), a composite's includes and the include behind each
 entry (`includes`, `from`), and places for `resources` and `sources`. Since v0.10.0 (release N+2),
-v4 is the only schema: v3 is gone from the verifier, the types and the
+v3 is gone from the verifier, the types and the
 conformance vectors, notaio no longer signs it, and a v3 bundle is refused by its payload type
 (`PayloadType`). There is nothing to turn on: every bundle you accept states its subjects, and
 `[]` means nobody.
@@ -308,9 +310,48 @@ policy's ceiling approves it, so the consumer does not check the approval again.
 removing the mark moves the version, not the content digest. Code that builds an
 `AudienceBundlePayload` in a struct literal writes `traps`; `with_traps` sets it.
 
+## Bundle schema v5 and `audience-bundle/v3`
+
+v0.15.0 adds a key exchange setting for the upstreams a bundle names. A direct egress entry, and an
+audience definition, may carry `keyExchange: hybrid-only`, which means: offer that upstream the
+post-quantum hybrid `X25519MLKEM768` alone and fail the handshake with one that cannot negotiate
+it. Absent means `hybrid-first` (X25519MLKEM768 first and a classical fallback), and only
+`hybrid-only` is ever signed. notaio never connects to the upstream: making the connection is your
+part.
+
+The setting is inside the signed content, so it cannot be stripped without breaking the
+signatures. A bundle that carries it moves to a schema a consumer that does not know the setting
+refuses. If the field were merely ignored, the consumer would dial with the classical fallback.
+
+- **A policy bundle with a `hybrid-only` egress entry is schema v5**, `sandbox.firestoned.io/bundle/v5`
+  under the payload type `application/vnd.firestoned.sandboxpolicy.bundle.v5+json`. It is v4 with
+  the field allowed on an egress entry. Every other bundle stays v4, byte for byte. `verify_bundle`
+  reads both, and refuses a schema that is not the one the content calls for (`Schema`): v5
+  without the field, or the field under v4.
+- **An audience with `keyExchange: hybrid-only` is `audience-bundle/v3`**, whatever its `role`;
+  `role` is still in the content. The payload type does not change. `verify_audience_bundle`
+  refuses `v1` or `v2` carrying the field and `v3` without it (`Schema`).
+- **An unknown value is `Malformed`**, never read as the default, and `hybrid-first` written out is
+  refused too: for a policy bundle as `Malformed`, for an audience bundle as `DigestMismatch`.
+
+Read it as `payload.content.egress[i].key_exchange` and `payload.content.definition.key_exchange`,
+a `sandboxpolicy_types::KeyExchange` (`HybridFirst`, the default, or `HybridOnly`; `as_str()`
+gives `hybrid-first` or `hybrid-only`). If one of your paths cannot offer `X25519MLKEM768`
+alone, refuse to serve a `hybrid-only` upstream on it. Never serve it with the fallback.
+
+**API changes in v0.15.0.** `EgressRule` and `AudienceDefinition` gain `key_exchange`, so a
+struct literal adds `key_exchange: Default::default()` (or `KeyExchange::HybridOnly`).
+`SchemaVersion` gains `V5`, so an exhaustive `match` on it gains an arm. New: `SCHEMA_V5`,
+`PAYLOAD_TYPE_V5`, `SchemaVersion::for_content`, `AUDIENCE_SCHEMA_V3`, and in the conformance kit
+`bundle-v5.schema.json` (`PAYLOAD_SCHEMA_V5_JSON`) and `audience-bundle-v3.schema.json`
+(`AUDIENCE_PAYLOAD_SCHEMA_V3_JSON`). `SCHEMA` and `PAYLOAD_TYPE` stay v4's, and
+`BundlePayload::new` writes the schema the content calls for. The v4, `v1` and `v2` schema files
+are unchanged and do not carry `keyExchange`. `vectors.json` gains seven vectors and
+`audience-vectors.json` eight.
+
 ## What to enforce
 
 Everything in `payload.content`: every knob's step (all of them are present, grants applied), the
-audiences with their access and token lifetime, the egress allowlist, the pinned tools, the lease
-and the budgets; and `subjects.groups` (matched exactly, `[]` meaning nobody). The schema is
+audiences with their access and token lifetime, the egress allowlist with each entry's key
+exchange, the pinned tools, the lease and the budgets; and `subjects.groups` (matched exactly, `[]` meaning nobody). The schema is
 checked exactly, so a bundle with a different layout is refused before your code sees it.

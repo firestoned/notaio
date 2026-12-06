@@ -125,11 +125,31 @@ too (`L014`, see [ceilings](ceilings.md#tripwire-body-checks)). A registry audie
 conversation and may not skip (`L039`). notaio signs the mark beside the definition, as it signs
 `caSha256`; adding or removing it re-signs the audience at a new version.
 
+## Post-quantum key exchange to the upstream
+
+By default the consumer offers the audience's endpoints the post-quantum hybrid key exchange
+`X25519MLKEM768` first and the classical groups after it, so an upstream without ML-KEM still
+gets a session. To refuse that fallback, so that nothing sent to this audience can be recorded now
+and decrypted by a future quantum computer, mark the audience `hybrid-only`:
+
+```yaml
+keyExchange: hybrid-only    # hybrid-first (the default) | hybrid-only
+```
+
+An upstream that cannot negotiate `X25519MLKEM768` then fails the handshake. notaio signs the
+setting inside the definition and never connects to the upstream itself. Any other value is
+refused when the object is applied. The setting only narrows what the consumer accepts, so it
+needs no ceiling approval. A `hybrid-only` audience is published under schema `audience-bundle/v3`
+(below), which a consumer that does not know the setting refuses: the audience is unavailable there
+until the consumer upgrades, and it is never reached with a classical handshake. Check which
+connections your consumer can make `hybrid-only` before you set it: mediatore, for one, refuses it
+on an audience whose credential is injected at the gateway.
+
 ## The signed audience bundle
 
 Each valid `SandboxAudience` is compiled into its own DSSE envelope, payload type
 `application/vnd.firestoned.sandboxaudience.bundle.v1+json`, schema
-`sandbox.firestoned.io/audience-bundle/v1` (`v2` for a registry audience: the schema and the role must agree, so a consumer that predates `role` refuses it), signed with the policy bundles' key. A
+`sandbox.firestoned.io/audience-bundle/v1` (`v2` for a registry audience: the schema and the role must agree, so a consumer that predates `role` refuses it; `v3` for a `keyExchange: hybrid-only` audience of either role, so a consumer that predates the setting refuses it), signed with the policy bundles' key. A
 `caSha256` and a `traps` mark are signed at the payload's top level, outside the content digest, so
 a consumer that does not know them still verifies the bundle. Because DSSE signs
 the payload type, a policy bundle never verifies as an audience bundle, nor the reverse. It is

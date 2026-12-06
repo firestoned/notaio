@@ -1,0 +1,1 @@
+--8<-- "adr/0034-a-signed-key-exchange-setting-for-the-upstreams-a-bundle-names.md"

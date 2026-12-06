@@ -217,6 +217,16 @@ ConfigMap's annotation.
     forms; and give every conformance key its `algorithm`, which is no longer read as Ed25519 when
     missing.
 
+!!! warning "A post-quantum-only upstream (`keyExchange: hybrid-only`)"
+    From v0.15.0 a `SandboxAudience`, or a direct `egress` entry of a `SandboxPolicy`, may say
+    `keyExchange: hybrid-only`: the consumer must offer that upstream the post-quantum
+    `X25519MLKEM768` alone and refuse a classical handshake. notaio signs such an audience as
+    `audience-bundle/v3`, and such a policy as bundle schema v5, under its own payload type. A
+    consumer on v0.14.0 or earlier refuses both, so the audience or the policy is unavailable at
+    that consumer until it upgrades. Set the field only once every consumer runs v0.15.0 or later
+    and can make that connection itself. Without the field nothing changes: every bundle keeps its
+    schema, its bytes and its version.
+
 !!! warning "A registry audience"
     From v0.9.1 a `SandboxAudience` may say `role: registry`, which notaio signs as
     `audience-bundle/v2`. A consumer older than v0.9.1 refuses that bundle, so mark an audience

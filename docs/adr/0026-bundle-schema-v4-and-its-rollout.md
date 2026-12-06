@@ -6,7 +6,8 @@
 - **Amended:** 2026-11-26 (decisions 4 and 8: the digest is taken over the content as signed, and
   a member the schema does not model is refused; found by the tests of the build); 2026-11-30
   (decisions 5 and 9: in N+2 `NOTAIO_BUNDLE_SCHEMA` set to anything but `v4` stops the
-  controller, and the schema is read before the payload is parsed)
+  controller, and the schema is read before the payload is parsed); 2026-12-06 (decision 9: v4 is
+  no longer the only schema; v5 is read beside it, by ADR-0034)
 - **Related:** Amends [ADR-0002](0002-bundle-contract.md) (the bundle contract: decisions 1, 2
   and 5); carries the schema half of [ADR-0016](0016-source-in-the-bundle.md) (`sources`),
   [ADR-0019](0019-resource-sizes.md) (`resources`), [ADR-0023](0023-composed-policies.md)
@@ -146,6 +147,13 @@ What the code says (surveyed 2026-11-26, roadmap 05 section 2):
   meaning while both were read, are dropped; `v3-refused`, a validly signed v3 bundle, is
   `PayloadType`. `bundle-v3.schema.json` is deleted. Two audience vectors embed a policy bundle to
   show it refused as an audience one, and now embed a v4 one; their verdicts are unchanged.
+
+*Amended 2026-12-06 by [ADR-0034](0034-a-signed-key-exchange-setting-for-the-upstreams-a-bundle-names.md):* the verifier reads v4 and v5. v5
+is v4 with `keyExchange` on at least one egress entry and its own payload type. It is not a
+migration like this ADR's: no bundle moves to v5 unless its content needs it, and v4 stays the
+schema of every other bundle. `SchemaVersion` gains `V5`, and `SchemaVersion::for_content` names
+the schema a content calls for. `BundlePayload::new` writes that schema, and the verifier refuses
+a payload whose schema is not the one its content calls for (`Schema`).
 
 ## Security analysis
 

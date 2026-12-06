@@ -2,6 +2,85 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-06 08:59] - A signed key exchange setting for upstreams: bundle schema v5, audience-bundle/v3 (ADR-0034)
+
+**Author:** Erick Bourgeois
+
+### Added
+- `docs/adr/0034-a-signed-key-exchange-setting-for-the-upstreams-a-bundle-names.md`: ADR-0034, with
+  its stub, index row and nav entry in `docs/src/adr/` and `docs/mkdocs.yml`.
+- `crates/sandboxpolicy-types/src/key_exchange.rs`: `KeyExchange`, `hybrid-first` (the default) or
+  `hybrid-only`, kebab-case, with `as_str`, `parse`, `is_hybrid_first`, `is_hybrid_only`; unit tests
+  in `key_exchange_tests.rs`.
+- `crates/sandboxpolicy-types/src/parts.rs`, `audience.rs`: `EgressRule.key_exchange` and
+  `AudienceDefinition.key_exchange` (`keyExchange` in YAML and JSON), serialised only for
+  `hybrid-only`, so `SandboxPolicy.spec.egress[]` and `SandboxAudience.spec` carry it.
+- `crates/sandboxpolicy-bundle`: `SCHEMA_V5` (`sandbox.firestoned.io/bundle/v5`),
+  `PAYLOAD_TYPE_V5` (`application/vnd.firestoned.sandboxpolicy.bundle.v5+json`),
+  `SchemaVersion::V5`, `SchemaVersion::for_content`, `AUDIENCE_SCHEMA_V3`
+  (`sandbox.firestoned.io/audience-bundle/v3`); `tests/key_exchange.rs`.
+- Conformance kit: `bundle-v5.schema.json`, `audience-bundle-v3.schema.json`
+  (`PAYLOAD_SCHEMA_V5_JSON`, `AUDIENCE_PAYLOAD_SCHEMA_V3_JSON`); seven policy vectors
+  (`v5-accepted-key-exchange-hybrid-only`, `v4-accepted-key-exchange-absent`,
+  `v5-refused-key-exchange-unknown`, `v5-refused-key-exchange-hybrid-first-written`,
+  `v4-refused-key-exchange-under-v4`, `v5-refused-without-key-exchange`,
+  `v5-refused-v5-under-v4-type`) and eight audience vectors
+  (`accepted-key-exchange-hybrid-only-v3`, `accepted-registry-key-exchange-hybrid-only-v3`,
+  `accepted-key-exchange-absent`, `refused-key-exchange-unknown`,
+  `refused-key-exchange-hybrid-first-written`, `refused-v1-with-key-exchange`,
+  `refused-v2-with-key-exchange`, `refused-v3-without-key-exchange`).
+
+### Changed
+- `content.rs`: `BundlePayload::new` writes the schema the content calls for, v5 when any egress
+  entry (an include's too) is `hybrid-only`, v4 otherwise. `SCHEMA` and `PAYLOAD_TYPE` stay v4's.
+- `verify.rs`: `verify_bundle` reads v4 and v5, and refuses a payload whose schema is not the one
+  its content calls for (`Schema`, `check_content_schema`).
+- `audience.rs`: `AudienceBundleContent::schema` is `v3` for a `hybrid-only` definition of either
+  role; the existing schema check refuses `v1` or `v2` carrying the field and `v3` without it.
+- `examples/conformance.rs`: the v4, `v1` and `v2` schema files are generated without
+  `keyExchange` and are byte for byte unchanged.
+- `deploy/crds/sandbox.firestoned.io.yaml`, `docs/src/reference/` (`make manifests`): the optional
+  `keyExchange` enum on both CRDs, and the new vectors; `crates/notaio/src/reference.rs` names the
+  new schema files.
+- Struct literals of `EgressRule` and `AudienceDefinition` in tests and the conformance generator
+  gain `key_exchange`.
+- ADR-0002 (decisions 1, 2, 5), ADR-0026 (decision 9) and ADR-0022 (decision 3) amended;
+  `docs/architecture.md`; `docs/src/concepts/bundle.md`, `audiences.md`, `policies.md`;
+  `docs/src/guides/consume-a-bundle.md` (schema v5, `audience-bundle/v3`, API changes) and
+  `install.md` (upgrade warning); roadmap 06 section 7 item 8 and `ROADMAPS.md`.
+- `docs/threat-model-mapping.md`: full pass, stamp bumped to 2026-12-06 against ADR-0001 to
+  ADR-0034. Rows corrected where they said v4 was the only schema (T5.4, subjects, includes) or
+  named only `v1` and `v2` (registry). A new "Implemented here" row covers the signed setting, a
+  "Supported, enforced elsewhere" row covers mediatore making the connection, and the quantum
+  resistance gap now covers upstream traffic left on `hybrid-first`. Trigger questions: the
+  bundle format changed (T5.4 rows updated) and there is a new consumer-facing contract
+  (Supported row). No lint rule, knob, ceiling, RBAC, admission, listener or credential changed,
+  `registry.rs` and `builtin.rs` are untouched, and no control moved in `docs/air/`.
+
+### Why
+mediatore roadmap 19 register row K-2: its per-upstream `key_exchange` (its ADR-0087 decision 4)
+could not reach audiences from signed bundles or a policy's direct egress, because notaio's schema
+had no field for it. The author of the audience or policy decides it, so it is signed inside the
+content. A top-level field would break ADR-0027's forward rule: a consumer ignoring `hybrid-only`
+falls back to a classical handshake. The setting therefore moves the bundle to a schema an older
+consumer refuses. The content chooses that schema (ADR-0022's precedent), so no bundle without the
+field changes. Post-quantum rule; T5.4 applied to the setting.
+
+### Tests
+On the build host: `make fmt-check`, `make clippy`, `make test`, `make manifests-check`,
+`make docs-reference-check`, `make conformance-check`, `make bundle-deps-check` and
+`make license-check` pass. `tests/key_exchange.rs` and `key_exchange_tests.rs` were red before the
+implementation.
+
+### Impact
+- [x] Breaking change (public API: `EgressRule` and `AudienceDefinition` gain a field, so struct
+      literals change; `SchemaVersion` gains `V5`, breaking an exhaustive `match`. Bundle schema:
+      v5 and `audience-bundle/v3` are new, refused by consumers on v0.14.0 or earlier, and used
+      only when an author sets `keyExchange: hybrid-only`)
+- [x] Requires cluster rollout (CRDs gain an optional field)
+- [ ] Config or examples change only
+- [ ] Documentation only
+
 ## [2026-12-06 09:00] - Release v0.14.0
 
 **Author:** Erick Bourgeois

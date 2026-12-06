@@ -156,6 +156,7 @@ fn audience_payload() -> AudienceBundlePayload {
                 rules: vec![],
                 max_ttl_seconds: 900,
                 ca_ref: None,
+                key_exchange: Default::default(),
             },
         },
     )

@@ -47,23 +47,33 @@ JSON payload:
   moved it once for every policy.
 - **`meta.notAfter`** is `issuedAt` plus the bundle lifetime (15 minutes by default), clamped to the
   earliest expiry of any grant in it.
+- **`keyExchange`** may appear on an egress entry, and only as `hybrid-only`: the consumer must
+  offer that endpoint the post-quantum hybrid key exchange `X25519MLKEM768` alone and refuse a
+  classical handshake. Absent means `hybrid-first`, X25519MLKEM768 first with a classical fallback.
+  notaio signs the setting and never connects to the endpoint itself.
 
-v4 is the only schema notaio signs and verifies since v0.10.0, release N+2 of
-the v4 rollout. A v3 bundle is refused by its payload
-type, however it is signed.
+A bundle is schema v4, or schema v5 when at least one egress entry carries `keyExchange`. v5 has
+its own payload type, `application/vnd.firestoned.sandboxpolicy.bundle.v5+json`, and is otherwise
+v4. The content chooses the schema, so a policy that never sets the field stays v4, byte for byte.
+A consumer that does not know v5 refuses such a bundle by its payload type. It never reads the
+bundle without the setting and falls back to a classical handshake. v3 has been refused by its
+payload type since v0.10.0, however it is signed.
 
 ## How a consumer decides to trust it
 
 `sandboxpolicy_bundle::verify_bundle` fails closed, in this order:
 
-1. The payload type is the v4 one above. Any other, v3 included, is refused.
+1. The payload type is v4's or v5's. Any other, v3 included, is refused.
 2. By default (`SignatureRequirement::Hybrid`), one Ed25519 and one ML-DSA-65 signature each
    verify against a key the consumer trusts, by key id. `SignatureRequirement::Any`, one valid
    signature of either algorithm, applies only when a consumer asks for it by name.
-3. The schema is v4, the one the payload type pairs with, and the payload parses: a payload
-   without `subjects` is refused.
+3. The schema is the one the payload type pairs with, and the payload parses: a payload
+   without `subjects`, or with a `keyExchange` that is neither `hybrid-only` nor `hybrid-first`,
+   is refused.
 4. The content digest, taken over `content` exactly as signed, matches `contentDigest`, and the
-   content holds no member v4 does not model.
+   content holds no member its schema does not model (`hybrid-first` written out is such a member:
+   only absent is canonical). The schema is also the one the content calls for: v5 exactly when an
+   egress entry carries `keyExchange`.
 5. `notAfter` is at most one day after `issuedAt`, the longest lifetime notaio signs. A consumer
    may demand less (`VerifyOptions::max_lifetime`).
 6. `issuedAt` is not in the future, allowing 60 seconds of clock skew.
@@ -85,13 +95,16 @@ exactly what notaio refuses**.
 
 The conformance vectors are that test, as data. Each vector is a real, signed envelope plus
 everything needed to judge it: the consumer's clock, the floor it holds before, and the verdict it
-must reach, with the floor it must be left holding. Twenty-three vectors, all schema v4. Seventeen
+must reach, with the floor it must be left holding. Thirty vectors. Seventeen
 cover first sight, a newer version, a recreated policy, and every way to be refused: a downgrade, a
 stale incarnation, a forged signature, an untrusted key, expiry, a bundle from the future, a digest
 mismatch, an old schema, an old payload type, a malformed payload, an audience bundle in place of a
 policy's, another policy's bundle, and a lifetime past the maximum. Six more are about the schema:
 a composite accepted, a validly signed v3 bundle refused by its payload type, a v3 payload under
-the v4 type, a payload without `subjects`, a `null` member, and a member v4 does not have. They
+the v4 type, a payload without `subjects`, a `null` member, and a member v4 does not have. Seven
+are about `keyExchange`: a `hybrid-only` entry accepted under v5, entries without it accepted under
+v4, and refusals for an unknown value, `hybrid-first` written out, the setting under v4, v5 without
+it, and a v5 payload under the v4 payload type. They
 are signed with a test-only key that is published with them, so anyone can run them, and
 generated from fixed seeds and clocks, so they never change unless the contract does.
 
