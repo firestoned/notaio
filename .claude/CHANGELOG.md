@@ -2,6 +2,47 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-06 09:20] - Release v0.15.0
+
+**Author:** Erick Bourgeois
+
+### Changed
+- Workspace version 0.15.0 (`Cargo.toml`, `Cargo.lock`); the consume-a-bundle guide pins
+  v0.15.0; the install guide's upgrade section says what an operator and a consumer do for
+  v0.15.0; ADR-0034, roadmap 06 and `ROADMAPS.md` say the key exchange setting shipped in v0.15.0.
+
+### Why
+A minor release, not a patch: it ships ADR-0034 (#163), the signed `keyExchange` for the upstreams
+an audience or a direct egress entry names, with bundle schema v5 and `audience-bundle/v3`.
+`EgressRule` and `AudienceDefinition` gain a field and `SchemaVersion` gains `V5`, which breaks a
+struct literal and an exhaustive `match` in a consumer. The CRDs gain an optional field. No
+published bundle changes until an author writes `keyExchange: hybrid-only`. mediatore needs this
+tag for its roadmap 19 row K-2.
+
+VEX review (`.claude/rules/vex-review.md`, release prep): the base tag
+`gcr.io/distroless/cc-debian13:nonroot` still resolves to
+`sha256:46bae1955087b0be4992274c775bbc94896c664fad4a45c0ab0cbbb6d4cf47ea`, the digest on the
+`FROM` line, so nothing to bump. The review ran against an image built on the build host from this
+tree with the `cargo auditable` release binary (local image id
+`sha256:9364da51e5798555565cd0080b80d368e7c83f0e77e45dd5779d867d1f57f504`, not pushed), Grype
+database built 2026-12-06, status `valid`. Nothing was bumped, removed or added: 6 statements
+stand.
+
+### Tests
+On the build host: `VEX_REVIEW_STRICT=1 make vex-review` (6 statements, 0 stale, 0 covering a
+finding with a fix), `make vex-evidence` (6 hold for the release binary), `make vex-assemble` and
+`make image-gate` (no vulnerabilities found), the full gate (`fmt-check`, `clippy`, `test`,
+`manifests-check`, `docs-reference-check`, `bundle-deps-check`, `conformance-check`,
+`license-check`, `air-check`) and `release-tests`; `make docs` (strict) on the workstation.
+
+### Impact
+- [x] Breaking change (CRD schema, bundle schema, public API): the bundle crate's public API as
+  above; an additive optional CRD field; bundle schema v5 and `audience-bundle/v3`, used only when
+  `keyExchange: hybrid-only` is written.
+- [x] Requires cluster rollout (CRDs, profiles or controller): the release manifest's CRDs.
+- [ ] Config or examples change only
+- [ ] Documentation only
+
 ## [2026-12-06 08:59] - A signed key exchange setting for upstreams: bundle schema v5, audience-bundle/v3 (ADR-0034)
 
 **Author:** Erick Bourgeois

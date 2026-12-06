@@ -260,7 +260,7 @@ ADR-0030's rollout replaces phases 2 to 6 above, since an old consumer accepts a
    audience definition and a direct egress entry may now carry `keyExchange: hybrid-only`. It is
    signed inside the content, and it moves the bundle to `audience-bundle/v3` or bundle schema v5,
    which an older consumer refuses rather than dialling with a classical fallback. Done on notaio's
-   side. Open: mediatore reads it once it pins the release that carries it (its K-2 row).
+   side, shipped in v0.15.0. Open: mediatore reads it once it pins v0.15.0 (its K-2 row).
 
 ## 8. The external sites (phase 7), surveyed 2026-12-05
 
