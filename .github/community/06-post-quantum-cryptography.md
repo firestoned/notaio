@@ -12,7 +12,7 @@
   (ADR-0030), and post-quantum TLS is required by default (ADR-0031). Amended again 2026-12-05
   after an audit of the tree: every signed artifact has downgrade vectors in the conformance kit,
   the trap catalogue has its own `Any` rollback, and the external sites are surveyed with the
-  upstream work each waits on (section 8).
+  upstream work each waits on (section 8). Shipped in v0.14.0 (2026-12-06).
 - **Milestone:** M4 in [`ROADMAPS.md`](../../ROADMAPS.md)
 - **Related:** `.claude/rules/post-quantum-cryptography.md` (the rule this roadmap brings the
   repository up to); ADR-0002 (the bundle contract), ADR-0004 (signing key custody in OpenBao

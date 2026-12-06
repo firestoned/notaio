@@ -2,6 +2,37 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-06 09:00] - Release v0.14.0
+
+**Author:** Erick Bourgeois
+
+### Changed
+- Workspace version 0.14.0 (`Cargo.toml`, `Cargo.lock`); the consume-a-bundle guide pins
+  v0.14.0; the install guide's upgrade section says what a consumer changes when it moves its
+  pin; roadmap 06 and `ROADMAPS.md` say the audit shipped in v0.14.0.
+
+### Why
+A minor release, not a patch: `conformance::BundleKind` gained `TrapCatalogue`, which breaks an
+exhaustive `match`, and the one-key signing helpers are deprecated `since = "0.14.0"`. It ships
+the roadmap 06 audit (#159), the docs without ADR citations (#160) and the rebuilt base image
+with its VEX review (#161). The controller, the CRDs and the bundle format are unchanged from
+v0.13.0.
+
+### Tests
+On the build host, from this branch: the full gate (`fmt-check`, `clippy`, `test`,
+`manifests-check`, `docs-reference-check`, `bundle-deps-check`, `conformance-check`,
+`license-check`, `air-check`) and `release-tests`; `make docs` (strict). The VEX review of the
+image is #161's: six statements, none stale, none hiding a fix, `image-gate` green. mediatore
+builds and passes its suite against this content through a cargo patch, with its trap
+catalogue arm and the `_with` helpers.
+
+### Impact
+- [x] Breaking change (CRD schema, bundle schema, public API): the bundle crate's public API, as
+  above; no CRD or bundle schema change.
+- [ ] Requires cluster rollout (CRDs, profiles or controller)
+- [ ] Config or examples change only
+- [ ] Documentation only
+
 ## [2026-12-05 20:55] - Distroless base bumped; VEX review: the 13 OpenSSL statements removed
 
 **Author:** Erick Bourgeois
