@@ -1,6 +1,6 @@
 # anatomy.md
 
-> Auto-maintained by OpenWolf. Last scanned: 2026-12-06T12:33:38.421Z
+> Auto-maintained by OpenWolf. Last scanned: 2026-12-06T16:57:06.040Z
 > Files: 126 tracked | Anatomy hits: 0 | Misses: 0
 
 > Project structure index. Auto-maintained by OpenWolf hooks and daemon.
@@ -230,7 +230,7 @@
 ## docs/src/guides/
 
 - `consume-a-bundle.md` — Consume a bundle (~4487 tok)
-- `install.md` — Install notaio (~2138 tok)
+- `install.md` — Install notaio (~4838 tok)
 - `platform-audiences.md` — Set up platform audiences (~887 tok)
 
 ## examples/
