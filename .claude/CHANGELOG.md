@@ -2,6 +2,48 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-05 20:55] - Distroless base bumped; VEX review: the 13 OpenSSL statements removed
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `Dockerfile`: `gcr.io/distroless/cc-debian13:nonroot` from
+  `sha256:29ee70762214fe8190cea04ef1c0a84a8365879e047ce8f911ae5a5ab2355fa2` to
+  `sha256:46bae1955087b0be4992274c775bbc94896c664fad4a45c0ab0cbbb6d4cf47ea`, the digest the tag
+  resolves to today. No other file pins the base.
+
+### Removed
+- `.vex/`, `.vex/.evidence.json`: the statements for CVE-2026-35190, CVE-2026-84785,
+  CVE-2026-84786, CVE-2026-88822, CVE-2026-88823, CVE-2026-95691, CVE-2026-95692,
+  CVE-2026-107493, CVE-2026-107494, CVE-2026-107496, CVE-2026-120666, CVE-2026-121482 and
+  CVE-2026-124709, with their evidence entries. 6 statements remain.
+
+### Why
+Release prep for v0.14.0, under `.claude/rules/vex-review.md`, against an image built from this
+branch on the build host with the Grype database built 2026-12-05 (status `valid`):
+- The new base ships `libssl3t64` 3.5.10-1~deb13u1, the fix the 13 OpenSSL statements waited on
+  (review of 2026-12-05 14:40). A scan with no VEX applied matches none of them.
+- The six that stay (CVE-2010-4756, CVE-2018-20796, CVE-2019-9192 and CVE-2026-84243 in glibc;
+  CVE-2026-102010 and CVE-2026-95619 in the gcc-14 runtime) still match findings Debian marks
+  `not-fixed` or `wont-fix`. None covers a finding that has a fix, and the base is already the
+  newest published, so there is nothing further to bump.
+- The scan shows no new fixable High or Critical, so no new statement was written.
+
+### Tests
+On the build host, with the `cargo auditable` release binary and the image built from it:
+- `VEX_REVIEW_STRICT=1 make vex-review`: 6 statements, 0 stale, 0 covering a finding with a fix.
+- `make vex-evidence`: the 6 statements hold for the release binary.
+- `make vex-assemble` (6 statements) and `make image-gate` with the VEX applied: no fixable
+  High or Critical.
+- `make vex-evidence-test` and `make vex-review-test` pass.
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [ ] Requires cluster rollout (CRDs, profiles or controller)
+- [x] Config or examples change only: a new base image; the VEX document goes from 19 statements
+  to 6.
+- [ ] Documentation only
+
 ## [2026-12-05 20:30] - Docs pages stop citing ADRs; roadmap 06's unverified items checked
 
 **Author:** Erick Bourgeois
