@@ -163,6 +163,79 @@ Then follow [Write a policy](write-a-policy.md) to publish the first bundle, and
 Apply the next release's manifest the same way. The CRDs are alpha; a change to their schema or to
 the bundle schema is called out in the release notes.
 
+### The upgrade path
+
+A controller can skip releases, except at the stops below. Each stop is a release that prepares
+something the next one requires. Who moves first depends on what changes. When a release signs
+something older consumers refuse, the consumers move first. When a consumer's new pin requires
+something the controller does not produce yet, the controller moves first.
+
+| Running | Going to | Stop first at | Before the controller moves |
+| --- | --- | --- | --- |
+| v0.9.1 or earlier | v0.9.2 or later | none | Every consumer runs v0.9.0 or later, which reads bundle schema v4 |
+| any, with `NOTAIO_BUNDLE_SCHEMA=v3` set | v0.10.0 or later | v0.9.2, signing v4 | Delete the variable; v0.10.0 refuses to start with it |
+| v0.11.1 or earlier | v0.13.0 or later | v0.12.x | On v0.12.x: the ML-DSA-65 transit key exists, `NOTAIO_OPENBAO_ML_DSA_KEY` is set, and every consumer holds the ML-DSA public key |
+| v0.12.x, signing with both keys | v0.13.0 or later | none | Every consumer holds the ML-DSA public key before it requires both signatures |
+| v0.13.0 or v0.14.0 | v0.15.0 | none | Nothing: no signed byte changes |
+
+The notes for each release, below, say why each stop exists.
+
+From v0.13.0, an upgrade changes no signature and no bundle schema until an author uses a new
+field. v0.14.0 changes only the bundle crate, so a controller on v0.13.0 can go straight to
+v0.15.0. Consumers keep their pins and verify the new controller's bundles unchanged. A consumer
+moves its pin on its own schedule, with the code changes its release notes list.
+
+### Upgrade a running controller
+
+The same steps as an install, against a cluster that already has objects. This sequence takes a
+two-replica controller from v0.13.0 to v0.15.0 with no failed reconcile and no bundle a consumer
+refuses:
+
+1. Download and verify the new release as in [step 1](#1-download-and-verify-the-release): the
+   checksums, both manifests' signatures, and the image.
+2. Carry your site edits from [step 2](#2-edit-for-your-cluster) into the new manifest. A diff
+   between your edited copy of the old release and its original gives you the edits as a patch.
+   Then `kubectl diff -f "notaio-$V.yaml"` against the cluster should show the image digest and
+   nothing you did not expect.
+3. Record every object's published state, so you can compare it afterwards:
+
+    ```sh
+    kubectl get sandboxpolicies,sandboxaudiences,sandboxtrapcatalogues -A \
+      -o custom-columns='KIND:.kind,NS:.metadata.namespace,NAME:.metadata.name,VERSION:.status.bundleVersion,DIGEST:.status.bundleDigest' \
+      > before.txt
+    ```
+
+4. Apply the CRDs and wait for them. A CRD that gains an optional field leaves every stored
+   object as it was:
+
+    ```sh
+    kubectl apply --server-side -f "notaio-$V-crds.yaml"
+    kubectl wait --for=condition=Established --timeout=60s -f "notaio-$V-crds.yaml"
+    ```
+
+5. Apply the controller and wait for the rollout. One replica at a time is replaced, and the
+   Lease moves to a new pod:
+
+    ```sh
+    kubectl apply -f "notaio-$V.yaml"
+    kubectl -n notaio-system rollout status deployment/notaio
+    kubectl -n notaio-system get lease notaio -o jsonpath='{.spec.holderIdentity}{"\n"}'
+    ```
+
+6. Check the new pods' startup lines: post-quantum key exchange required, `X25519MLKEM768` to the
+   API server and to OpenBao, the bundle schema it emits, and signing with both transit keys.
+   There should be no `WARN` or `ERROR` line.
+7. Wait one bundle lifetime, then record the state again and compare. Versions and digests
+   should be unchanged, because the controller re-signs a bundle without changing its content.
+   Every consumer's log should show the re-signed bundles accepted and none refused. On the
+   leader, `notaio_signing_failures_total` and `notaio_reconcile_errors_total` stay at 0.
+
+To step back, apply the previous release's controller manifest. The CRDs can stay: a CRD that
+only gained optional fields serves the older controller, as long as no object sets a field that
+release does not know.
+
+### Notes for each release
+
 !!! warning "Upgrading to v1alpha2"
     v1alpha2 replaces v1alpha1, which is retired rather than converted: serving both would need a
     conversion webhook. Before applying the release, rewrite the policy repository's objects as

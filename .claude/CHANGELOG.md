@@ -2,6 +2,33 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-06 17:05] - Install guide: the upgrade path
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `docs/src/guides/install.md`, the Upgrading section: "The upgrade path" (which releases a
+  controller may skip, the stops it may not, and who moves first, consumers or the controller),
+  "Upgrade a running controller" (verify, carry the site edits, record every object's published
+  state, CRDs then controller, the startup lines, compare after one bundle lifetime, step back),
+  and a "Notes for each release" heading over the existing per-release notes.
+
+### Why
+The guide had a note per release but no path across several. The stops come from those notes:
+v0.9.2 before `NOTAIO_BUNDLE_SCHEMA=v3` can go (v0.10.0 refuses to start with it), and v0.12.x
+before v0.13.0 (the ML-DSA-65 transit key and `NOTAIO_OPENBAO_ML_DSA_KEY` exist there first).
+v0.13.0 goes straight to v0.15.0: v0.14.0 changed only the bundle crate. The running-controller
+sequence is the one a two-replica test cluster went through from v0.13.0 to v0.15.0 on
+2026-12-06: the controller diff was the image alone, both replicas started with post-quantum key
+exchange to the API server and OpenBao, still emitting bundle v4 and signing with both keys, and
+the consumer kept admitting bundles under its hybrid requirement.
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [ ] Requires cluster rollout (CRDs, profiles or controller)
+- [ ] Config or examples change only
+- [x] Documentation only
+
 ## [2026-12-06 09:20] - Release v0.15.0
 
 **Author:** Erick Bourgeois
