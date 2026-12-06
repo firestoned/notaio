@@ -13,7 +13,7 @@ Pin a release tag:
 
 ```toml
 [dependencies]
-sandboxpolicy-bundle = { git = "https://github.com/firestoned/notaio", tag = "v0.14.0" }
+sandboxpolicy-bundle = { git = "https://github.com/firestoned/notaio", tag = "v0.15.0" }
 ```
 
 and allow the source in your `deny.toml`:

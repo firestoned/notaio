@@ -208,6 +208,16 @@ ConfigMap's annotation.
     [Move to hybrid, and back](consume-a-bundle.md#move-to-hybrid-and-back): consumers first,
     then notaio.
 
+!!! note "Upgrading to v0.15.0"
+    Apply the release manifest as usual: it carries the CRDs, which gain an optional `keyExchange`
+    on `SandboxAudience` and on each `SandboxPolicy` `egress` entry. No stored object and no
+    published bundle changes until an author writes `keyExchange: hybrid-only` (see the warning
+    below before anyone does). Code that links the bundle crate has two things to do when it moves
+    its pin: add `key_exchange` (for example `Default::default()`) to every `EgressRule` and
+    `AudienceDefinition` struct literal, and add a `SchemaVersion::V5` arm to any exhaustive
+    `match` on it. To act on the setting, read it as
+    [Consume a Bundle](consume-a-bundle.md#bundle-schema-v5-and-audience-bundlev3) describes.
+
 !!! note "Upgrading a consumer to v0.14.0"
     The controller and its manifests are unchanged from v0.13.0. Code that links the bundle crate
     has three things to do when it moves its pin: add an arm for the new

@@ -141,7 +141,8 @@ Four facts about the current code shape where it goes:
     replay of the bundle from before the change.
 
 Implemented 2026-12-06: the types, the verifiers, the producer's schema choice, the CRDs and the
-conformance kit. mediatore reads the field in its own repository (roadmap 19, K-2).
+conformance kit; shipped in v0.15.0. mediatore reads the field in its own repository (roadmap 19,
+K-2).
 
 The CALM step is deferred: notaio has no CALM model yet, so `docs/architecture.md` takes the change
 (ADD rule, step 2).
