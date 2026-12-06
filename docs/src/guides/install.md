@@ -208,6 +208,15 @@ ConfigMap's annotation.
     [Move to hybrid, and back](consume-a-bundle.md#move-to-hybrid-and-back): consumers first,
     then notaio.
 
+!!! note "Upgrading a consumer to v0.14.0"
+    The controller and its manifests are unchanged from v0.13.0. Code that links the bundle crate
+    has three things to do when it moves its pin: add an arm for the new
+    `conformance::BundleKind::TrapCatalogue` to any exhaustive `match` on it (the hybrid suite now
+    carries trap catalogue vectors); replace `sign_bundle`, `sign_audience_bundle` and
+    `sign_trap_catalogue_bundle`, which sign with one key and are deprecated, with their `_with`
+    forms; and give every conformance key its `algorithm`, which is no longer read as Ed25519 when
+    missing.
+
 !!! warning "A registry audience"
     From v0.9.1 a `SandboxAudience` may say `role: registry`, which notaio signs as
     `audience-bundle/v2`. A consumer older than v0.9.1 refuses that bundle, so mark an audience
