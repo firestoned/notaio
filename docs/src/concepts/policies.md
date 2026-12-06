@@ -35,7 +35,7 @@ This is `examples/sandboxpolicy-hardened.yaml`.
 | `profileRef` | A cluster-scoped SandboxProfile. | missing: `Ready=False, ProfileNotFound` |
 | `subjects.groups` | Identity provider group ids allowed to claim a sandbox. Empty means nobody can. | `L010` (a warning) |
 | `audiences[]` | Each downstream service the sandbox may get a token for: `name`, `access` (`Read` or `Write`), `scopes`, and an optional `ttlSeconds` that defaults to the K5.1 ceiling. | `L005` (fits K5.3, no wildcard), `L006` (write needs K5.2, TTL within K5.1) |
-| `audiences[].endpoints`, `.rules` | Where the audience is reached, exact `host:port` names, through mediatore's proxy, which injects the token. These are brokered calls, so any K4.1 step allows them. `rules` are `{ method, path }`: a method or `*`, a path glob starting with `/` in which `*` is one segment and `**` any; none means everything ([ADR-0013](../adr/0013-bundle-v3-routes-and-v1alpha2.md)). | `L017` (exact names, no wildcard or IP literal, well-formed rules), `L018` (an endpoint in one place only) |
+| `audiences[].endpoints`, `.rules` | Where the audience is reached, exact `host:port` names, through mediatore's proxy, which injects the token. These are brokered calls, so any K4.1 step allows them. `rules` are `{ method, path }`: a method or `*`, a path glob starting with `/` in which `*` is one segment and `**` any; none means everything. | `L017` (exact names, no wildcard or IP literal, well-formed rules), `L018` (an endpoint in one place only) |
 | `egress[]` | Direct egress, without the proxy or a token: `{ endpoint: "host:port", rules }`. None at K4.1 `R0`, rules from `R2`, wildcard hosts at `R3`, never an IP literal. The gateway admits an exact `host:port` only, so an entry with rules or a wildcard host is not served: a warning. | `L007`, `L018`, `L019` |
 | `tools[]` | A tool or MCP server by `name`, pinned by `manifestDigest` (`sha256:<hex>`). | `L008` (fits K1.3, pinned) |
 | `lease` | `maxDurationSeconds` and `maxConcurrent`. Defaults to the K7.3 ceiling. | `L009` |
@@ -64,10 +64,10 @@ This is `examples/sandboxpolicy-hardened.yaml`.
 | `NoApprovedCeiling` | No [ExposureCeiling](ceilings.md) of the same name exists. |
 | `CeilingNotApproved` | The ceiling lacks a `Security` approval. |
 | `ExposureAboveCeiling` | The exposure, grants included, is wider than the ceiling. |
-| `NotCanonical` | The content has no exact canonical form (ADR-0005), so it cannot be digested. |
+| `NotCanonical` | The content has no exact canonical form, so it cannot be digested. |
 | `NoSigner` | No signer is configured. Nothing is published unsigned. |
 | `SigningFailed` | The signer refused or was unreachable. The previous bundle stays in place. |
-| `FailOpenRefused` | The bundle failed a check the evaluator should already have made (ADR-0010). A bug: report it. |
+| `FailOpenRefused` | The bundle failed a check the evaluator should already have made. A bug: report it. |
 
 Every change of reason is also recorded as a Kubernetes Event on the policy.
 

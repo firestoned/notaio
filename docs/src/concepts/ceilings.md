@@ -4,7 +4,7 @@ An **ExposureCeiling** is the approved maximum of what one policy may expose: th
 get tokens for, the hosts it may call, its tools and its longest lease. It has the same name and
 namespace as its [SandboxPolicy](policies.md). It exists because lint rules check each part of a
 policy against its knobs, but no rule can say "this team should reach exactly these systems". A
-person in the `Security` role says that, once, here ([ADR-0007](../adr/0007-exposure-ceiling.md)).
+person in the `Security` role says that, once, here.
 
 ```yaml
 apiVersion: sandbox.firestoned.io/v1alpha2
@@ -19,7 +19,7 @@ spec:
       maxTtlSeconds: 300
       endpoints: ["git.foo.io:443"]   # where its token may be used
       dataScope: Internal    # LabOnly lets a Lab policy expose it; unset means Internal
-      # traps: { body: skip }  # approves an audience that skips tripwire body checks (ADR-0029)
+      # traps: { body: skip }  # approves an audience that skips tripwire body checks
   egressHosts: []            # host:port
   tools: []
   maxLeaseSeconds: 14400
@@ -49,8 +49,7 @@ repository's pull requests, so a change that would not publish fails review firs
 ## Tripwire body checks
 
 An audience may be marked `traps.body: skip`: its request bodies are not matched for tripwire
-bait, because they carry the agent's own conversation (a model API,
-[ADR-0029](../adr/0029-a-signed-mark-that-skips-tripwire-body-checks.md)). That lets bait leave
+bait, because they carry the agent's own conversation (a model API). That lets bait leave
 the VM in a body to that audience, so the mark is Security's to approve, per policy and per
 audience: the ceiling's entry says `traps: {body: skip}`, or a policy that grants a `skip`
 audience publishes no bundle (`L014`). Unset approves no skip, so every existing ceiling keeps its
@@ -60,8 +59,8 @@ meaning. Approve it only for an audience that is the agent's model.
 
 The Lab profile may combine untrusted content with an open outbound channel because it holds no
 sensitive data ([knobs](knobs.md#rules-that-span-knobs)). Its audiences are where that could stop
-being true, so each ceiling audience says what data it serves: `dataScope: LabOnly` or `Internal`
-([ADR-0017](../adr/0017-audience-classification.md)). A policy on a `LabOnly` profile may expose
+being true, so each ceiling audience says what data it serves: `dataScope: LabOnly` or `Internal`.
+A policy on a `LabOnly` profile may expose
 only `LabOnly` audiences (`L020`); policies on other profiles may expose either.
 
 An audience without `dataScope` is `Internal`. Calling an audience lab loosens what a Lab policy may

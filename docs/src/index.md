@@ -84,7 +84,7 @@ flowchart TD
 ```
 
 It is deliberately **not** in [banlieue](https://github.com/firestoned/banlieue) (a provider-agnostic VM API) and **not** in
-[mediatore](https://github.com/firestoned/mediatore) (the most trusted runtime component). See [ADR-0001](adr/0001-separate-project.md).
+[mediatore](https://github.com/firestoned/mediatore) (the most trusted runtime component).
 
 ## Where to read next
 
@@ -97,7 +97,7 @@ It is deliberately **not** in [banlieue](https://github.com/firestoned/banlieue)
 | How notaio, banlieue, mediatore, mediatore-guest and the gateway relate, the contracts between them, and who trusts what | [Where notaio sits in AgentSandbox](architecture.md#where-notaio-sits-in-agentsandbox) |
 | How the six kinds, evaluation and the controller work | [Architecture](architecture.md) |
 | Which threat model items this enforces, and which it does not | [Threat Model Mapping](security/threat-model-mapping.md) |
-| What a consumer can trust in a bundle | [ADR-0002: Bundle contract](adr/0002-bundle-contract.md) |
+| What a consumer can trust in a bundle | [The Bundle](concepts/bundle.md) |
 | What the built-in profiles allow | [Built-in Profiles](reference/profiles.md) |
 | How to build, test and run the e2e | [Local Development](developer/index.md) |
 | How to report a vulnerability | [Security](security/index.md) |

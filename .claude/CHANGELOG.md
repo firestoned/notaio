@@ -2,6 +2,48 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-05 20:30] - Docs pages stop citing ADRs; roadmap 06's unverified items checked
+
+**Author:** Erick Bourgeois
+
+### Changed
+- The hand-written pages of the documentation site (guides, concepts, the security and developer
+  pages, the glossary, the home page) no longer mention ADRs: about 110 citations and links
+  removed, the reason stated in a plain clause or linked to a concept page where it matters. Log
+  lines quoted verbatim keep what the controller prints. `.claude/rules/documentation.md` makes
+  it a rule.
+- `docs/src/guides/troubleshooting.md`: the exact error a post-quantum-only controller gets from
+  a classical server (`TLS handshake: received fatal alert: HandshakeFailure`).
+- `docs/src/guides/consume-a-bundle.md`: stepping notaio back to v0.12.x also stops the trap
+  catalogue bundle, which v0.12.x predates.
+- Roadmap 06 (S12) and the threat model mapping: notaio's TLS stack verifies ML-DSA server
+  certificates, checked rather than assumed.
+- The previous entry's Impact corrected: adding `BundleKind::TrapCatalogue` is breaking for an
+  exhaustive `match`.
+
+### Why
+The maintainer asked that guides and docs not cite ADRs directly. Three claims of the previous
+change were unverified; each is now checked.
+
+### Tests
+By hand on the build host, 2026-12-05:
+- rustls 0.23.48 on `aws-lc-rs` (notaio's versions), against OpenSSL 3.5 serving an ML-DSA-65
+  CA and leaf: handshake succeeds with `X25519MLKEM768`; refused with `UnknownIssuer` under a
+  different ML-DSA-65 CA. ML-DSA-44, 65 and 87 are in the provider's verification algorithms.
+- A client offering only `X25519MLKEM768` against a server offering only `X25519`:
+  `received fatal alert: HandshakeFailure`; with every group offered, `X25519`.
+- The v0.12.0 `choose_signer` signs Ed25519 alone with `NOTAIO_OPENBAO_ML_DSA_KEY` unset.
+- mediatore builds against this branch through a cargo patch: the `_with` swap is clean, and
+  its conformance runner fails on the new `BundleKind` variant (fixed on its side at its pin
+  bump).
+`make docs` (strict) passes.
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [ ] Requires cluster rollout (CRDs, profiles or controller)
+- [ ] Config or examples change only
+- [x] Documentation only
+
 ## [2026-12-05 19:14] - Roadmap 06 audit: downgrade vectors for every signed artifact, `Any` for trap catalogues, the external sites surveyed
 
 **Author:** Erick Bourgeois
@@ -58,9 +100,10 @@ vectors; a key without `algorithm` fails to parse), `tls_tests.rs` (no installed
 post-quantum groups only). The TLS tests were written alongside the fix, not before it.
 
 ### Impact
-- [ ] Breaking change (CRD schema, bundle schema, public API): no. The deprecations warn; a
-  consumer building with `-D warnings` (mediatore's testkit, policy crate and trap slice call
-  the helpers) must move to the `_with` variants when it takes this release.
+- [x] Breaking change (CRD schema, bundle schema, public API): `conformance::BundleKind` gained
+  `TrapCatalogue`, so an exhaustive `match` on it no longer compiles (mediatore's conformance
+  runner, found 2026-12-05). The deprecations warn; a consumer building with `-D warnings` must
+  move to the `_with` variants when it takes this release.
 - [ ] Requires cluster rollout (CRDs, profiles or controller)
 - [x] Config or examples change only: the conformance kit's JSON (a new kind, eight vectors, a
   required field).

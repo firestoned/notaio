@@ -30,6 +30,9 @@ budget_tokens: 2000
 
 - [2026-12-03] Status is written with a JSON merge patch: an Option field with `skip_serializing_if` is never cleared by omitting it. Any status field that can go from Some to None must be sent as explicit `null` (see `SandboxAudienceStatus::merge_patch`).
 
+- [2026-12-05] Guides and docs pages (docs/src guides, concepts, security/index, developer, glossary, index) never mention an ADR directly: no (ADR-NNNN), no adr/ links. State the reason or link a concept page. Records (ADRs, architecture.md, threat-model-mapping, roadmaps, changelog, code comments) keep citations. Rule: .claude/rules/documentation.md.
+- [2026-12-05] Adding a variant to a public enum in sandboxpolicy-bundle (e.g. conformance::BundleKind) breaks a consumer's exhaustive match: mark it breaking in the changelog and check mediatore with a cargo `--config patch` build against the branch.
+
 ## Decision Log
 
 <!-- Significant technical decisions with rationale. Why X was chosen over Y. -->

@@ -1,9 +1,7 @@
 # Set up the OpenBao signer
 
 notaio signs bundles hybrid with two keys in OpenBao's transit engine, an `ed25519` key and an
-`mldsa-65` key, neither of which leaves OpenBao
-([ADR-0004](../adr/0004-signing-key-custody.md),
-[ADR-0030](../adr/0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md)). notaio logs in with its
+`mldsa-65` key, neither of which leaves OpenBao. notaio logs in with its
 Kubernetes ServiceAccount and may ask for signatures from those two keys, and nothing else. This
 guide sets that up in an OpenBao you run.
 
@@ -31,8 +29,7 @@ bao secrets enable transit          # if it is not already
 bao write -f transit/keys/notaio type=ed25519 exportable=false
 ```
 
-notaio signs hybrid
-([ADR-0030](../adr/0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md)), so it needs a second
+notaio signs hybrid, so it needs a second
 key of type `mldsa-65` (OpenBao 2.7 or later), also not exportable:
 
 ```sh
@@ -49,9 +46,9 @@ they require a valid signature from each.
 
 ```sh
 bao policy write notaio-sign - <<'HCL'
-# notaio may request signatures from its key and do nothing else (ADR-0004, decision 2).
+# notaio may request signatures from its key and do nothing else.
 path "transit/sign/notaio" { capabilities = ["update"] }
-# The ML-DSA-65 half of the hybrid (ADR-0030).
+# The ML-DSA-65 half of the hybrid.
 path "transit/sign/notaio-mldsa" { capabilities = ["update"] }
 HCL
 ```
@@ -102,8 +99,7 @@ kubectl -n notaio-system logs deploy/notaio | grep 'signing bundles'
 # {"message":"signing bundles","signer":"OpenBao transit key \"notaio\", latest version, hybrid with ML-DSA-65 transit key \"notaio-mldsa\", latest version"}
 ```
 
-The controller also logs the TLS key exchange group OpenBao negotiated
-([ADR-0031](../adr/0031-post-quantum-key-exchange-for-the-controller.md)). From OpenBao 2.7 it is
+The controller also logs the TLS key exchange group OpenBao negotiated. From OpenBao 2.7 it is
 the post-quantum hybrid `X25519MLKEM768`:
 
 ```sh

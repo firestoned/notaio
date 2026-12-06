@@ -71,10 +71,10 @@ release and after a policy merge.
 
 ## A test OpenBao for the signer
 
-The production signer is an OpenBao transit key (ADR-0004). `dev/openbao/` stands one up on a
+The production signer is an OpenBao transit key. `dev/openbao/` stands one up on a
 test cluster: a single OpenBao 2.7 with PostgreSQL 18 as its storage backend, TLS 1.3 from a
-namespaced cert-manager CA, the audit device on, and exactly what ADR-0004 asks for. That's a
-non-exportable ed25519 key `notaio` and a non-exportable mldsa-65 key `notaio-mldsa` (ADR-0030), a
+namespaced cert-manager CA, the audit device on, and exactly what the production signer needs. That's a
+non-exportable ed25519 key `notaio` and a non-exportable mldsa-65 key `notaio-mldsa`, a
 policy that allows `update` on `transit/sign/notaio` and `transit/sign/notaio-mldsa` and nothing
 else, and a Kubernetes auth role for `notaio-system/notaio` (audience `openbao`, 15 minute
 tokens). Only `notaio-system` can reach it.
@@ -99,7 +99,7 @@ instance: one replica, one recovery share, and the seal key in the cluster besid
 
 ## Signing with OpenBao
 
-The controller signs with an OpenBao transit key (ADR-0004), as it ships. It trusts only the CA in
+The controller signs with an OpenBao transit key, as it ships. It trusts only the CA in
 ConfigMap `openbao-ca` (key `ca.crt`) and logs in with a projected ServiceAccount token, so a
 cluster needs an OpenBao first; `dev/openbao` provides a test one. Every kind e2e suite runs that
 way: `kind-deploy` installs cert-manager and dev/openbao, and `dev/openbao/use-signer.sh ca`
@@ -119,7 +119,7 @@ afterwards.
 For a local experiment without OpenBao, `dev/openbao/use-signer.sh <kubeconfig> development`
 switches to development seeds (`deploy/signer/development-patch.yaml`), and `openbao` switches
 back. The development signer signs hybrid, an Ed25519 seed and an ML-DSA-65 seed, key ids `dev`
-and `dev-mldsa` (ADR-0030). Never in production: anyone who can read the seeds' Secret can sign.
+and `dev-mldsa`. Never in production: anyone who can read the seeds' Secret can sign.
 
 ## Consuming a bundle
 
@@ -134,7 +134,7 @@ cargo run -p sandboxpolicy-bundle --example verify_and_record -- \
 
 ## Verifying a release
 
-Images come only from this repository's Build workflow (ADR-0009): `latest`, `main-<date>` and
+Images come only from this repository's Build workflow: `latest`, `main-<date>` and
 `sha-<sha>` from `main`, `v<X.Y.Z>` from a release. Install from a release's
 `notaio-<version>.yaml`, which pins the image by digest. To check what you are about to run:
 
@@ -173,7 +173,7 @@ every Rust crate in the binary, at the version built: the binary is built with `
 which embeds its dependency tree, and `make sbom-check` fails the build if the SBOM loses it.
 
 Each image also carries its VEX document, attested with Cosign, and each release attaches it as
-`notaio.vex.json` ([ADR-0012](../adr/0012-image-scanning-and-vex.md)):
+`notaio.vex.json`:
 
 ```sh
 cosign verify-attestation "$IMAGE" --type openvex --certificate-identity-regexp "$ID" \
@@ -209,7 +209,7 @@ See `docs/README.md` for how the site pulls in the canonical documents.
 
 ## How changes are made
 
-notaio is built ADR first. An architecturally significant change starts with an ADR in `docs/adr/`,
-then tests, then code, and ends with a pass over the
+notaio is built decision first. An architecturally significant change starts with a recorded
+decision (see [Architecture decisions](../adr/index.md)), then tests, then code, and ends with a pass over the
 [Threat Model Mapping](../security/threat-model-mapping.md). The full rules are in the repository's
 `CLAUDE.md` and `.claude/rules/`.

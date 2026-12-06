@@ -4,7 +4,7 @@ A **SandboxAudience** is the definition of one audience: how the consumer obtain
 where it places it, which endpoints it is bound to and the widest any grant of it may be. The other
 two halves of an audience already live in notaio: the [ExposureCeiling](ceilings.md) says what
 Security allows, and the [SandboxPolicy](policies.md) grants it to sandboxes. The definition sits
-beside them, compiled and signed the same way ([ADR-0020](../adr/0020-sandbox-audience.md)).
+beside them, compiled and signed the same way.
 
 Audience definitions are **off** until the controller's `NOTAIO_AUDIENCE_PLATFORM_NAMESPACE` is
 set. While it is unset, notaio ignores `SandboxAudience` objects and checks policies exactly as
@@ -70,8 +70,8 @@ is what `source` is for.
 
 ## A registry audience
 
-An audience that is an image registry the sandbox's image is pulled from sets `role: registry`
-([ADR-0022](../adr/0022-a-registry-audience-marked-by-role.md)); the default is `role: api`. The
+An audience that is an image registry the sandbox's image is pulled from sets `role: registry`;
+the default is `role: api`. The
 marker is signed in the definition and the consumer serves the two apart: a registry is pulled
 from, never called as an API. notaio signs and lints it (L037) and enforces nothing at pull time.
 A team may define a registry audience. Granting one needs nothing new: L028 keeps the grant inside
@@ -87,8 +87,8 @@ rules:
 
 An upstream whose certificate no public root vouches for names its CA with `caRef`: a key of a
 ConfigMap in the audience's own namespace holding the PEM bundle. The reference is pinned by
-`caSha256`, the SHA-256 of the exact bytes of that key's value
-([ADR-0027](../adr/0027-a-signed-digest-for-the-ca-reference.md)), so whoever may edit the
+`caSha256`, the SHA-256 of the exact bytes of that key's value,
+so whoever may edit the
 ConfigMap cannot choose the CA the credential is sent under. notaio never reads the ConfigMap: the
 author computes the digest, notaio signs it beside the definition, and the consumer serves the CA
 only when the bytes it reads match. Rotating the CA is an edit of the `SandboxAudience`, which
@@ -109,11 +109,10 @@ caSha256: 3b7e72edbcf8ec2b7b3c2f1c4a0f4e3c1a1e6f2d9c8b7a6f5e4d3c2b1a0f9e8d
 
 ## Tripwire body checks on a model API
 
-A consumer that lays tripwires (mediatore's ADR-0069) matches every request a sandbox sends for
+A consumer that lays tripwires (mediatore does) matches every request a sandbox sends for
 bait values, the body included. A model API's requests carry the agent's own conversation, and an
 honest agent that read a bait file and quotes it to its model would end its own run. Mark such an
-audience so its bodies are not matched; headers, path and query still are
-([ADR-0029](../adr/0029-a-signed-mark-that-skips-tripwire-body-checks.md)):
+audience so its bodies are not matched; headers, path and query still are:
 
 ```yaml
 traps:
@@ -140,7 +139,7 @@ the `SandboxAudience`: deleting the audience deletes the bundle.
 
 A finding publishes nothing new. The last valid bundle stays until its lifetime ends, as for a
 policy. Consumers verify it with `verify_audience_bundle` and keep a version floor per audience
-namespace and name with `floor::accept_audience` ([ADR-0008](../adr/0008-consumer-version-floor.md)).
+namespace and name with `floor::accept_audience`.
 
 ## Status
 

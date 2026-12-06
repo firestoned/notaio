@@ -101,6 +101,21 @@ the `update-changelog` skill for the format.
 
 ---
 
+## Guides and docs pages do not cite ADRs
+
+The hand-written pages of the documentation site (`docs/src/guides/`,
+`docs/src/concepts/`, `docs/src/security/index.md`, `docs/src/developer/`,
+`docs/src/glossary.md`, `docs/src/index.md`) never mention an ADR directly:
+no `(ADR-NNNN)`, no "see ADR-NNNN", no link into `adr/`, and no other
+project's ADRs either. Say the reason in a plain clause, or link to the
+concept or guide page that explains it. The maintainer asked for this on
+2026-12-05.
+
+The records keep their citations: ADRs, `docs/architecture.md`,
+`docs/threat-model-mapping.md`, `ROADMAPS.md`, the roadmaps, the changelog
+and code comments. Log and error text quoted verbatim keeps whatever the
+code prints. The generated reference pages follow the code they come from.
+
 ## Code comments
 
 Public functions and types have rustdoc (`rules/rust-style.md`). Cite the

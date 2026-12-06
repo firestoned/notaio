@@ -1,7 +1,7 @@
 # Publish the trap catalogue
 
 For the platform operator who runs mediatore's tripwires and wants the deployment's own decoys
-signed, reviewed and replay-protected (ADR-0033; mediatore ADR-0080).
+signed, reviewed and replay-protected.
 
 A trap catalogue adds seed ports, host stems and suffixes, and variable names to every sandbox's
 draw of decoys. Its value is that an attacker has not read it, so notaio keeps it in its own
@@ -50,7 +50,7 @@ annotations.
 On mediatore's side (its `docs/guides/deploying.md`): `tripwires.catalogue.source: bundle`, with
 `namespace: notaio-system` and `name: <name>`, its Role `deploy/trap-catalogue/rbac.yaml` applied
 in notaio's namespace, and both of notaio's public keys, Ed25519 and ML-DSA-65, under `policy.trusted_keys` (a
-catalogue is refused by a consumer that trusts one alone, ADR-0030). The broker keeps a
+catalogue is refused by a consumer that trusts one alone). The broker keeps a
 version floor `traps/<name>`, so an older catalogue is refused even after a restart.
 
 ## What notaio refuses

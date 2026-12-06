@@ -46,7 +46,7 @@ Things that are refused, and why:
   `L006`). Hardened is K5.3 `R1`, K5.2 `R0`: one audience, read-only. The registry the
   sandbox's image comes from (`role: registry`, a mirror or a team's private one) is not counted,
   once the audience definitions are read, when it has no pull credential or its credential is
-  placed at the gateway (ADR-0028 as amended 2026-12-04). A registry whose credential is placed in
+  placed at the gateway. A registry whose credential is placed in
   the proxy counts: the credential is in the pool VM.
 - **A wildcard audience, or a token longer than the K5.1 ceiling** (`L005`, `L006`). Leave
   `ttlSeconds` out to get the ceiling: 5 minutes at `R0`.

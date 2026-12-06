@@ -1,8 +1,7 @@
 # Rotate the signing key
 
 notaio signs with two transit keys, `notaio` (Ed25519) and `notaio-mldsa` (ML-DSA-65), and every
-bundle carries a signature from each
-([ADR-0030](../adr/0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md)). OpenBao transit keeps
+bundle carries a signature from each. OpenBao transit keeps
 every version of a key. notaio signs with the version you pin, or the latest when none is pinned,
 and the key id in each signature names the version (`notaio:v<N>`, `notaio-mldsa:v<N>`), so
 consumers can trust old and new versions side by side during a rotation. The two keys rotate
@@ -14,7 +13,7 @@ Set `NOTAIO_OPENBAO_KEY_VERSION` (for `notaio`) or `NOTAIO_OPENBAO_ML_DSA_KEY_VE
 `notaio-mldsa`) on the controller to the version it signs with now. Unpinned,
 notaio signs with the latest version, so a rotation would start signing with a key no consumer
 trusts yet. Pinned, it keeps signing with the pinned version, and refuses a signature from any
-other ([ADR-0004](../adr/0004-signing-key-custody.md), amended).
+other.
 
 ```sh
 kubectl -n notaio-system set env deployment/notaio NOTAIO_OPENBAO_KEY_VERSION=1
