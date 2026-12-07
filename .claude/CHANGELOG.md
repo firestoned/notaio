@@ -2,6 +2,28 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-07 11:30] - serde_json 1.0.157, two RustSec advisories cleared
+
+**Author:** Erick Bourgeois
+
+### Changed
+- serde_json 1.0.154 to 1.0.157 (`Cargo.lock`), and the requirement in all five crates raised
+  to `1.0.157` so no build resolves back to an affected version.
+
+### Why
+`make deny` failed on `main` with RUSTSEC-2026-0649 (deserializing a `RawValue` from a `Map`
+skips JSON validation) and RUSTSEC-2026-0650 (a crafted input bypasses the nesting limit and
+overflows the stack). Both are published advisories; 1.0.157 clears them. serde_json produces
+the bytes notaio signs, so the conformance kit was regenerated and compared: all 30 vectors and
+the payload schema are byte for byte unchanged (`make conformance-check`). `make deny`,
+`make bundle-deps-check`, clippy, the full test suite and `make manifests-check` pass.
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [ ] Requires cluster rollout (CRDs, profiles or controller)
+- [ ] Config or examples change only
+- [x] Dependency update, no behaviour change
+
 ## [2026-12-07 10:00] - A dependency used for under 500 lines is brought in (ADR-0035)
 
 **Author:** Erick Bourgeois
