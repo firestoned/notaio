@@ -31,7 +31,7 @@ sandboxpolicy-core = { path = "../sandboxpolicy-core" }
 sandboxpolicy-types = { path = "../sandboxpolicy-types" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde-saphyr = "2.2.0"
-serde_json = "1.0.154"
+serde_json = "1.0.157"
 thiserror = "2.0.21"
 tokio-rustls = { version = "0.26", default-features = false }
 tokio = { version = "1.54.1", features = ["fs", "macros", "rt-multi-thread", "net", "signal", "sync", "time"] }
