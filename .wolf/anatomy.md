@@ -1,7 +1,7 @@
 # anatomy.md
 
-> Auto-maintained by OpenWolf. Last scanned: 2026-12-06T16:57:06.040Z
-> Files: 126 tracked | Anatomy hits: 0 | Misses: 0
+> Auto-maintained by OpenWolf. Last scanned: 2026-12-07T15:31:43.401Z
+> Files: 127 tracked | Anatomy hits: 0 | Misses: 0
 
 > Project structure index. Auto-maintained by OpenWolf hooks and daemon.
 > Run `openwolf scan` to generate, or wait for the first Claude Code session.
@@ -211,6 +211,7 @@
 - `0031-post-quantum-key-exchange-for-the-controller.md` — ADR-0031: Post-quantum key exchange for every TLS connection the controller opens (~1085 tok)
 - `0032-sha-256-stays-for-digests.md` — ADR-0032: SHA-256 stays the digest for content, CA and image pins (~409 tok)
 - `0034-a-signed-key-exchange-setting-for-the-upstreams-a-bundle-names.md` — ADR-0034: A signed key exchange setting for the upstreams a bundle names (~3540 tok)
+- `0035-small-dependency-use-is-brought-into-the-repository.md` — ADR-0035: A dependency notaio uses less than 500 lines of is brought into the repository (~1451 tok)
 
 ## docs/air/
 

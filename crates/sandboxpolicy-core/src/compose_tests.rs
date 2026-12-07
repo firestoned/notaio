@@ -298,3 +298,14 @@ fn findings_on_an_included_entry_name_the_include() {
     assert_eq!(f[1].message, "too long");
     assert_eq!(f[2].message, "too long");
 }
+
+#[test]
+fn the_content_digest_is_lowercase_hex_sha256_of_the_canonical_contribution() {
+    // Known answer: SHA-256 of `{"audiences":[],"egress":[],"tools":[]}`. The digest is recorded
+    // in status and signed into a composite's bundle, so its form is a contract (ADR-0023).
+    let empty = part(json!({}));
+    assert_eq!(
+        content_digest(&empty).unwrap(),
+        "sha256:f601ce49a67b933c6fd8fc9b2a3451a0fa2cf477a540911d4d72504ed52befb6"
+    );
+}

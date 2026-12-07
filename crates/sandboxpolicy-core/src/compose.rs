@@ -128,7 +128,13 @@ pub fn content_digest(spec: &SandboxPolicySpec) -> Result<String, BundleError> {
     })
     .map_err(|e| BundleError::NonCanonical(e.to_string()))?;
     let bytes = jcs::canonicalize(&value)?;
-    Ok(format!("sha256:{}", hex::encode(Sha256::digest(&bytes))))
+    // Lowercase hex written here, not taken from the `hex` crate: one call does not justify a
+    // dependency (ADR-0035).
+    let hex: String = Sha256::digest(&bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    Ok(format!("sha256:{hex}"))
 }
 
 /// The shape of `includes` itself (L032): at most [`MAX_INCLUDES`], each name once, and none on a

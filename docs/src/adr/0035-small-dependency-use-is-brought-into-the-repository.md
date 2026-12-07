@@ -1,0 +1,1 @@
+--8<-- "adr/0035-small-dependency-use-is-brought-into-the-repository.md"
