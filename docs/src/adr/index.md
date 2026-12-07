@@ -40,6 +40,7 @@ code that implements it, and every implemented ADR ends with a full pass over th
 | [ADR-0032](0032-sha-256-stays-for-digests.md) | SHA-256 stays for digests |
 | [ADR-0033](0033-sandboxtrapcatalogue-a-signed-trap-catalogue-in-notaios-namespace.md) | SandboxTrapCatalogue, the deployment's trap catalogue signed and kept in notaio's namespace |
 | [ADR-0034](0034-a-signed-key-exchange-setting-for-the-upstreams-a-bundle-names.md) | A signed key exchange setting, `hybrid-first` or `hybrid-only`, for the upstreams an audience or a direct egress entry names |
+| [ADR-0035](0035-small-dependency-use-is-brought-into-the-repository.md) | A dependency notaio uses less than 500 lines of is written or copied into the repository instead |
 
 ADRs live in [`docs/adr/`](https://github.com/firestoned/notaio/tree/main/docs/adr) in the
 repository and are never renumbered.

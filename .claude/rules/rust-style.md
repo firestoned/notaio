@@ -108,6 +108,30 @@ Before adding a dependency:
    casually**: see Core Principles.
 5. Record why in `.claude/CHANGELOG.md`.
 
+### Under 500 lines used: bring it in (ADR-0035)
+
+When the code notaio uses from a dependency is **under 500 lines**, write the
+equivalent or copy what is used into the repository, instead of depending on
+the crate.
+
+- **Counting:** non-blank, non-comment lines of the dependency's source,
+  outside its tests, reachable from the items notaio calls, in the version
+  `Cargo.lock` resolves. Read it in `~/.cargo/registry/src/`.
+- **Only if the crate leaves the graph:** `cargo tree -i <crate> -e normal`
+  must show nothing else in the same notaio crate pulling it in. Otherwise
+  nothing is gained; keep the dependency.
+- **Exempt:** cryptography and TLS, types shared across a crate boundary
+  (`bytes::Bytes`, `http` types, `serde` traits), procedural macros, and
+  dev-dependencies.
+- **Brought-in code meets these rules:** no `unsafe`, no `unwrap`, named
+  constants, tests in `_tests.rs`. If it cannot, it stays a dependency.
+- **A copy names its origin:** only from a licence `deny.toml` allows, the
+  original copyright line kept, and above it
+  `// Derived from <crate> <version> (<licence>), <path in the crate>.`
+  `rg -n 'Derived from '` lists every copy; check each against RustSec at
+  release prep, since cargo-audit no longer sees it.
+- **Past 500 lines, it goes back** to being a dependency.
+
 ---
 
 ## Code Comments

@@ -2,6 +2,43 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-07 10:00] - A dependency used for under 500 lines is brought in (ADR-0035)
+
+**Author:** Erick Bourgeois
+
+### Added
+- ADR-0035: when the code notaio uses from a dependency is under 500 lines (non-blank,
+  non-comment, non-test, reachable from what notaio calls, in the locked version), notaio writes
+  or copies it instead, provided the crate then leaves the graph. Cryptography and TLS, types
+  shared across a crate boundary, procedural macros and dev-dependencies are exempt. A copy keeps
+  its copyright line and a `Derived from <crate> <version> (<licence>), <path>` comment, and is
+  checked against RustSec at release prep, since cargo-audit no longer sees it.
+- The rule in `.claude/rules/rust-style.md`, Dependency Management; the ADR on the docs site.
+- `the_content_digest_is_lowercase_hex_sha256_of_the_canonical_contribution`, a known-answer
+  test pinning the include `contentDigest` form, written before the change and green both sides.
+
+### Changed
+- `sandboxpolicy-core`: `content_digest` in `compose.rs` writes lowercase hex with `format!`, as
+  `profile_digest` in the same crate already did; the `hex` dependency is removed and the crate
+  is gone from the graph. The digest is unchanged.
+- `docs/threat-model-mapping.md`: the known-vulnerabilities row says copied code is outside
+  cargo-audit's view and how it is covered instead. Full pass, stamp bumped to ADR-0035; no
+  other row changed (the include digest row holds: same value, now pinned by a test).
+
+### Why
+An audit of every direct dependency against its source in the cargo registry found `hex` used
+for one call (about 40 reachable lines). Nothing else qualifies: `base64`'s `STANDARD` engine is
+over 1,000 reachable lines and `kube`, `pem` and `serde-saphyr` pull it in anyway; `futures`,
+`http-body-util`, `hyper-util`, `bytes`, `tokio-rustls` and `rustls-pki-types` stay in the graph
+through `kube`, `hyper` or `rustls`; `prometheus-client`'s text encoder is over 1,700 lines;
+`anyhow` relies on `unsafe`; the cryptography crates are exempt.
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [ ] Requires cluster rollout (CRDs, profiles or controller)
+- [ ] Config or examples change only
+- [x] Code change with no behaviour change; dependency removed
+
 ## [2026-12-06 17:05] - Install guide: the upgrade path
 
 **Author:** Erick Bourgeois

@@ -9,7 +9,6 @@ publish.workspace = true
 
 [dependencies]
 jiff = { version = "0.2.46", default-features = false, features = ["std", "serde"] }
-hex = "0.4.3"
 sandboxpolicy-api = { path = "../sandboxpolicy-api" }
 sandboxpolicy-bundle = { path = "../sandboxpolicy-bundle" }
 sandboxpolicy-types = { path = "../sandboxpolicy-types" }
