@@ -2,6 +2,21 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-09 11:00] - README: How it works as a Mermaid diagram
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `README.md`, How it works: the box-drawing diagram is now a Mermaid flowchart, which GitHub
+  renders. It also shows what the text diagram left out: a policy that fails the checks
+  publishes nothing, and the signing keys stay in OpenBao.
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [ ] Requires cluster rollout (CRDs, profiles or controller)
+- [ ] Config or examples change only
+- [x] Documentation only
+
 ## [2026-12-09 10:00] - README: short, plain, and up front about the cryptography
 
 **Author:** Erick Bourgeois
