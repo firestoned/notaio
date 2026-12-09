@@ -2,6 +2,33 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-09 10:00] - README: short, plain, and up front about the cryptography
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `README.md` rewritten for a first-time reader (192 lines to about 140): what notaio is in two
+  sentences, the four steps from Git to enforcer, a table of what it signs and connects with
+  (hybrid Ed25519 and ML-DSA-65 in DSSE, non-exportable OpenBao transit keys, TLS 1.3 with
+  `X25519MLKEM768`, SHA-256, 15-minute expiry) and what is still classical, what it refuses,
+  the six resources, one example policy, where it fits in AgentSandbox, and the crates.
+- The stale "v0 scaffold" status and badge are gone; the status says what runs today (a test
+  cluster, mediatore verifying in shadow mode, the guest not verifying yet, the gateway open).
+  The long Mermaid diagram moved out; `docs/architecture.md` keeps the full picture.
+- Nothing about building or the code: the crates, `make` targets and toolchain are in the
+  developer docs, linked from Contributing. Get started is links to the guides.
+
+### Why
+The README read like an architecture document. A reader landing on the repository could not
+tell in a minute that notaio is a policy controller, what it signs with, or that it is
+post-quantum.
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [ ] Requires cluster rollout (CRDs, profiles or controller)
+- [ ] Config or examples change only
+- [x] Documentation only
+
 ## [2026-12-07 11:30] - serde_json 1.0.157, two RustSec advisories cleared
 
 **Author:** Erick Bourgeois
