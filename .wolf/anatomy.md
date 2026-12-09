@@ -1,6 +1,6 @@
 # anatomy.md
 
-> Auto-maintained by OpenWolf. Last scanned: 2026-12-07T15:31:43.401Z
+> Auto-maintained by OpenWolf. Last scanned: 2026-12-09T13:29:24.441Z
 > Files: 127 tracked | Anatomy hits: 0 | Misses: 0
 
 > Project structure index. Auto-maintained by OpenWolf hooks and daemon.
@@ -16,7 +16,7 @@
 - `clippy.toml` (~17 tok)
 - `deny.toml` — cargo-deny configuration. The licence list was derived from `cargo metadata` of the current (~205 tok)
 - `Makefile` — SPDX-License-Identifier: Apache-2.0 (~11628 tok)
-- `README.md` — Project documentation (~773 tok)
+- `README.md` — Project documentation (~1956 tok)
 - `ROADMAP.md` — Roadmap (~731 tok)
 
 ## .claude/
