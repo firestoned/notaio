@@ -16,14 +16,20 @@ that the enforcers check before they act.
 
 ## How it works
 
-```
-  Git (reviewed)        notaio                       signed bundle            enforced by
- ┌──────────────┐    ┌──────────────────┐     ┌───────────────────┐     ┌──────────────────┐
- │ SandboxPolicy│ ─▶ │ 1. lint          │ ─▶  │ Ed25519 + ML-DSA  │ ─▶  │ mediatore        │
- │ KnobGrant    │    │ 2. apply grants  │     │ versioned         │     │ mediatore-guest  │
- │ ...          │    │ 3. check ceiling │     │ expires in 15 min │     │ egress gateway   │
- └──────────────┘    │ 4. sign          │     └───────────────────┘     └──────────────────┘
-                     └──────────────────┘
+```mermaid
+flowchart LR
+    git["<b>Git</b><br/>SandboxPolicy, KnobGrant, ...<br/>reviewed, applied by GitOps"]
+    check{"<b>notaio</b><br/>lint, apply grants,<br/>check the ceiling"}
+    nothing(["refused:<br/>nothing published"])
+    openbao[("<b>OpenBao</b><br/>signing keys,<br/>never exported")]
+    bundle["<b>signed bundle</b><br/>Ed25519 + ML-DSA-65<br/>versioned, expires in 15 min"]
+    enforcers["<b>enforcers</b><br/>mediatore<br/>mediatore-guest<br/>egress gateway"]
+
+    git --> check
+    check -- fails --> nothing
+    check -- passes --> bundle
+    openbao -. signs .-> bundle
+    bundle --> enforcers
 ```
 
 1. **You write a policy** as a Kubernetes resource, reviewed in Git and applied by GitOps. Nothing
