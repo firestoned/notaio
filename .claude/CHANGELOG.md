@@ -7,7 +7,7 @@ Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 **Author:** Erick Bourgeois
 
 ### Changed
-- `README.md` rewritten for a first-time reader (192 lines to 160): what notaio is in two
+- `README.md` rewritten for a first-time reader (192 lines to about 140): what notaio is in two
   sentences, the four steps from Git to enforcer, a table of what it signs and connects with
   (hybrid Ed25519 and ML-DSA-65 in DSSE, non-exportable OpenBao transit keys, TLS 1.3 with
   `X25519MLKEM768`, SHA-256, 15-minute expiry) and what is still classical, what it refuses,
@@ -15,6 +15,8 @@ Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 - The stale "v0 scaffold" status and badge are gone; the status says what runs today (a test
   cluster, mediatore verifying in shadow mode, the guest not verifying yet, the gateway open).
   The long Mermaid diagram moved out; `docs/architecture.md` keeps the full picture.
+- Nothing about building or the code: the crates, `make` targets and toolchain are in the
+  developer docs, linked from Contributing. Get started is links to the guides.
 
 ### Why
 The README read like an architecture document. A reader landing on the repository could not

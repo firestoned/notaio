@@ -94,16 +94,12 @@ spec:
 
 ## Get started
 
-- **Install:** [the install guide](https://firestoned.github.io/notaio/guides/install/).
-- **Check a policy in CI**, with the same checks the controller runs:
-
-  ```sh
-  notaio lint policies/                  # exit 1 on any error
-  notaio lint --format sarif policies/   # for GitHub code scanning
-  ```
-
-- **Consume a bundle:** link `sandboxpolicy-bundle` and follow
-  [the consumer guide](https://firestoned.github.io/notaio/guides/consume-a-bundle/).
+- [Install notaio](https://firestoned.github.io/notaio/guides/install/)
+- [Write a policy](https://firestoned.github.io/notaio/guides/write-a-policy/)
+- [Check policies in CI](https://firestoned.github.io/notaio/guides/lint-in-ci/), with the same
+  checks the controller runs
+- [Consume a bundle](https://firestoned.github.io/notaio/guides/consume-a-bundle/), for a
+  component that enforces it
 
 ## Status
 
@@ -130,29 +126,12 @@ the policy ([ADR-0001](docs/adr/0001-separate-project.md)). The full picture is 
 [the architecture](docs/architecture.md) and the
 [threat model mapping](docs/threat-model-mapping.md).
 
-## Code
-
-| Crate | What |
-| --- | --- |
-| `sandboxpolicy-types` | Plain data types. No Kubernetes. |
-| `sandboxpolicy-api` | The six CRDs. |
-| `sandboxpolicy-bundle` | Bundle format, signing, verification. **The only crate a consumer needs.** |
-| `sandboxpolicy-core` | Knobs, profiles, lint rules, ceilings. Pure logic, no I/O. |
-| `notaio` | The controller and the `notaio` CLI. |
-
-```sh
-make help       # every target
-make test       # unit and integration tests, offline
-make lint       # rustfmt and clippy, warnings denied
-make kind-e2e   # deploy to a local kind cluster and run the e2e suites
-```
-
-Rust 1.89 or newer. Every dependency is permissive (`deny.toml`).
-
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md). Report
-security issues privately: [SECURITY.md](SECURITY.md). Release notes are on each
+See [CONTRIBUTING.md](CONTRIBUTING.md), the
+[developer docs](https://firestoned.github.io/notaio/developer/) and the
+[Code of Conduct](CODE_OF_CONDUCT.md). Report security issues privately:
+[SECURITY.md](SECURITY.md). Release notes are on each
 [release](https://github.com/firestoned/notaio/releases).
 
 ## Licence
