@@ -1,0 +1,1 @@
+--8<-- "adr/0036-a-signed-confinement-for-the-command-jail-its-ceiling-on-the-profile.md"
