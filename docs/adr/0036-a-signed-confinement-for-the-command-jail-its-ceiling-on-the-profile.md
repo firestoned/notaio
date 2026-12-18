@@ -10,7 +10,7 @@
   [ADR-0005](0005-canonical-form-rfc-8785.md) (canonical form);
   [ADR-0030](0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md) (the signatures that cover it).
   Knobs `K2.1`, `K2.2` and `K4.5`. In mediatore: ADR-0024 (Landlock inside the jail), ADR-0091 (the
-  `landlock` crate), ADR-0104 (the jail reads this confinement).
+  `landlock` crate), ADR-0106 (the jail reads this confinement).
 
 ## Context
 
@@ -61,7 +61,7 @@ Three facts shape where it goes:
    - `paths[].access` is one of `read`, `readExecute`, `readWrite`, `readWriteExecute`. `read` is
      reading files and listing directories; `readWrite` adds creating, writing, renaming, truncating
      and removing; each `...Execute` adds running a file. The consumer maps them to its Landlock
-     rights (mediatore ADR-0104); notaio names no Landlock right.
+     rights (mediatore ADR-0106); notaio names no Landlock right.
    - `paths[].path` is absolute and normalised: no `.` or `..` component, no empty component, no
      trailing `/` (except `/` itself), no NUL, at most 4096 bytes. A path is either a directory (the
      grant covers everything under it) or a file; notaio does not know which, the consumer checks.
@@ -163,7 +163,7 @@ The CALM step is deferred: notaio has no CALM model yet, so `docs/architecture.m
 - notaio now names the consumer's scratch paths (decision 4). A consumer that renames them changes
   the lint by ADR.
 - What a confinement grants is only as good as the consumer's enforcement. notaio signs it; mediatore
-  ADR-0104 says how the jail applies it, including what it always grants regardless (its floor).
+  ADR-0106 says how the jail applies it, including what it always grants regardless (its floor).
 
 ## Alternatives rejected
 
