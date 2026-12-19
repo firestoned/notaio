@@ -2,6 +2,49 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-19 09:00] - Distroless base bumped for glibc deb13u6; VEX review: the gettext statement removed
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `Dockerfile`: `gcr.io/distroless/cc-debian13:nonroot` from
+  `sha256:46bae1955087b0be4992274c775bbc94896c664fad4a45c0ab0cbbb6d4cf47ea` to
+  `sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd`, the digest the tag
+  resolves to today. No other file pins the base.
+
+### Removed
+- `.vex/CVE-2026-84243.json` (glibc gettext) and its `.vex/.evidence.json` entry. 5 statements
+  remain.
+
+### Why
+The Build workflow on `main` failed at `make image-gate` after #179: the base's `libc6`
+2.41-12+deb13u5 has a fixable High, CVE-2026-136270, and six fixable Medium or Low findings, all
+fixed in 2.41-12+deb13u6. Unrelated to #179: any push would have failed. Under
+`.claude/rules/vex-review.md`, with the Grype database built 2026-12-18 (status `valid`):
+- The base tag had moved, and the new base ships `libc6` 2.41-12+deb13u6. A scan of it finds
+  nothing with a fix.
+- CVE-2026-84243 matched deb13u5 with the fix in deb13u6, and matches nothing in the new base, so
+  its statement is stale.
+- The five that stay (CVE-2010-4756, CVE-2018-20796 and CVE-2019-9192 in glibc; CVE-2026-102010
+  and CVE-2026-95619 in the gcc-14 runtime) still match findings with no fix. No new statement
+  was written.
+
+### Tests
+On the build host, with the `cargo auditable` release binary and an image built from it on the
+new base:
+- `VEX_REVIEW_STRICT=1 make vex-review`: 5 statements, 0 stale, 0 covering a finding with a fix.
+- `make vex-evidence`: the 5 statements hold for the release binary.
+- `make vex-assemble` (5 statements) and `make image-gate` with the VEX applied: no fixable
+  High or Critical.
+- `make vex-evidence-test` and `make vex-review-test` pass.
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [ ] Requires cluster rollout (CRDs, profiles or controller)
+- [x] Config or examples change only: a new base image; the VEX document goes from 6 statements
+  to 5.
+- [ ] Documentation only
+
 ## [2026-12-09 11:00] - README: How it works as a Mermaid diagram
 
 **Author:** Erick Bourgeois
