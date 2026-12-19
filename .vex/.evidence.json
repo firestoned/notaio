@@ -40,21 +40,6 @@
       "libgomp.so.1"
     ]
   },
-  "CVE-2026-84243": {
-    "symbols_not_imported": [
-      "gettext",
-      "dgettext",
-      "dcgettext",
-      "ngettext",
-      "dngettext",
-      "dcngettext",
-      "textdomain",
-      "bindtextdomain",
-      "bind_textdomain_codeset",
-      "__dcgettext",
-      "__dcngettext"
-    ]
-  },
   "CVE-2026-95619": {
     "libraries_not_linked": [
       "libstdc++.so.6",
