@@ -30,7 +30,7 @@ sandboxpolicy-bundle = { path = "../sandboxpolicy-bundle" }
 sandboxpolicy-core = { path = "../sandboxpolicy-core" }
 sandboxpolicy-types = { path = "../sandboxpolicy-types" }
 serde = { version = "1.0.229", features = ["derive"] }
-serde-saphyr = "2.2.0"
+serde-saphyr = "3.0.0"
 serde_json = "1.0.157"
 thiserror = "2.0.21"
 tokio-rustls = { version = "0.26", default-features = false }
