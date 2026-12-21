@@ -1,6 +1,9 @@
 # Copyright (c) 2026 Erick Bourgeois, notaio
 # SPDX-License-Identifier: Apache-2.0
 .DEFAULT_GOAL := help
+# This Makefile, by absolute path, for a recipe that runs make again from another directory
+# (release-version-test runs the release path in a scratch copy of the workspace).
+SELF := $(abspath $(firstword $(MAKEFILE_LIST)))
 
 BINARY           ?= notaio
 NAMESPACE        ?= notaio-system
@@ -17,7 +20,7 @@ RUST_LOG         ?= info
         kind-e2e-install kind-e2e-bundle kind-e2e-rbac kind-e2e-admission kind-e2e-leader kind-e2e-compose kind-e2e-schema-v4 kind-e2e-traps kind-e2e-openbao \
         kind-cert-manager kind-openbao cluster-deploy cluster-undeploy cluster-smoke openbao-e2e \
         docs docs-serve docs-clean docs-linkcheck docs-reference docs-reference-check policy-lint openbao-dev openbao-dev-check \
-        license-check bundle-deps-check conformance conformance-check cargo-auditable release-binary release-version sbom-check grype-install vexctl-install python-tools vex-evidence vex-evidence-test vex-assemble vex-review vex-review-test image-scan image-gate release-manifest release-manifest-sign release-manifest-test release-tests release-binary-assets release-binary-sign release-binary-assets-test set-version set-version-test
+        license-check bundle-deps-check conformance conformance-check cargo-auditable release-binary release-version sbom-check grype-install vexctl-install python-tools vex-evidence vex-evidence-test vex-assemble vex-review vex-review-test image-scan image-gate release-manifest release-manifest-sign release-manifest-test release-tests release-binary-assets release-binary-sign release-binary-assets-test set-version set-version-test release-version-test
 
 help: ## Show this help
 	@echo 'Usage: make [target] [VAR=value ...]'
@@ -335,12 +338,23 @@ release-manifest: check-version ## Render RELEASE_DIR/notaio-VERSION-crds.yaml a
 # The workspace version in VERSION_FILE, as set-version writes it.
 workspace-version = $$(awk -F'"' '/^\[workspace\.package\]/ { p = 1; next } /^\[/ { p = 0 } p && /^version *=/ { print $$2; exit }' $(VERSION_FILE))
 
-release-version: check-version ## A release's version from its tag: set-version and, when it moved, Cargo.lock's workspace entries; a GitHub warning when Cargo.toml said otherwise
+# A patch release does not bump Cargo.toml: main carries the major.minor line, and the tag stamps the
+# patch in. Only a major or minor release needs a release-prep commit, so only a major.minor the tree
+# does not say is worth a warning (ADR-0009, amended 2026-12-21). The comparison drops any
+# -prerelease or +build first, and reads VERSION from the environment like check-version.
+
+release-version: check-version ## A release's version from its tag: set-version and, when it moved, Cargo.lock's workspace entries; a GitHub warning when Cargo.toml has another major.minor
 	@test -n "$(VERSION)" || { echo "set VERSION, e.g. make release-version VERSION=1.2.3"; exit 1; }
 	@was=$(workspace-version); \
 	  if [ "$$was" = "$(VERSION)" ]; then echo "Cargo.toml and Cargo.lock: already $(VERSION)"; exit 0; fi; \
-	  echo "::warning title=Released without release prep::Cargo.toml says $$was at this tag; the release is stamped $(VERSION). Bump Cargo.toml on main."; \
-	  $(MAKE) --no-print-directory set-version VERSION=$(VERSION) && \
+	  was_line=$$(printf '%s' "$$was" | sed -E 's/[-+].*//' | cut -d. -f1,2); \
+	  new_line=$$(printf '%s' "$$VERSION" | sed -E 's/[-+].*//' | cut -d. -f1,2); \
+	  if [ "$$was_line" = "$$new_line" ]; then \
+	    echo "Cargo.toml says $$was, the same $$new_line line: stamping the patch release $(VERSION)"; \
+	  else \
+	    echo "::warning title=Released without release prep::Cargo.toml says $$was at this tag; the release is stamped $(VERSION). A major or minor release bumps Cargo.toml on main first."; \
+	  fi; \
+	  $(MAKE) --no-print-directory -f $(SELF) set-version VERSION=$(VERSION) && \
 	  cargo update --workspace -q && \
 	  cargo metadata --locked --format-version 1 >/dev/null && \
 	  echo "Cargo.lock: workspace crates at $(VERSION)"
@@ -355,7 +369,7 @@ set-version: check-version ## Set [workspace.package] version in VERSION_FILE to
 # Everything the Build workflow tests about the release path that needs no cluster, image or
 # registry. Run it after a change to deploy/, a CRD type or the release targets: `make test` does
 # not cover these, and a failure here stops a release build before it publishes anything.
-release-tests: release-manifest-test release-binary-assets-test check-version-test set-version-test ## Every offline test of the release path, as the Build workflow runs them
+release-tests: release-manifest-test release-binary-assets-test check-version-test set-version-test release-version-test ## Every offline test of the release path, as the Build workflow runs them
 
 release-manifest-test: python-tools ## Prove release-manifest pins the image by digest, once, and keeps every kind
 	@tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
@@ -380,6 +394,25 @@ set-version-test: ## Prove set-version changes the workspace version, and only i
 	    && cargo metadata --locked --format-version 1 >/dev/null 2>>"$$tmp/metadata.err" ) || \
 	    { cat "$$tmp/metadata.err"; echo "the release path fails at a new version: the lock is not matched, or an internal dependency pins one"; exit 1; }; \
 	  echo "set-version-test: ok"
+
+release-version-test: ## Prove release-version stamps a patch release without a warning, warns on a major or minor the tree does not say, and leaves a --locked build holding
+	@tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	  cp -R Cargo.toml Cargo.lock crates "$$tmp/" && \
+	  ( cd "$$tmp" && $(MAKE) --no-print-directory -s -f $(SELF) set-version VERSION=4.5.0 >/dev/null \
+	    && cargo update --workspace -q ) || { echo "release-version-test: could not seed 4.5.0"; exit 1; }; \
+	  check() { \
+	    cp "$$tmp/Cargo.toml" "$$tmp/Cargo.toml.seed"; cp "$$tmp/Cargo.lock" "$$tmp/Cargo.lock.seed"; \
+	    out=$$(cd "$$tmp" && $(MAKE) --no-print-directory -s -f $(SELF) release-version VERSION="$$1" 2>&1) \
+	      || { echo "$$out"; echo "release-version failed at $$1"; exit 1; }; \
+	    if printf '%s' "$$out" | grep -q '::warning'; then warned=yes; else warned=no; fi; \
+	    [ "$$warned" = "$$2" ] || { echo "$$out"; echo "release-version at $$1 from 4.5.0: warning $$warned, expected $$2"; exit 1; }; \
+	    ( cd "$$tmp" && cargo metadata --locked --format-version 1 >/dev/null ) \
+	      || { echo "release-version at $$1: a --locked build no longer holds"; exit 1; }; \
+	    grep -q "^version = \"$$1\"" "$$tmp/Cargo.toml" || { echo "release-version did not stamp $$1"; exit 1; }; \
+	    mv "$$tmp/Cargo.toml.seed" "$$tmp/Cargo.toml"; mv "$$tmp/Cargo.lock.seed" "$$tmp/Cargo.lock"; \
+	  }; \
+	  check 4.5.1 no && check 4.5.7-rc.1 no && check 4.6.0 yes && check 5.0.0 yes && check 4.4.9 yes && \
+	  echo "release-version-test: ok"
 
 # ----- CI gating -------------------------------------------------------------
 #

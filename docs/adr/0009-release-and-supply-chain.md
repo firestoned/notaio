@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-10-23
 - **Deciders:** Erick Bourgeois
+- **Amended:** 2026-12-21 (Decision 6: a patch release does not bump `Cargo.toml`)
 - **Related:** banlieue ADR-0006 (release and supply-chain pipeline), whose core this ports; ROADMAP
   M2 ("image build, signing and provenance; pin the deployment by digest")
 
@@ -76,6 +77,19 @@ does not need yet.
    this once mentioned was retired on 2026-11-21: `.claude/CHANGELOG.md` is the one changelog). `--locked` stays: no dependency can change between the
    reviewed lock and the released binary. v0.3.4's first build, cut before its prep commit, failed
    because only `Cargo.toml` was stamped.
+
+   *Amended 2026-12-21:* **a patch release does not bump `Cargo.toml`.** The workspace version on
+   `main` names the major.minor line being released (`0.16.0` for every `v0.16.x`), and the tag
+   stamps the patch into the build: the binary, its embedded dependency tree, the image label and
+   the release assets all say the tag. Release prep bumps `Cargo.toml` and `Cargo.lock` only for a
+   major or minor release. So `make release-version` warns ("Released without release prep") only
+   when the tag's major.minor differs from the tree's, the case where a prep commit was due and is
+   missing; a patch on the same line is stamped with an ordinary log line.
+   `make release-version-test` proves both, and that the `--locked` build holds after each, on
+   every pull request. The source at a patch tag keeps the version the line's prep commit set; a consumer that
+   pins the git tag sees the crates as that version in its own `Cargo.lock`, which changes nothing
+   it compiles. Before this, every patch release carried a prep commit that only moved the patch
+   digit, or ran with a warning that said nothing was wrong.
 
 ## Consequences
 

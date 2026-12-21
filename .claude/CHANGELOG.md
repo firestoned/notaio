@@ -2,6 +2,50 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-21 10:00] - A patch release is stamped from its tag, with no `Cargo.toml` bump (ADR-0009 amended)
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `Makefile`, `release-version`: the "Released without release prep" warning fires only when the
+  tag's major.minor differs from the workspace version in `Cargo.toml` (any `-prerelease` or
+  `+build` dropped before comparing). A patch on the same line is stamped with an ordinary log
+  line. The stamping itself is unchanged: `Cargo.toml` set to the tag, `Cargo.lock` matched, the
+  binary built `--locked`.
+- `Makefile`: `SELF`, the Makefile's absolute path, so `release-version` calls `set-version`
+  through it and the release path runs from a scratch copy of the workspace.
+- `.github/workflows/build.yaml`: the test job runs `make release-version-test`; the comment on
+  the stamping step says a patch release is stamped by design.
+- `docs/adr/0009-release-and-supply-chain.md`: decision 6 amended 2026-12-21. Release prep bumps
+  `Cargo.toml` and `Cargo.lock` only for a major or minor release.
+- `docs/src/developer/index.md`: cutting a release says the same.
+- `docs/threat-model-mapping.md`: full pass, stamp bumped to 2026-12-21; the image integrity row
+  names `release-version-test`. No other row changed: the stamped version, the signatures, the
+  SBOM and the manifests are what they were.
+
+### Added
+- `make release-version-test` (in `release-tests`): from a workspace seeded at 4.5.0, 4.5.1 and
+  4.5.7-rc.1 are stamped with no warning; 4.6.0, 5.0.0 and 4.4.9 warn; after each, `Cargo.toml`
+  says the tag and `cargo metadata --locked` holds.
+
+### Why
+The maintainer asked that a patch release not need a `Cargo.toml` bump: the release job already
+stamps the tag into the binary, its embedded dependency tree, the image label and the release
+assets, so a prep commit that only moved the patch digit added nothing, and skipping it raised a
+warning that said nothing was wrong. A minor or major release still bumps `Cargo.toml` in its prep
+commit, and still warns without one. v0.15.1 was prepared before this change and keeps its bump.
+
+### Tests
+`make release-version-test` passes, and fails against both wrong versions of the check: one that
+always warns (the old behaviour) and one that never does. `make release-tests`, `make
+license-check` and `make docs` (strict).
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [ ] Requires cluster rollout (CRDs, profiles or controller)
+- [x] Config or examples change only: the release workflow and its Makefile targets.
+- [ ] Documentation only
+
 ## [2026-12-20 10:00] - Release v0.15.1
 
 **Author:** Erick Bourgeois
