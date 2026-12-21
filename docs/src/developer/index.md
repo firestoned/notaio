@@ -189,14 +189,19 @@ add the CVE's `.vex/<CVE>.json` and its evidence entry together; the check refus
 other.
 
 The release logic is tested on every pull request: `make release-manifest-test` (the image is
-pinned by digest exactly once, every kind is there, the admission policy is not) and
-`make set-version-test`.
+pinned by digest exactly once, every kind is there, the admission policy is not),
+`make set-version-test` and `make release-version-test`.
 
 To cut a release, tag it: `gh release create v<version> --target main`. The build takes the
-version from the tag (`make release-version`: `Cargo.toml` stamped, `Cargo.lock` matched offline,
-the binary still built `--locked`). A release-prep commit first (the workspace version)
-keeps the source at the tag in step with the release; without one the run
-shows a "Released without release prep" warning, and the release is still right.
+version from the tag (`make release-version`: `Cargo.toml` stamped, `Cargo.lock` matched,
+the binary still built `--locked`), so the binary, the image and the release assets all carry the
+tag's version.
+
+Only a major or minor release bumps the workspace version in `Cargo.toml` first, in its
+release-prep commit. A patch release leaves it alone: `main` says the line (for example `0.16.0`)
+and the tag stamps the patch (`v0.16.3`) into the build. A tag whose major or minor differs from
+`Cargo.toml` still builds correctly, with a "Released without release prep" warning on the run,
+because a prep commit was due.
 
 ## Documentation
 
