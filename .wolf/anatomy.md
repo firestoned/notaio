@@ -1,7 +1,7 @@
 # anatomy.md
 
-> Auto-maintained by OpenWolf. Last scanned: 2026-12-09T13:29:24.441Z
-> Files: 127 tracked | Anatomy hits: 0 | Misses: 0
+> Auto-maintained by OpenWolf. Last scanned: 2026-12-21T02:53:18.610Z
+> Files: 140 tracked | Anatomy hits: 0 | Misses: 0
 
 > Project structure index. Auto-maintained by OpenWolf hooks and daemon.
 > Run `openwolf scan` to generate, or wait for the first Claude Code session.
@@ -21,7 +21,7 @@
 
 ## .claude/
 
-- `CHANGELOG.md` — Changelog (~45843 tok)
+- `CHANGELOG.md` — Changelog (~57042 tok)
 
 ## .claude/rules/
 
@@ -244,3 +244,37 @@
 - `check_air_mapping.py` — Validate docs/air/mapping.yaml against the repo and render docs/framework-mapping.md. (~1916 tok)
 - `check_vex_review.py` — Compare the VEX statements with a scan of the image that applied no VEX (ADR-0012). (~1554 tok)
 - `test_check_vex_review.py` — Tests for check_vex_review.py: a statement nothing matches, and one that hides a fix, are named. (~1314 tok)
+
+## security-review/
+
+- `00-system-map.md` — 00: System map (Phase 0 reconnaissance) (~11052 tok)
+- `10-red-team-a.md` — 10: Red team A (bundle verifier, consumers, replay and rollback) (~5193 tok)
+- `10-red-team-b.md` — 10: Red team B (~5633 tok)
+- `10-red-team-c.md` — 10: Red team C (supply chain, insider and key holder, secrets leakage) (~4871 tok)
+- `20-blue-team-a.md` — 20: Blue team A (controller, core, API types, deploy, e2e, policy repo application) (~8528 tok)
+- `20-blue-team-b.md` — 20: Blue team B (bundle and types crates, build and release pipeline, dev signer) (~10785 tok)
+- `50-coverage-ledger.md` — 50: Coverage ledger (skeleton) (~4676 tok)
+
+## security-review/repro/RB-01/
+
+- `rb01_glob_backtracking.rs` — SPDX-License-Identifier: Apache-2.0 (~1363 tok)
+
+## security-review/repro/RB-02/
+
+- `rb02_version_annotation.rs` — SPDX-License-Identifier: Apache-2.0 (~1140 tok)
+
+## security-review/repro/RB-03/
+
+- `rb03_read_access_write_methods.rs` — ".into() }, (~1167 tok)
+
+## security-review/repro/RB-04/
+
+- `rb04_profile_switch.rs` — SPDX-License-Identifier: Apache-2.0 (~1133 tok)
+
+## security-review/repro/RB-05/
+
+- `rb05_numeric_ip_forms.rs` — SPDX-License-Identifier: Apache-2.0 (~609 tok)
+
+## security-review/repro/RB-06/
+
+- `rb06_lease_decide_panic.rs` — SPDX-License-Identifier: Apache-2.0 (~435 tok)
