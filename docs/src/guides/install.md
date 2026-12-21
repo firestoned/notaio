@@ -177,13 +177,15 @@ something the controller does not produce yet, the controller moves first.
 | v0.11.1 or earlier | v0.13.0 or later | v0.12.x | On v0.12.x: the ML-DSA-65 transit key exists, `NOTAIO_OPENBAO_ML_DSA_KEY` is set, and every consumer holds the ML-DSA public key |
 | v0.12.x, signing with both keys | v0.13.0 or later | none | Every consumer holds the ML-DSA public key before it requires both signatures |
 | v0.13.0 or v0.14.0 | v0.15.0 | none | Nothing: no signed byte changes |
+| v0.13.0 to v0.15.0 | v0.15.1 | none | Nothing: no CRD, signed byte or API change |
 
 The notes for each release, below, say why each stop exists.
 
 From v0.13.0, an upgrade changes no signature and no bundle schema until an author uses a new
 field. v0.14.0 changes only the bundle crate, so a controller on v0.13.0 can go straight to
-v0.15.0. Consumers keep their pins and verify the new controller's bundles unchanged. A consumer
-moves its pin on its own schedule, with the code changes its release notes list.
+v0.15.0 or v0.15.1. Consumers keep their pins and verify the new controller's bundles
+unchanged. A consumer moves its pin on its own schedule, with the code changes its release notes
+list.
 
 ### Upgrade a running controller
 
@@ -280,6 +282,12 @@ ConfigMap's annotation.
     (`HybridIncomplete`) and keeps the last one it accepted until that expires. To step back, see
     [Move to hybrid, and back](consume-a-bundle.md#move-to-hybrid-and-back): consumers first,
     then notaio.
+
+!!! note "Upgrading to v0.15.1"
+    A patch release: no CRD, bundle or public API change, so apply the release manifest as usual
+    and leave consumer pins where they are. It carries dependency updates (two RustSec advisories
+    in `serde_json` cleared) and an image on a newer distroless base. A consumer that moves its
+    pin to v0.15.1 has no code to change.
 
 !!! note "Upgrading to v0.15.0"
     Apply the release manifest as usual: it carries the CRDs, which gain an optional `keyExchange`

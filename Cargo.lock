@@ -1451,7 +1451,7 @@ dependencies = [
 
 [[package]]
 name = "notaio"
-version = "0.15.0"
+version = "0.15.1"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -2015,7 +2015,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "sandboxpolicy-api"
-version = "0.15.0"
+version = "0.15.1"
 dependencies = [
  "jiff",
  "k8s-openapi",
@@ -2028,7 +2028,7 @@ dependencies = [
 
 [[package]]
 name = "sandboxpolicy-bundle"
-version = "0.15.0"
+version = "0.15.1"
 dependencies = [
  "base64 0.23.1",
  "ed25519-dalek",
@@ -2044,7 +2044,7 @@ dependencies = [
 
 [[package]]
 name = "sandboxpolicy-core"
-version = "0.15.0"
+version = "0.15.1"
 dependencies = [
  "jiff",
  "sandboxpolicy-api",
@@ -2058,7 +2058,7 @@ dependencies = [
 
 [[package]]
 name = "sandboxpolicy-types"
-version = "0.15.0"
+version = "0.15.1"
 dependencies = [
  "schemars",
  "serde",

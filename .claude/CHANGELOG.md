@@ -2,6 +2,48 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-20 10:00] - Release v0.15.1
+
+**Author:** Erick Bourgeois
+
+### Changed
+- Workspace version 0.15.1 (`Cargo.toml`, `Cargo.lock`); the consume-a-bundle guide pins v0.15.1.
+- `docs/src/guides/install.md`: the upgrade table gains a row (v0.13.0 to v0.15.0 go straight to
+  v0.15.1, nothing to do first), the paragraph under it names v0.15.1, and an "Upgrading to
+  v0.15.1" note says there is nothing for an operator or a consumer to change.
+
+### Why
+A patch release: no CRD, bundle schema, signed byte or public API change since v0.15.0. It ships
+what landed on `main` since: `serde_json` 1.0.157 clearing RUSTSEC-2026-0649 and 0650 (#167),
+`hex` dropped under ADR-0035 with the same digest output (#166), the `cargo update` of #179 (kube
+5.3, ml-dsa 0.1.3, aws-lc-rs 1.20), serde-saphyr 3.0 (#180), the distroless base for glibc
+deb13u6 (#181), gitleaks in CI (#168), and the README and install guide rewrites. ADR-0036 is
+Proposed and has no code; it is not part of this release.
+
+VEX review (`.claude/rules/vex-review.md`, release prep): the base tag
+`gcr.io/distroless/cc-debian13:nonroot` still resolves to
+`sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd`, the digest on the
+`FROM` line, so nothing to bump. The review ran against an image built on the build host from this
+tree with the `cargo auditable` release binary (local image id
+`sha256:180fc33d9c4451adb27272381c4cf0c7da1e5ec22b3b84ca9b8d4c318132c24b`, not pushed), Grype
+database built 2026-12-20, status `valid`. Nothing was bumped, removed or added: 5 statements
+stand.
+
+### Tests
+On the build host: `VEX_REVIEW_STRICT=1 make vex-review` (5 statements, 0 stale, 0 covering a
+finding with a fix), `make vex-evidence` (5 hold for the release binary), `make vex-assemble` and
+`make image-gate` (no vulnerabilities found), `make vex-evidence-test` and `make vex-review-test`,
+the full gate (`fmt-check`, `clippy`, `test`, `manifests-check`, `docs-reference-check`,
+`bundle-deps-check`, `conformance-check`, `license-check`, `air-check`) and `release-tests`;
+`make docs` (strict) on the workstation.
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [x] Requires cluster rollout (CRDs, profiles or controller): the controller image only, for the
+  rebuilt base and dependencies; the CRDs are unchanged.
+- [ ] Config or examples change only
+- [ ] Documentation only
+
 ## [2026-12-19 09:00] - Distroless base bumped for glibc deb13u6; VEX review: the gettext statement removed
 
 **Author:** Erick Bourgeois
