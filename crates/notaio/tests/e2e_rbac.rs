@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Erick Bourgeois, notaio
 // SPDX-License-Identifier: Apache-2.0
-//! e2e: the controller's deployed RBAC is read plus status writes, Events (ADR-0010) and its own
-//! Lease (ADR-0011), and nothing more: no Secret, the trap catalogue's included, unless its opt-in
-//! Role is applied (ADR-0033, `make kind-e2e-traps`).
+//! e2e: the controller's deployed RBAC is read plus status writes, Events (ADR-0010), its own
+//! Lease (ADR-0011) and a `get` of the two admission policies by name (ADR-0040), and nothing more:
+//! no Secret, the trap catalogue's included, unless its opt-in Role is applied (ADR-0033,
+//! `make kind-e2e-traps`).
 //!
 //! Run with `make kind-e2e-rbac`. CLAUDE.md: "Do not make the controller able to create, edit or
 //! delete policy objects. Its RBAC is read plus status writes by design." This suite asks the API
@@ -220,6 +221,18 @@ async fn may_named(
     name: &str,
     namespace: &str,
 ) -> bool {
+    may_named_in(client, verb, group, resource, name, Some(namespace)).await
+}
+
+/// As [`may_named`], in `namespace` or, for None, at cluster scope.
+async fn may_named_in(
+    client: &Client,
+    verb: &str,
+    group: &str,
+    resource: &str,
+    name: &str,
+    namespace: Option<&str>,
+) -> bool {
     let ns = controller_namespace();
     let review = SubjectAccessReview {
         spec: SubjectAccessReviewSpec {
@@ -234,7 +247,7 @@ async fn may_named(
                 group: Some(group.to_string()),
                 resource: Some(resource.to_string()),
                 name: Some(name.to_string()),
-                namespace: Some(namespace.to_string()),
+                namespace: namespace.map(str::to_string),
                 ..Default::default()
             }),
             ..Default::default()
@@ -283,5 +296,59 @@ async fn controller_may_hold_its_own_lease_and_no_other() {
             !may(&client, "create", COORD, "leases", None, scope).await,
             "controller may create Leases in {scope:?}"
         );
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs a kind cluster: make kind-e2e-rbac"]
+async fn controller_may_get_the_two_admission_policies_and_nothing_more() {
+    // ADR-0040: `get` by name of the two shipped policies and their bindings, for the startup
+    // check. No list or watch, no write, and no other admission object.
+    let client = client().await;
+    const ADMISSION: &str = "admissionregistration.k8s.io";
+    const SHIPPED: [&str; 2] = ["sandbox-policy-gitops-only", "sandbox-status-notaio-only"];
+    const KINDS: [&str; 2] = [
+        "validatingadmissionpolicies",
+        "validatingadmissionpolicybindings",
+    ];
+    for resource in KINDS {
+        for name in SHIPPED {
+            assert!(
+                may_named_in(&client, "get", ADMISSION, resource, name, None).await,
+                "controller cannot get {resource} {name}, so it cannot report it installed"
+            );
+            for verb in ["create", "update", "patch", "delete"] {
+                assert!(
+                    !may_named_in(&client, verb, ADMISSION, resource, name, None).await,
+                    "controller may {verb} {resource} {name}"
+                );
+            }
+        }
+        assert!(
+            !may_named_in(
+                &client,
+                "get",
+                ADMISSION,
+                resource,
+                "some-other-policy",
+                None
+            )
+            .await,
+            "controller may get a {resource} that is not one of notaio's"
+        );
+        for verb in ["list", "watch", "create", "deletecollection"] {
+            assert!(
+                !may(&client, verb, ADMISSION, resource, None, None).await,
+                "controller may {verb} {resource}"
+            );
+        }
+    }
+    // Not the webhooks, or anything else in the group.
+    for resource in [
+        "validatingwebhookconfigurations",
+        "mutatingwebhookconfigurations",
+        "mutatingadmissionpolicies",
+    ] {
+        assert!(!may(&client, "get", ADMISSION, resource, None, None).await);
     }
 }

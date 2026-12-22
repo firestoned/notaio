@@ -212,6 +212,7 @@ nav:
       - "ADR-0034: A signed key exchange setting for upstreams": adr/0034-a-signed-key-exchange-setting-for-the-upstreams-a-bundle-names.md
       - "ADR-0035: Small dependency use is brought into the repository": adr/0035-small-dependency-use-is-brought-into-the-repository.md
       - "ADR-0036: A signed confinement for the command jail": adr/0036-a-signed-confinement-for-the-command-jail-its-ceiling-on-the-profile.md
+      - "ADR-0040: Admission policies ship with every release; every publish is logged": adr/0040-admission-policies-ship-with-every-release-and-every-publish-is-logged.md
   - Reference:
       - Glossary: glossary.md
       - CRD API: reference/crds.md

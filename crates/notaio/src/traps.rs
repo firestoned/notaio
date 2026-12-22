@@ -21,6 +21,7 @@ use notaio::cli::TRAP_CATALOGUE_SECRET_SUFFIX;
 use notaio::events;
 use notaio::guard::{self, Evaluated};
 use notaio::refresh;
+use notaio::signing_log::Subject;
 use sandboxpolicy_api::{SandboxTrapCatalogue, SandboxTrapCatalogueStatus};
 use sandboxpolicy_core::evaluate::condition;
 use sandboxpolicy_core::{evaluate_trap_catalogue, TrapCatalogueEvalInput};
@@ -140,7 +141,7 @@ pub async fn reconcile_trap_catalogue(
 
     if let (Some(bundle), Some(signer)) = (&out.bundle, &ctx.signer) {
         if name_taken {
-            tracing::warn!(catalogue = %name, secret = %secret_name, "bundle name taken by a Secret that is not notaio's");
+            tracing::warn!(catalogue = %name, namespace = %ns, secret = %secret_name, "bundle name taken by a Secret that is not notaio's");
             refuse(
                 &ctx,
                 &catalogue,
@@ -194,7 +195,13 @@ pub async fn reconcile_trap_catalogue(
         if !ctx.leading() {
             return Ok(Action::await_change());
         }
-        let envelope = match signer.sign_trap_catalogue(bundle).await {
+        let subject = Subject {
+            kind: "SandboxTrapCatalogue",
+            namespace: &ns,
+            name: &name,
+            uid: catalogue.metadata.uid.as_deref().unwrap_or_default(),
+        };
+        let envelope = match signer.sign_trap_catalogue(&subject, bundle).await {
             Ok(e) => e,
             Err(e) => {
                 // Fail closed: the previous bundle is still what the consumer holds.
@@ -245,12 +252,6 @@ pub async fn reconcile_trap_catalogue(
             )
             .await?;
         ctx.counters.bundles_published.inc();
-        tracing::info!(
-            catalogue = %name,
-            namespace = %ns,
-            version = bundle.meta.version,
-            "trap catalogue bundle published (ADR-0033)"
-        );
     }
 
     Api::<SandboxTrapCatalogue>::namespaced(ctx.client.clone(), &ns)

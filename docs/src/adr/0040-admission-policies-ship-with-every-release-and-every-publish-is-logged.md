@@ -1,0 +1,1 @@
+--8<-- "adr/0040-admission-policies-ship-with-every-release-and-every-publish-is-logged.md"

@@ -245,6 +245,9 @@ async fn run_controller() -> anyhow::Result<()> {
     let audience_store = audience_cache.as_ref().map(|(store, _)| store.clone());
     let elector = Elector::new(client.clone(), &namespace, &identity);
     let counters = Counters::default();
+    // Whether the admission policies are installed (ADR-0040): a report on every replica, never a
+    // reason to stop. Read-only, two named objects each, rechecked for the life of the process.
+    tokio::spawn(notaio::admission::run(client.clone(), counters.clone()));
     let reporter = Reporter {
         controller: "notaio".to_string(),
         instance: Some(identity.clone()),

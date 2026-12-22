@@ -2,18 +2,22 @@
 # SPDX-License-Identifier: Apache-2.0
 """Check the rendered release manifests (ADR-0009, amended): the CRDs alone in their own file,
 and in the other the image pinned by digest exactly once, no tag reference surviving, every kind
-the install needs, and nothing scoped to a namespace the operator has to choose.
+the install needs, and nothing scoped to a namespace the operator has to choose. The admission
+policies ship in a third file (ADR-0040): both policies and both bindings, the bindings denying,
+the GitOps-only policy matching every kind in the CRDs and the status policy every status
+subresource. A release without that file fails here.
 
-    check_release_manifest.py <manifest> <crds manifest> <pinned image reference>
+    check_release_manifest.py <manifest> <crds manifest> <pinned image reference> <admission manifest>
 """
 
+import os
 import sys
 
 import yaml
 
-# notaio-<version>.yaml: deploy/controller and deploy/profiles. The admission policy names the
-# operator's GitOps identity, and the bundle Role is per policy namespace (deploy/policy-namespace),
-# so neither is in it.
+# notaio-<version>.yaml: deploy/controller and deploy/profiles. The admission policies are their own
+# asset (ADR-0040), and the bundle Role is per policy namespace (deploy/policy-namespace), so
+# neither is in it.
 EXPECTED = {
     "Namespace": 1,
     "ServiceAccount": 1,
@@ -34,6 +38,13 @@ FORBIDDEN = {
 # notaio-<version>-crds.yaml: the six CRDs (SandboxTrapCatalogue since ADR-0033) and nothing else.
 EXPECTED_CRDS = {"CustomResourceDefinition": 6}
 CONTROLLER_NAMESPACE = "notaio-system"
+# notaio-<version>-admission.yaml: deploy/admission/gitops-only.yaml (ADR-0021, ADR-0040).
+EXPECTED_ADMISSION = {"ValidatingAdmissionPolicy": 2, "ValidatingAdmissionPolicyBinding": 2}
+GITOPS_ONLY = "sandbox-policy-gitops-only"
+STATUS_NOTAIO_ONLY = "sandbox-status-notaio-only"
+GITOPS_OPERATIONS = {"CREATE", "UPDATE", "DELETE"}
+STATUS_OPERATIONS = {"UPDATE"}
+DEFAULT_GITOPS_USER = "system:serviceaccount:flux-system:kustomize-controller"
 
 
 def fail(msg: str) -> None:
@@ -51,11 +62,14 @@ def load(path: str) -> tuple[str, list[dict], dict[str, int]]:
 
 
 def main() -> None:
-    path, crds_path, pinned = sys.argv[1], sys.argv[2], sys.argv[3]
+    if len(sys.argv) != 5:
+        fail("usage: check_release_manifest.py <manifest> <crds manifest> <pinned image> <admission manifest>")
+    path, crds_path, pinned, admission_path = sys.argv[1:5]
 
-    _, _, crd_kinds = load(crds_path)
+    _, crd_docs, crd_kinds = load(crds_path)
     if crd_kinds != EXPECTED_CRDS:
         fail(f"the CRDs manifest must hold exactly {EXPECTED_CRDS}, found {crd_kinds}")
+    check_admission(admission_path, crd_docs)
 
     text, docs, kinds = load(path)
     for kind, n in EXPECTED.items():
@@ -77,6 +91,51 @@ def main() -> None:
         fail(f"expected the image pinned to {pinned}, found {images}")
     if text.count("ghcr.io/firestoned/notaio") != 1:
         fail("the image is named more than once, or a tag reference survived")
+
+
+def matched(policy: dict, group: str) -> dict[str, set[str]]:
+    """Resource name to the operations the policy's rules match it on, for `group`."""
+    out: dict[str, set[str]] = {}
+    for rule in policy["spec"]["matchConstraints"]["resourceRules"]:
+        if group not in rule.get("apiGroups", []) or rule.get("resourceNames"):
+            continue
+        for resource in rule.get("resources", []):
+            out.setdefault(resource, set()).update(rule.get("operations", []))
+    return out
+
+
+def check_admission(path: str, crd_docs: list[dict]) -> None:
+    if not os.path.isfile(path):
+        fail(f"the admission policies are missing: no {path} (ADR-0040)")
+    text, docs, kinds = load(path)
+    if kinds != EXPECTED_ADMISSION:
+        fail(f"the admission manifest must hold exactly {EXPECTED_ADMISSION}, found {kinds}")
+    policies = {d["metadata"]["name"]: d for d in docs if d["kind"] == "ValidatingAdmissionPolicy"}
+    bindings = {d["metadata"]["name"]: d for d in docs if d["kind"] == "ValidatingAdmissionPolicyBinding"}
+    for name in (GITOPS_ONLY, STATUS_NOTAIO_ONLY):
+        if name not in policies or name not in bindings:
+            fail(f"the admission manifest must hold the policy and the binding {name}")
+        spec = bindings[name]["spec"]
+        if spec.get("policyName") != name or "Deny" not in spec.get("validationActions", []):
+            fail(f"binding {name} must bind {name} with validationActions Deny")
+    if DEFAULT_GITOPS_USER not in text:
+        fail(f"the released admission policy must admit the default identity {DEFAULT_GITOPS_USER}")
+
+    group = crd_docs[0]["spec"]["group"]
+    plurals = {c["spec"]["names"]["plural"] for c in crd_docs}
+    with_status = {
+        f'{c["spec"]["names"]["plural"]}/status'
+        for c in crd_docs
+        if any("status" in (v.get("subresources") or {}) for v in c["spec"]["versions"])
+    }
+    for name, resources, operations in (
+        (GITOPS_ONLY, plurals, GITOPS_OPERATIONS),
+        (STATUS_NOTAIO_ONLY, with_status, STATUS_OPERATIONS),
+    ):
+        got = matched(policies[name], group)
+        for resource in sorted(resources):
+            if not operations <= got.get(resource, set()):
+                fail(f"{name} does not match {sorted(operations)} of {resource}, a kind in the CRDs")
 
 
 if __name__ == "__main__":

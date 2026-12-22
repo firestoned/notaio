@@ -126,3 +126,25 @@ async fn controller_serves_health_and_metrics_and_nothing_failed_open() {
         "{metrics}"
     );
 }
+
+#[tokio::test]
+#[ignore = "needs a kind cluster: make kind-e2e-install"]
+async fn admission_policies_are_reported_installed() {
+    // ADR-0040: `make kind-deploy` installs deploy/admission/gitops-only.yaml before the
+    // controller starts, and the controller reads both policies and their bindings and reports
+    // each installed. A missing or unreadable one (the RBAC of `10-rbac.yaml` not letting it read
+    // them, for example) leaves the gauge at 0.
+    let client = client().await;
+    for policy in ["sandbox-policy-gitops-only", "sandbox-status-notaio-only"] {
+        let series = format!("notaio_admission_installed{{policy=\"{policy}\"}}");
+        wait_for(&format!("{series} to be 1"), || {
+            let client = client.clone();
+            let series = series.clone();
+            async move {
+                let (code, metrics) = controller_get(&client, "/metrics").await;
+                (code == 200 && sample(&metrics, &series) == Some(1.0)).then_some(())
+            }
+        })
+        .await;
+    }
+}

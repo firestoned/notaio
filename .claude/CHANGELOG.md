@@ -2,6 +2,74 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-21 16:00] - Admission policies ship with every release and their absence is reported; every signature is logged (ADR-0040)
+
+**Author:** Erick Bourgeois
+
+### Added
+- `docs/adr/0040-admission-policies-ship-with-every-release-and-every-publish-is-logged.md`, with
+  its site stub, index row and nav entry. Amends ADR-0009 (decision 5), ADR-0010 (decisions 4
+  and 6) and ADR-0021 (decision 3). CALM step deferred; `docs/architecture.md` records the change.
+- `crates/notaio/src/admission.rs`: reads the two admission policies and their bindings by name at
+  startup and every five minutes, judges them with a pure `assess` (present, bound to `Deny`, not
+  narrowed by a selector or match conditions, matching every resource and operation of every
+  kind), and sets `notaio_admission_installed{policy}`, with a warning while one is not installed.
+  A report: signing continues. Unit tests in `admission_tests.rs`.
+- `crates/notaio/src/signing_log.rs`: the signing record. The signer (`BundleSigner::sign`,
+  `sign_audience`, `sign_trap_catalogue`) now takes the object it signs for and logs one `info`
+  line, `bundle signed for publishing`, with kind, namespace, name, uid, version, content digest,
+  `notAfter`, key ids and `signed_sha256` (the SHA-256 of the DSSE pre-authentication encoding sent
+  to the signer), once both signatures return and before the bundle is written. Tests with a
+  captured subscriber in `signing_log_tests.rs` and `signer_tests.rs`.
+- `make admission-manifest` (renders the admission policies for the usernames in
+  `ADMISSION_GITOPS_USERS`, each checked against `[A-Za-z0-9:._@-]`), `make admission-manifest-test`,
+  `make release-assets-check` (every manifest and binary with its `.sigstore.json`) and
+  `make release-assets-check-test`; all in `release-tests` and the Build workflow.
+- `tests/manifests.rs`: the shipped admission manifest is what the startup check expects, and its
+  policies cover every kind (and every status subresource) in the CRDs.
+- e2e: `e2e_install::admission_policies_are_reported_installed`;
+  `e2e_rbac::controller_may_get_the_two_admission_policies_and_nothing_more`; `e2e_admission`
+  covers `SandboxTrapCatalogue` (a direct create refused, the GitOps identity admitted).
+
+### Changed
+- `make release-manifest` writes `notaio-<version>-admission.yaml`; `release-manifest-sign` signs
+  it; `scripts/check_release_manifest.py` requires it (both policies, both bindings with `Deny`, the
+  default identity, every CRD kind matched) and `release-manifest-test` proves a release without it,
+  or with a copy missing a kind, fails. The upload job checks out the tree and runs
+  `make release-assets-check` before uploading.
+- `make kind-deploy` installs the admission policies before the controller starts, admitting the
+  GitOps identity and the identity the suites run as; `kind-e2e-admission` no longer deletes them,
+  so every suite runs under them. `e2e_admission` edits directly as a third identity, a cluster
+  administrator by the `system:masters` group.
+- `deploy/controller/10-rbac.yaml`: `get` on `validatingadmissionpolicies` and
+  `validatingadmissionpolicybindings`, `resourceNames` the two shipped names only.
+- Every signing and reconcile failure names its object: `error_policy` logs kind, namespace and
+  name; the fail-open, name-taken, findings and Event lines carry the namespace; the OpenBao retry
+  warning names the transit key and runs inside a `sign` span naming the object. The trap
+  catalogue's own "published" line is replaced by the signing record.
+- `crates/notaio/Cargo.toml`: `sha2` (already in the graph through `sandboxpolicy-bundle`, same
+  version) for the record's digest.
+- Docs: `docs/src/guides/install.md` (three manifests, the admission asset, the gauge),
+  `docs/src/guides/observability.md` (the gauge, an alert, the signing record and how to match it
+  against OpenBao's audit log), `deploy/admission/gitops-only.yaml` header,
+  `docs/architecture.md`, the metrics reference (regenerated), `docs/air/mapping.yaml`.
+- `docs/threat-model-mapping.md`: full pass, stamp bumped to ADR-0040. The T8.2 signing-key row
+  names the record, the T8.2 silent-edit row the release asset and the check, the status row the
+  gauge; a new "Not covered yet" row says the check judges shape, not the CEL expression.
+
+### Why
+The admission policies protect what notaio reads, but did not ship with a release and notaio could
+not tell whether they were installed; the e2e suites ran without them except for their own. The
+signer's audit log could not be matched against anything, because notaio recorded nothing of what
+it signed.
+
+### Tests
+On the build host: `make fmt-check lint test manifests-check docs-reference-check bundle-deps-check
+license-check air air-check release-tests` pass. `make kind-e2e-install`, `kind-e2e-rbac`,
+`kind-e2e-admission` and `kind-e2e-traps` pass on kind (1.36, rootless podman), every suite with the
+admission policies installed by `kind-deploy`. Not run: `make docs` (no Poetry on the build host),
+and the other e2e suites.
+
 ## [2026-12-21 10:00] - A patch release is stamped from its tag, with no `Cargo.toml` bump (ADR-0009 amended)
 
 **Author:** Erick Bourgeois

@@ -461,7 +461,8 @@ impl TransitSigner {
                 // The token may have expired or been revoked early: log in again, once.
                 Err(SignError::Forbidden) if !fresh_login => fresh_login = true,
                 Err(e) if e.retryable() && attempt < MAX_ATTEMPTS => {
-                    tracing::warn!(error = %e, attempt, "OpenBao signing failed, retrying");
+                    // Inside the caller's span, which names the object (ADR-0040).
+                    tracing::warn!(error = %e, attempt, key = key.name, "OpenBao signing failed, retrying");
                     tokio::time::sleep(backoff).await;
                     backoff *= 2;
                     attempt += 1;

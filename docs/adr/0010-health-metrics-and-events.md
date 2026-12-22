@@ -3,6 +3,8 @@
 - **Status:** Accepted
 - **Date:** 2026-10-23
 - **Deciders:** Erick Bourgeois
+- **Amended:** 2026-12-21 (Decisions 4 and 6: `notaio_admission_installed{policy}`, and a named
+  `get` on the two admission policies and their bindings, ADR-0040)
 - **Related:** ROADMAP M2 ("health endpoints, Prometheus metrics, Kubernetes Events"); the
   threat model's metric "relaxations past their expiry: 0" and its relaxation dashboard;
   ADR-0004 (the signer, whose failures these report); ADR-0007 (exposure ceilings)
@@ -67,6 +69,10 @@ write that cannot reach a policy object.
      nothing is published, the policy reports `Ready=False` with reason `FailOpenRefused`, and
      this counter counts it. A non-zero value means the evaluator has a bug.
    Labels carry namespace and object names only for per-object gauges, never message text.
+   *Amended 2026-12-21 ([ADR-0040](0040-admission-policies-ship-with-every-release-and-every-publish-is-logged.md)):*
+   `notaio_admission_installed{policy}`: 1 when the admission policy and its binding are installed
+   and enforcing, 0 otherwise. **Must be 1.** Not computed from a cache: each replica reads the two
+   policies at startup and every five minutes.
 5. **Events.** notaio records `events.k8s.io/v1` Events on transitions only, never on every
    reconcile: a new bundle version (`Published`), a `Ready` reason change to a failure
    (`SigningFailed`, `FailOpenRefused`, or the evaluator's reason), a grant becoming `Expired` or
@@ -75,6 +81,10 @@ write that cannot reach a policy object.
 6. **RBAC.** The ClusterRole gains `create` and `patch` on `events.k8s.io` `events`, which is what
    the event recorder needs, and nothing else: no `update`, `delete`, `get` or `list`, and no
    core-group events. Policy objects stay read plus status.
+   *Amended 2026-12-21 ([ADR-0040](0040-admission-policies-ship-with-every-release-and-every-publish-is-logged.md)):*
+   it also gains `get` on `validatingadmissionpolicies` and `validatingadmissionpolicybindings`,
+   restricted by `resourceNames` to `sandbox-policy-gitops-only` and `sandbox-status-notaio-only`,
+   for the admission check. No `list`, `watch` or write. Policy objects still stay read plus status.
 
 ## Consequences
 

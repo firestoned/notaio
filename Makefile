@@ -20,7 +20,7 @@ RUST_LOG         ?= info
         kind-e2e-install kind-e2e-bundle kind-e2e-rbac kind-e2e-admission kind-e2e-leader kind-e2e-compose kind-e2e-schema-v4 kind-e2e-traps kind-e2e-openbao \
         kind-cert-manager kind-openbao cluster-deploy cluster-undeploy cluster-smoke openbao-e2e \
         docs docs-serve docs-clean docs-linkcheck docs-reference docs-reference-check policy-lint openbao-dev openbao-dev-check \
-        license-check bundle-deps-check conformance conformance-check cargo-auditable release-binary release-version sbom-check grype-install vexctl-install python-tools vex-evidence vex-evidence-test vex-assemble vex-review vex-review-test image-scan image-gate release-manifest release-manifest-sign release-manifest-test release-tests release-binary-assets release-binary-sign release-binary-assets-test set-version set-version-test release-version-test
+        license-check bundle-deps-check conformance conformance-check cargo-auditable release-binary release-version sbom-check grype-install vexctl-install python-tools vex-evidence vex-evidence-test vex-assemble vex-review vex-review-test image-scan image-gate release-manifest release-manifest-sign release-manifest-test release-assets-check release-assets-check-test admission-manifest admission-manifest-test release-tests release-binary-assets release-binary-sign release-binary-assets-test set-version set-version-test release-version-test
 
 help: ## Show this help
 	@echo 'Usage: make [target] [VAR=value ...]'
@@ -326,14 +326,60 @@ release-manifest: check-version ## Render RELEASE_DIR/notaio-VERSION-crds.yaml a
 	  echo "✓ $$crds"
 	@out="$(RELEASE_DIR)/notaio-$(VERSION).yaml"; \
 	  { printf '# notaio %s: the controller and the built-in profiles, image pinned by digest (ADR-0009).\n' "$(VERSION)"; \
-	    printf '# Apply after notaio-%s-crds.yaml. Not included: deploy/admission/gitops-only.yaml, which names\n' "$(VERSION)"; \
-	    printf '# your GitOps identity, and deploy/policy-namespace/, applied per policy namespace.\n'; \
+	    printf '# Apply after notaio-%s-crds.yaml, with notaio-%s-admission.yaml (the admission policies,\n' "$(VERSION)" "$(VERSION)"; \
+	    printf '# ADR-0040). Not included: deploy/policy-namespace/, applied per policy namespace.\n'; \
 	    printf '# Needs OpenBao and ConfigMap openbao-ca in notaio-system before the controller starts (ADR-0004).\n'; \
 	    for f in deploy/controller/*.yaml deploy/profiles/*.yaml; do \
 	      printf -- '---\n# Source: %s\n' "$$f"; cat "$$f"; \
 	    done; \
 	  } | sed -E 's#(image: )$(RELEASE_IMAGE):[^[:space:]]+#\1$(RELEASE_IMAGE)@$(IMAGE_DIGEST)#' > "$$out"; \
 	  echo "✓ $$out ($(RELEASE_IMAGE)@$(IMAGE_DIGEST))"
+	@# The admission policies ship with every release, signed like the rest (ADR-0040). They admit
+	@# the default GitOps identity; the header says how to name another.
+	@adm="$(RELEASE_DIR)/notaio-$(VERSION)-admission.yaml"; \
+	  { printf '# notaio %s: the admission policies. Apply after notaio-%s-crds.yaml (ADR-0021, ADR-0040).\n' "$(VERSION)" "$(VERSION)"; \
+	    printf '# sandbox-policy-gitops-only admits changes to the policy kinds from %s only.\n' "$(ADMISSION_DEFAULT_USER)"; \
+	    printf '# For another GitOps identity, replace that username in its expression, or render this file\n'; \
+	    printf '# from the source tree: make admission-manifest ADMISSION_GITOPS_USERS="<username> ...".\n'; \
+	    printf '# The controller reports whether both are installed: notaio_admission_installed{policy}.\n'; \
+	    printf -- '---\n# Source: %s\n' "$(ADMISSION_MANIFEST)"; cat "$(ADMISSION_MANIFEST)"; \
+	  } > "$$adm"; \
+	  echo "✓ $$adm"
+
+# The admission policies (deploy/admission/gitops-only.yaml, ADR-0021 and ADR-0040). The manifest
+# admits one GitOps identity, ADMISSION_DEFAULT_USER; admission-manifest prints it admitting the
+# space-separated usernames in ADMISSION_GITOPS_USERS instead. Read from the environment, never by
+# make's expansion, like VERSION.
+ADMISSION_MANIFEST     = deploy/admission/gitops-only.yaml
+ADMISSION_DEFAULT_USER = system:serviceaccount:flux-system:kustomize-controller
+ADMISSION_GITOPS_USERS ?= $(ADMISSION_DEFAULT_USER)
+export ADMISSION_GITOPS_USERS
+
+admission-manifest: ## Print the admission policies admitting ADMISSION_GITOPS_USERS (space separated usernames) instead of the Flux default
+	@set -f; users=""; \
+	  for u in $$ADMISSION_GITOPS_USERS; do \
+	    printf '%s' "$$u" | grep -Eq '^[A-Za-z0-9:._@-]+$$' || { echo "admission-manifest: not a username: '$$u'" >&2; exit 1; }; \
+	    users="$$users$${users:+, }'$$u'"; \
+	  done; \
+	  test -n "$$users" || { echo "admission-manifest: ADMISSION_GITOPS_USERS is empty" >&2; exit 1; }; \
+	  grep -q "\['$(ADMISSION_DEFAULT_USER)'\]" "$(ADMISSION_MANIFEST)" || \
+	    { echo "admission-manifest: $(ADMISSION_MANIFEST) no longer names $(ADMISSION_DEFAULT_USER) as its one identity" >&2; exit 1; }; \
+	  sed "s#\['$(ADMISSION_DEFAULT_USER)'\]#[$$users]#" "$(ADMISSION_MANIFEST)"
+
+admission-manifest-test: ## Prove admission-manifest renders the default unchanged, a list of identities, and refuses what is not a username
+	@tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	  $(MAKE) --no-print-directory -s -f $(SELF) admission-manifest > "$$tmp/default.yaml" || exit 1; \
+	  cmp -s "$$tmp/default.yaml" "$(ADMISSION_MANIFEST)" || { echo "admission-manifest-test: the default render differs from $(ADMISSION_MANIFEST)"; exit 1; }; \
+	  ADMISSION_GITOPS_USERS="system:serviceaccount:argocd:argocd-application-controller kind-admin" \
+	    $(MAKE) --no-print-directory -s -f $(SELF) admission-manifest > "$$tmp/two.yaml" || exit 1; \
+	  grep -Fq "request.userInfo.username in ['system:serviceaccount:argocd:argocd-application-controller', 'kind-admin']" "$$tmp/two.yaml" || \
+	    { echo "admission-manifest-test: two identities not rendered"; exit 1; }; \
+	  if grep -Fq "$(ADMISSION_DEFAULT_USER)" "$$tmp/two.yaml"; then echo "admission-manifest-test: the default identity survived"; exit 1; fi; \
+	  for bad in "x'y" 'a]b' 'a;id' '*' ''; do \
+	    if ADMISSION_GITOPS_USERS="$$bad" $(MAKE) --no-print-directory -s -f $(SELF) admission-manifest >/dev/null 2>&1; then \
+	      echo "admission-manifest-test: accepted '$$bad'"; exit 1; fi; \
+	  done; \
+	  echo "admission-manifest-test: ok"
 
 # The workspace version in VERSION_FILE, as set-version writes it.
 workspace-version = $$(awk -F'"' '/^\[workspace\.package\]/ { p = 1; next } /^\[/ { p = 0 } p && /^version *=/ { print $$2; exit }' $(VERSION_FILE))
@@ -369,17 +415,51 @@ set-version: check-version ## Set [workspace.package] version in VERSION_FILE to
 # Everything the Build workflow tests about the release path that needs no cluster, image or
 # registry. Run it after a change to deploy/, a CRD type or the release targets: `make test` does
 # not cover these, and a failure here stops a release build before it publishes anything.
-release-tests: release-manifest-test release-binary-assets-test check-version-test set-version-test release-version-test ## Every offline test of the release path, as the Build workflow runs them
+release-tests: release-manifest-test release-assets-check-test admission-manifest-test release-binary-assets-test check-version-test set-version-test release-version-test ## Every offline test of the release path, as the Build workflow runs them
 
-release-manifest-test: python-tools ## Prove release-manifest pins the image by digest, once, and keeps every kind
+release-manifest-test: python-tools ## Prove release-manifest pins the image by digest, once, keeps every kind, and ships admission policies that match every CRD
 	@tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
 	  digest=sha256:$$(printf 'release-manifest-test' | shasum -a 256 | cut -d' ' -f1); \
 	  $(MAKE) --no-print-directory -s release-manifest VERSION=0.0.0-test \
 	    IMAGE_DIGEST=$$digest RELEASE_DIR="$$tmp" >/dev/null && \
-	  out="$$tmp/notaio-0.0.0-test.yaml" && \
-	  $(PYTHON) scripts/check_release_manifest.py "$$out" "$$tmp/notaio-0.0.0-test-crds.yaml" \
-	    "ghcr.io/$(ORG)/$(BINARY)@$$digest" && \
+	  out="$$tmp/notaio-0.0.0-test.yaml" && crds="$$tmp/notaio-0.0.0-test-crds.yaml" && \
+	  adm="$$tmp/notaio-0.0.0-test-admission.yaml" && pinned="ghcr.io/$(ORG)/$(BINARY)@$$digest" && \
+	  $(PYTHON) scripts/check_release_manifest.py "$$out" "$$crds" "$$pinned" "$$adm" || exit 1; \
+	  grep -v "sandboxtrapcatalogues" "$$adm" > "$$tmp/stale-admission.yaml"; \
+	  if $(PYTHON) scripts/check_release_manifest.py "$$out" "$$crds" "$$pinned" "$$tmp/stale-admission.yaml" 2>/dev/null; then \
+	    echo "release-manifest-test: admission policies missing a CRD kind were accepted"; exit 1; fi; \
+	  if $(PYTHON) scripts/check_release_manifest.py "$$out" "$$crds" "$$pinned" "$$tmp/no-such-admission.yaml" 2>/dev/null; then \
+	    echo "release-manifest-test: a release without its admission policies was accepted"; exit 1; fi; \
 	  echo "release-manifest-test: ok"
+
+# Every asset a release must carry, each with its keyless signature bundle. The upload job runs this
+# over what it is about to publish, so a release missing one, the admission policies included, fails
+# before anything is uploaded (ADR-0040).
+RELEASE_MANIFESTS = notaio-$(VERSION)-crds.yaml notaio-$(VERSION).yaml notaio-$(VERSION)-admission.yaml
+
+release-assets-check: check-version ## Fail unless RELEASE_DIR holds the three manifests and each binary of RELEASE_ARCHES, each with its .sigstore.json
+	@missing=0; \
+	  for f in $(RELEASE_MANIFESTS) $(patsubst %,notaio-linux-%,$(RELEASE_ARCHES)); do \
+	    for g in "$$f" "$$f.sigstore.json"; do \
+	      test -s "$(RELEASE_DIR)/$$g" || { echo "release-assets-check: $(RELEASE_DIR)/$$g is missing or empty"; missing=1; }; \
+	    done; \
+	  done; \
+	  test "$$missing" = 0 && echo "release-assets-check: every asset and signature present"
+
+release-assets-check-test: ## Prove release-assets-check accepts a complete release and refuses one without the admission policies or a signature
+	@tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	  for f in notaio-0.0.0-test-crds.yaml notaio-0.0.0-test.yaml notaio-0.0.0-test-admission.yaml $(patsubst %,notaio-linux-%,$(RELEASE_ARCHES)); do \
+	    printf 'x' > "$$tmp/$$f"; printf 'x' > "$$tmp/$$f.sigstore.json"; \
+	  done; \
+	  $(MAKE) --no-print-directory -s -f $(SELF) release-assets-check VERSION=0.0.0-test RELEASE_DIR="$$tmp" >/dev/null || \
+	    { echo "release-assets-check-test: a complete release was refused"; exit 1; }; \
+	  for gone in notaio-0.0.0-test-admission.yaml notaio-0.0.0-test-admission.yaml.sigstore.json; do \
+	    mv "$$tmp/$$gone" "$$tmp/$$gone.away"; \
+	    if $(MAKE) --no-print-directory -s -f $(SELF) release-assets-check VERSION=0.0.0-test RELEASE_DIR="$$tmp" >/dev/null 2>&1; then \
+	      echo "release-assets-check-test: a release without $$gone was accepted"; exit 1; fi; \
+	    mv "$$tmp/$$gone.away" "$$tmp/$$gone"; \
+	  done; \
+	  echo "release-assets-check-test: ok"
 
 set-version-test: ## Prove set-version changes the workspace version, and only it, and a release build's --locked still holds after the lock is matched
 	@tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
@@ -548,6 +628,14 @@ kind-deploy: kind-load kind-openbao ## Install CRDs, profiles and the controller
 	@echo "Applying CRDs..."
 	@$(KIND_KUBECTL) apply -f deploy/crds/
 	@$(KIND_KUBECTL) wait --for=condition=Established --timeout=60s -f deploy/crds/
+	@# Every suite runs under the admission policies (ADR-0040), installed before the controller
+	@# starts so its check finds them. They admit the GitOps identity and the identity the suites
+	@# run as, which sets up their fixtures; e2e_admission edits as a third identity, refused.
+	@me=$$($(KIND_KUBECTL) auth whoami -o jsonpath='{.status.userInfo.username}'); \
+	  test -n "$$me" || { echo "ERROR: could not tell which user the suites run as (kubectl auth whoami)"; exit 1; }; \
+	  echo "Applying the admission policies, admitting $(ADMISSION_DEFAULT_USER) and $$me..."; \
+	  ADMISSION_GITOPS_USERS="$(ADMISSION_DEFAULT_USER) $$me" $(MAKE) --no-print-directory -s -f $(SELF) admission-manifest \
+	    | $(KIND_KUBECTL) apply -f -
 	@$(KIND_KUBECTL) apply -f deploy/controller/00-namespace.yaml
 	@$(KIND_KUBECTL) create namespace $(E2E_POLICY_NAMESPACE) --dry-run=client -o yaml | $(KIND_KUBECTL) apply -f -
 	@# The deployment signs with OpenBao (ADR-0004) and trusts only its CA, which
@@ -583,7 +671,8 @@ kind-deploy: kind-load kind-openbao ## Install CRDs, profiles and the controller
 #   kind-e2e-rbac       the controller's ServiceAccount can read and write status,
 #                       and cannot create, edit or delete policy objects
 #   kind-e2e-admission  deploy/admission/gitops-only.yaml refuses direct edits
-#                       and still lets the controller write status
+#                       and still lets the controller write status. kind-deploy
+#                       installs it for every suite (ADR-0040)
 #   kind-e2e-leader     two replicas, one leader by Lease; the other takes over
 #                       when the leader's pod goes, and publishes
 #   kind-e2e-openbao    bundles signed by the OpenBao transit key verify against
@@ -679,15 +768,8 @@ kind-e2e-traps: kind-deploy ## e2e: SandboxTrapCatalogue published as a Secret, 
 	 exit $$rc
 
 kind-e2e-admission: kind-deploy ## e2e: GitOps-only admission policy refuses direct edits
-	@$(KIND_KUBECTL) apply -f deploy/admission/gitops-only.yaml
-	@# Always remove the policy again, pass or fail: it denies every direct edit,
-	@# so leaving it behind would break any suite run after this one.
-	@$(E2E_ENV) \
-	 cargo test -p notaio --test e2e_admission -- --ignored --nocapture --test-threads=1; \
-	 rc=$$?; \
-	 $(KIND_KUBECTL) delete --ignore-not-found -f deploy/admission/gitops-only.yaml; \
-	 exit $$rc
-	@echo "✓ e2e_admission passed"
+	@# kind-deploy has installed the policies, and they stay for every suite after this one.
+	$(call run-e2e-suite,e2e_admission)
 
 # ----- the OpenBao signer (ADR-0004) -------------------------------------------
 #
@@ -753,9 +835,9 @@ cluster-deploy: ## Deploy notaio from deploy/ to CLUSTER_KUBECONFIG with NOTAIO_
 	@$(CLUSTER_KUBECTL) apply -f deploy/profiles/ >/dev/null
 	@echo "✓ notaio deployed ($(NOTAIO_IMAGE))"
 
-release-manifest-sign: check-version ## Cosign-sign (keyless) both release manifests in RELEASE_DIR, a .sigstore.json bundle each (CI)
+release-manifest-sign: check-version ## Cosign-sign (keyless) the three release manifests in RELEASE_DIR, the admission policies included, a .sigstore.json bundle each (CI)
 	@test -n "$(VERSION)" || { echo "set VERSION"; exit 1; }
-	@for f in "$(RELEASE_DIR)/notaio-$(VERSION)-crds.yaml" "$(RELEASE_DIR)/notaio-$(VERSION).yaml"; do \
+	@for f in $(patsubst %,"$(RELEASE_DIR)/%",$(RELEASE_MANIFESTS)); do \
 	  cosign sign-blob --yes --bundle "$$f.sigstore.json" "$$f" || exit 1; \
 	done
 

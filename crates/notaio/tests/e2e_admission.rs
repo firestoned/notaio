@@ -4,9 +4,11 @@
 //! reconciler through, and admits status writes from the controller and from no one else
 //! (ADR-0021).
 //!
-//! Run with `make kind-e2e-admission`, which applies the admission policy first and always removes
-//! it afterwards. Threat model T8.2 and scenario S6: a policy changes only through a reviewed
-//! change. The manifest's own header said "Not yet tested on a cluster"; this is that test.
+//! Run with `make kind-e2e-admission`. `make kind-deploy` installs the admission policies for every
+//! suite (ADR-0040), rendered by `make admission-manifest` to admit the GitOps identity and the
+//! identity the suites run as, so the other suites can still set up their fixtures. A direct edit
+//! here comes from a third identity, a cluster administrator by group that is on neither list.
+//! Threat model T8.2 and scenario S6: a policy changes only through a reviewed change.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -15,13 +17,20 @@ mod common;
 use k8s_openapi::api::rbac::v1::{ClusterRole, ClusterRoleBinding};
 use kube::api::{DeleteParams, Patch, PatchParams, PostParams};
 use kube::{Api, Client, Config};
-use sandboxpolicy_api::{ExposureCeiling, SandboxAudience, SandboxPolicy, SandboxProfile};
+use sandboxpolicy_api::{
+    ExposureCeiling, SandboxAudience, SandboxPolicy, SandboxProfile, SandboxTrapCatalogue,
+};
 use serde_json::json;
 
 use common::*;
 
 /// The only identity `gitops-only.yaml` admits.
 const GITOPS_USER: &str = "system:serviceaccount:flux-system:kustomize-controller";
+
+/// A cluster administrator the admission policies do not name: every RBAC permission through the
+/// `system:masters` group, so a refusal can only be admission's.
+const DIRECT_USER: &str = "notaio-e2e-cluster-admin";
+const CLUSTER_ADMINS: &str = "system:masters";
 
 /// RBAC so the impersonated GitOps identity may write policy objects at all. Admission runs after
 /// authorization, so without this every request would be a 403 from RBAC, proving nothing.
@@ -40,6 +49,26 @@ async fn as_gitops() -> Client {
     let mut config = Config::infer().await.expect("kubeconfig");
     config.auth_info.impersonate = Some(GITOPS_USER.to_string());
     Client::try_from(config).expect("impersonating client")
+}
+
+/// A cluster administrator that is neither the GitOps identity nor the one the suites run as.
+async fn as_direct_admin() -> Client {
+    let mut config = Config::infer().await.expect("kubeconfig");
+    config.auth_info.impersonate = Some(DIRECT_USER.to_string());
+    config.auth_info.impersonate_groups = Some(vec![CLUSTER_ADMINS.to_string()]);
+    Client::try_from(config).expect("impersonating client")
+}
+
+/// A trap catalogue in `ns`. In the policy namespace, never the controller's, so notaio does not
+/// read it whatever happens to it.
+fn trap_catalogue(name: &str, ns: &str) -> SandboxTrapCatalogue {
+    serde_json::from_value(json!({
+        "apiVersion": "sandbox.firestoned.io/v1alpha2",
+        "kind": "SandboxTrapCatalogue",
+        "metadata": { "name": name, "namespace": ns },
+        "spec": { "ports": [47311] }
+    }))
+    .expect("fixture is a SandboxTrapCatalogue")
 }
 
 fn policy(name: &str, ns: &str) -> SandboxPolicy {
@@ -101,7 +130,7 @@ async fn wait_status_enforcing(admin: &Client) {
 #[tokio::test]
 #[ignore = "needs a kind cluster: make kind-e2e-admission"]
 async fn status_writes_are_denied_even_for_cluster_admin() {
-    let admin = client().await;
+    let admin = as_direct_admin().await;
     wait_status_enforcing(&admin).await;
 
     // A real write, not a dry run: refused, and nothing changed. cluster-admin has every RBAC
@@ -131,7 +160,7 @@ async fn status_writes_are_denied_even_for_cluster_admin() {
 #[tokio::test]
 #[ignore = "needs a kind cluster: make kind-e2e-admission"]
 async fn direct_edits_are_denied_even_for_cluster_admin() {
-    let admin = client().await;
+    let admin = as_direct_admin().await;
     let ns = policy_namespace();
     wait_enforcing(&admin, &ns).await;
 
@@ -174,6 +203,18 @@ async fn direct_edits_are_denied_even_for_cluster_admin() {
         .await
         .expect_err("cluster-admin created a SandboxAudience directly");
     assert!(err.to_string().contains(DENIAL), "unexpected denial: {err}");
+
+    // Trap catalogues too (ADR-0033): a catalogue nobody reviewed decides what a sandbox treats as
+    // a tripwire.
+    let catalogues: Api<SandboxTrapCatalogue> = Api::namespaced(admin.clone(), &ns);
+    let err = catalogues
+        .create(
+            &PostParams::default(),
+            &trap_catalogue(&unique_name("direct"), &ns),
+        )
+        .await
+        .expect_err("cluster-admin created a SandboxTrapCatalogue directly");
+    assert!(err.to_string().contains(DENIAL), "unexpected denial: {err}");
 }
 
 #[tokio::test]
@@ -188,7 +229,7 @@ async fn gitops_reconciler_is_admitted_and_controller_still_writes_status() {
         "metadata": { "name": GITOPS_RBAC },
         "rules": [{
             "apiGroups": ["sandbox.firestoned.io"],
-            "resources": ["sandboxprofiles", "sandboxpolicies", "knobgrants", "exposureceilings", "sandboxaudiences"],
+            "resources": ["sandboxprofiles", "sandboxpolicies", "knobgrants", "exposureceilings", "sandboxaudiences", "sandboxtrapcatalogues"],
             "verbs": ["get", "list", "watch", "create", "update", "patch", "delete"]
         }]
     }))
@@ -212,8 +253,9 @@ async fn gitops_reconciler_is_admitted_and_controller_still_writes_status() {
         .expect("create ClusterRoleBinding");
 
     // Only meaningful while both rules are enforcing, or "admitted" would prove nothing.
-    wait_enforcing(&admin, &ns).await;
-    wait_status_enforcing(&admin).await;
+    let direct = as_direct_admin().await;
+    wait_enforcing(&direct, &ns).await;
+    wait_status_enforcing(&direct).await;
 
     let name = unique_name("gitops");
     let gitops_client = as_gitops().await;
@@ -264,7 +306,8 @@ async fn gitops_reconciler_is_admitted_and_controller_still_writes_status() {
 
     // Another identity is refused the same status write, even with every RBAC permission: a
     // forged version would make notaio publish below what consumers hold (ADR-0021).
-    let err = policies
+    let direct_policies: Api<SandboxPolicy> = Api::namespaced(direct.clone(), &ns);
+    let err = direct_policies
         .patch_status(
             &name,
             &PatchParams::default(),
@@ -278,7 +321,7 @@ async fn gitops_reconciler_is_admitted_and_controller_still_writes_status() {
     );
 
     // Deleting is an edit too: refused for the admin, allowed for GitOps.
-    let err = policies
+    let err = direct_policies
         .delete(&name, &DeleteParams::default())
         .await
         .expect_err("cluster-admin deleted a SandboxPolicy directly");
@@ -291,6 +334,28 @@ async fn gitops_reconciler_is_admitted_and_controller_still_writes_status() {
         .delete(&name, &DeleteParams::default())
         .await
         .expect("GitOps identity deletes its ExposureCeiling");
+
+    // The GitOps identity may deliver a trap catalogue, as it delivers the other kinds.
+    let gitops_catalogues: Api<SandboxTrapCatalogue> = Api::namespaced(as_gitops().await, &ns);
+    wait_for(
+        "the GitOps identity to create a SandboxTrapCatalogue",
+        || {
+            let gitops_catalogues = gitops_catalogues.clone();
+            let c = trap_catalogue(&name, &ns);
+            async move {
+                gitops_catalogues
+                    .create(&PostParams::default(), &c)
+                    .await
+                    .ok()
+                    .map(|_| ())
+            }
+        },
+    )
+    .await;
+    gitops_catalogues
+        .delete(&name, &DeleteParams::default())
+        .await
+        .expect("GitOps identity deletes its SandboxTrapCatalogue");
 
     bindings
         .delete(GITOPS_RBAC, &DeleteParams::default())

@@ -101,6 +101,35 @@ fn both_keys() -> TrustedKeys {
     k
 }
 
+fn subject() -> Subject<'static> {
+    Subject {
+        kind: "SandboxPolicy",
+        namespace: "team-a",
+        name: "p",
+        uid: "uid-1",
+    }
+}
+
+/// Held by every test that signs. A tracing callsite caches whether anyone listens: with one
+/// scoped subscriber and no global one, a callsite first hit on another thread is cached as
+/// uninteresting, and the record test would see nothing. Signing one test at a time, the record
+/// test can reset that cache before it signs.
+static SIGNING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// A writer that keeps what the subscriber writes, for the test to read back.
+#[derive(Clone, Default)]
+struct Captured(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Captured {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 /// What a consumer does when it sets nothing: both halves required (ADR-0030, release N+1).
 fn default_opts() -> VerifyOptions {
     VerifyOptions::at(now())
@@ -108,14 +137,18 @@ fn default_opts() -> VerifyOptions {
 
 #[tokio::test]
 async fn the_development_signer_signs_both_halves() {
+    let _signing = SIGNING.lock().await;
     let s = BundleSigner::Development {
         ed25519: ed(),
         ml_dsa: Box::new(ml()),
     };
-    let env = s.sign(&policy_payload()).await.unwrap();
+    let env = s.sign(&subject(), &policy_payload()).await.unwrap();
     assert_eq!(env.signatures.len(), 2);
     verify_bundle(&env, &both_keys(), &default_opts()).unwrap();
-    let env = s.sign_audience(&audience_payload()).await.unwrap();
+    let env = s
+        .sign_audience(&subject(), &audience_payload())
+        .await
+        .unwrap();
     assert_eq!(env.signatures.len(), 2);
     verify_audience_bundle(&env, &both_keys(), &default_opts()).unwrap();
 }
@@ -124,11 +157,12 @@ async fn the_development_signer_signs_both_halves() {
 /// bundle, so neither signature is decoration.
 #[tokio::test]
 async fn a_consumer_missing_either_development_key_refuses_the_bundle() {
+    let _signing = SIGNING.lock().await;
     let s = BundleSigner::Development {
         ed25519: ed(),
         ml_dsa: Box::new(ml()),
     };
-    let env = s.sign(&policy_payload()).await.unwrap();
+    let env = s.sign(&subject(), &policy_payload()).await.unwrap();
     let mut ed_only = TrustedKeys::new();
     ed_only.insert("dev", ed().verifying_key_bytes()).unwrap();
     let mut ml_only = TrustedKeys::new();
@@ -153,4 +187,51 @@ fn the_description_names_both_keys() {
     assert!(d.contains("\"dev\""), "{d}");
     assert!(d.contains("hybrid with"), "{d}");
     assert!(d.contains("\"dev-mldsa\""), "{d}");
+}
+
+/// The publish step's record (ADR-0040): signing a bundle logs one line naming the object, the
+/// version, the content digest and the SHA-256 of exactly the bytes the signer signed.
+#[tokio::test]
+async fn signing_logs_one_record_with_the_digest_of_the_signed_bytes() {
+    let _signing = SIGNING.lock().await;
+    let out = Captured::default();
+    let writer = out.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .json()
+        .with_writer(move || writer.clone())
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    // Another test may have hit the record's callsite first, with no subscriber, and cached it as
+    // uninteresting: ask again now that this one is set (see `SIGNING`).
+    tracing::callsite::rebuild_interest_cache();
+    let s = BundleSigner::Development {
+        ed25519: ed(),
+        ml_dsa: Box::new(ml()),
+    };
+    let payload = policy_payload();
+    let env = s.sign(&subject(), &payload).await.unwrap();
+
+    let text = String::from_utf8(out.0.lock().unwrap().clone()).unwrap();
+    let lines: Vec<serde_json::Value> = text
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let records: Vec<_> = lines
+        .iter()
+        .filter(|l| l["fields"]["message"] == signing_log::SIGNED)
+        .collect();
+    assert_eq!(records.len(), 1, "{text}");
+    let f = &records[0]["fields"];
+    assert_eq!(f["kind"], "SandboxPolicy");
+    assert_eq!(f["namespace"], "team-a");
+    assert_eq!(f["name"], "p");
+    assert_eq!(f["uid"], "uid-1");
+    assert_eq!(f["version"], payload.meta.version);
+    assert_eq!(f["content_digest"], payload.content_digest.as_str());
+    assert_eq!(f["not_after"], payload.meta.not_after.to_string());
+    assert_eq!(f["key_ids"], "dev,dev-mldsa");
+    let pae = signing_input(&payload).unwrap().message;
+    assert_eq!(f["signed_sha256"], signing_log::sha256(&pae));
+    // The bytes recorded are the bytes the signatures cover: the envelope verifies.
+    verify_bundle(&env, &both_keys(), &default_opts()).unwrap();
 }
