@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The production signer (ADR-0004): signatures from a non-exportable ed25519 key in OpenBao
 //! transit. notaio never holds the key: it logs in with its ServiceAccount (Kubernetes auth,
-//! projected token, audience `openbao`) and asks for one signature at a time.
+//! projected token, audience `openbao`) and asks for one signature at a time. It also reads the
+//! keys' public halves, to check that a published envelope is its own (ADR-0038).
 //!
 //! The signer is chosen from the environment by [`choose_signer`]:
 //!
@@ -19,6 +20,7 @@
 //! Setting both the OpenBao address and the development key is refused.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -30,6 +32,7 @@ use hyper_util::client::legacy::{connect::HttpConnector, Client};
 use hyper_util::rt::TokioExecutor;
 use rustls_pki_types::pem::PemObject as _;
 use rustls_pki_types::CertificateDer;
+use sandboxpolicy_bundle::{SignatureAlgorithm, TrustedKeys};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::Mutex;
@@ -73,6 +76,15 @@ const FIRST_BACKOFF: Duration = Duration::from_millis(500);
 const MAX_RESPONSE_BYTES: usize = 64 * 1024;
 /// Bound on one request and its response body, so a hung OpenBao cannot stall a reconcile.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long the public keys read from OpenBao are used before they are read again (ADR-0038,
+/// decision 5). A key rotated in the meantime is trusted at the next read.
+const PUBLIC_KEYS_TTL: Duration = Duration::from_secs(300);
+/// The most a key read may answer with: one public key per version, an ML-DSA-65 one being about
+/// 2.6 KiB in base64, so a key with many versions still fits.
+const MAX_KEYS_RESPONSE_BYTES: usize = 1024 * 1024;
+/// The transit key types notaio's two keys must have (ADR-0004, ADR-0030).
+pub const ED25519_KEY_TYPE: &str = "ed25519";
+pub const ML_DSA_65_KEY_TYPE: &str = "mldsa-65";
 /// Log in again once this share of the token's lease has passed (four fifths).
 const REFRESH_NUMERATOR: u64 = 4;
 const REFRESH_DENOMINATOR: u64 = 5;
@@ -327,6 +339,55 @@ pub fn parse_login(body: &[u8]) -> Result<(String, u64), SignError> {
     }
 }
 
+/// Every version's public key of the transit key `key`, from a `transit/keys/<key>` read, as key
+/// ids `<key>:v<N>` (ADR-0004, decision 3) and raw bytes. The read returns public keys only.
+///
+/// # Errors
+/// `SignError::Response` for a body that is not a key read, a key whose type is not
+/// `expected_type`, a version that is not a number, or a public key that is not base64.
+pub fn parse_public_keys(
+    key: &str,
+    expected_type: &str,
+    body: &[u8],
+) -> Result<Vec<(String, Vec<u8>)>, SignError> {
+    #[derive(Deserialize)]
+    struct Read {
+        data: ReadData,
+    }
+    #[derive(Deserialize)]
+    struct ReadData {
+        #[serde(rename = "type")]
+        type_: String,
+        keys: std::collections::BTreeMap<String, KeyVersion>,
+    }
+    #[derive(Deserialize)]
+    struct KeyVersion {
+        public_key: Option<String>,
+    }
+    let bad = |why: String| SignError::Response(format!("transit key {key}: {why}"));
+    let read: Read = serde_json::from_slice(body).map_err(|e| bad(e.to_string()))?;
+    if read.data.type_ != expected_type {
+        return Err(bad(format!(
+            "type {:?}, not {expected_type:?}",
+            read.data.type_
+        )));
+    }
+    let mut out = Vec::with_capacity(read.data.keys.len());
+    for (version, v) in read.data.keys {
+        let n: u32 = version
+            .parse()
+            .map_err(|_| bad(format!("version {version:?} is not a number")))?;
+        let Some(b64) = v.public_key else {
+            return Err(bad(format!("version {n} has no public key")));
+        };
+        let raw = STANDARD
+            .decode(b64.trim())
+            .map_err(|_| bad(format!("version {n}'s public key is not base64")))?;
+        out.push((format!("{key}:v{n}"), raw));
+    }
+    Ok(out)
+}
+
 /// One transit key to sign with: its name, pinned version, signature length and the variable that
 /// pins it, for the error.
 struct KeyToSign<'a> {
@@ -335,6 +396,9 @@ struct KeyToSign<'a> {
     signature_len: usize,
     version_env: &'static str,
 }
+
+/// The public keys read from OpenBao and when they were read.
+type CachedKeys = (Arc<TrustedKeys>, Instant);
 
 struct Token {
     value: String,
@@ -348,6 +412,9 @@ pub struct TransitSigner {
     roots: rustls::RootCertStore,
     http: Client<HttpsConnector<HttpConnector>, Full<Bytes>>,
     token: Mutex<Option<Token>>,
+    /// Both keys' public halves and when they were read (ADR-0038, decision 5). Boxed, so the
+    /// signer stays small beside the development one.
+    public_keys: Box<Mutex<Option<CachedKeys>>>,
 }
 
 impl TransitSigner {
@@ -383,6 +450,7 @@ impl TransitSigner {
             roots,
             http: Client::builder(TokioExecutor::new()).build(https),
             token: Mutex::new(None),
+            public_keys: Box::new(Mutex::new(None)),
         })
     }
 
@@ -445,6 +513,75 @@ impl TransitSigner {
     /// The ML-DSA-65 transit key.
     pub fn ml_dsa_key(&self) -> &TransitKey {
         &self.cfg.ml_dsa
+    }
+
+    /// Every version's public key of both transit keys, Ed25519 and ML-DSA-65, as a verifier
+    /// trusts them, so the controller can tell an envelope it signed (ADR-0038, decision 5). Read
+    /// with `read` on `transit/keys/<key>`, which returns public keys only, and kept for
+    /// five minutes.
+    ///
+    /// # Errors
+    /// The `SignError` of the read, `SignError::Forbidden` when the OpenBao policy does not allow
+    /// it, or `SignError::Response` for a key that is not the expected type or encoding.
+    pub async fn trusted_keys(&self) -> Result<Arc<TrustedKeys>, SignError> {
+        let mut cached = self.public_keys.lock().await;
+        if let Some((keys, _)) = cached
+            .as_ref()
+            .filter(|(_, read_at)| read_at.elapsed() < PUBLIC_KEYS_TTL)
+        {
+            return Ok(keys.clone());
+        }
+        let mut keys = TrustedKeys::new();
+        let halves = [
+            (&self.cfg.key, ED25519_KEY_TYPE, SignatureAlgorithm::Ed25519),
+            (
+                &self.cfg.ml_dsa.name,
+                ML_DSA_65_KEY_TYPE,
+                SignatureAlgorithm::MlDsa65,
+            ),
+        ];
+        for (name, key_type, algorithm) in halves {
+            for (key_id, raw) in self.read_public_keys(name, key_type).await? {
+                keys.insert_key(&key_id, algorithm, &raw)
+                    .map_err(|e| SignError::Response(format!("transit key {name}: {e}")))?;
+            }
+        }
+        let keys = Arc::new(keys);
+        *cached = Some((keys.clone(), Instant::now()));
+        Ok(keys)
+    }
+
+    /// One key's public keys, logging in again once if the token is refused.
+    async fn read_public_keys(
+        &self,
+        name: &str,
+        key_type: &str,
+    ) -> Result<Vec<(String, Vec<u8>)>, SignError> {
+        let path = format!("transit/keys/{name}");
+        let mut fresh_login = false;
+        loop {
+            let token = self.token(fresh_login).await?;
+            let (status, bytes) = self
+                .request(
+                    Method::GET,
+                    &path,
+                    Some(&token),
+                    None,
+                    MAX_KEYS_RESPONSE_BYTES,
+                )
+                .await?;
+            if status == StatusCode::FORBIDDEN && !fresh_login {
+                fresh_login = true;
+                continue;
+            }
+            if status == StatusCode::FORBIDDEN {
+                return Err(SignError::Forbidden);
+            }
+            if !status.is_success() {
+                return Err(status_error(status, &bytes));
+            }
+            return parse_public_keys(name, key_type, &bytes);
+        }
     }
 
     async fn sign_with(
@@ -543,14 +680,32 @@ impl TransitSigner {
         token: Option<&str>,
         body: &Value,
     ) -> Result<(StatusCode, Bytes), SignError> {
+        self.request(Method::POST, path, token, Some(body), MAX_RESPONSE_BYTES)
+            .await
+    }
+
+    /// One request to OpenBao, with `body` as JSON if any, its answer bounded to `limit` bytes.
+    async fn request(
+        &self,
+        method: Method,
+        path: &str,
+        token: Option<&str>,
+        body: Option<&Value>,
+        limit: usize,
+    ) -> Result<(StatusCode, Bytes), SignError> {
         let mut req = Request::builder()
-            .method(Method::POST)
-            .uri(format!("{}/v1/{path}", self.cfg.addr))
-            .header(http::header::CONTENT_TYPE, "application/json");
+            .method(method)
+            .uri(format!("{}/v1/{path}", self.cfg.addr));
+        if body.is_some() {
+            req = req.header(http::header::CONTENT_TYPE, "application/json");
+        }
         if let Some(t) = token {
             req = req.header("X-Vault-Token", t);
         }
-        let payload = serde_json::to_vec(body).map_err(|e| SignError::Response(e.to_string()))?;
+        let payload = match body {
+            Some(b) => serde_json::to_vec(b).map_err(|e| SignError::Response(e.to_string()))?,
+            None => Vec::new(),
+        };
         let req = req
             .body(Full::new(Bytes::from(payload)))
             .map_err(|e| SignError::Config(e.to_string()))?;
@@ -564,7 +719,7 @@ impl TransitSigner {
                 .await
                 .map_err(|e| SignError::Transport(e.to_string()))?;
             let status = resp.status();
-            let bytes = Limited::new(resp.into_body(), MAX_RESPONSE_BYTES)
+            let bytes = Limited::new(resp.into_body(), limit)
                 .collect()
                 .await
                 .map_err(|e| SignError::Transport(format!("reading the response: {e}")))?

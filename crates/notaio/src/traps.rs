@@ -20,6 +20,9 @@ use notaio::adopt;
 use notaio::cli::TRAP_CATALOGUE_SECRET_SUFFIX;
 use notaio::events;
 use notaio::guard::{self, Evaluated};
+use notaio::published::{
+    backed_trap_catalogue_version, needs_check, Annotated, Subject, KIND_TRAP_CATALOGUE,
+};
 use notaio::refresh;
 use sandboxpolicy_api::{SandboxTrapCatalogue, SandboxTrapCatalogueStatus};
 use sandboxpolicy_core::evaluate::condition;
@@ -28,7 +31,8 @@ use serde_json::json;
 
 use crate::error::Error;
 use crate::reconcile::{
-    record, std_dur, Ctx, ANN_DIGEST, ANN_VERSION, FIELD_MANAGER, NAME_TAKEN_REQUEUE,
+    own_keys, record, report_ignored, std_dur, Ctx, ANN_DIGEST, ANN_VERSION, FIELD_MANAGER,
+    NAME_TAKEN_REQUEUE,
 };
 
 /// The key of the envelope in the catalogue's Secret (ADR-0033, decision 6).
@@ -64,7 +68,7 @@ pub async fn reconcile_trap_catalogue(
     let now = Timestamp::now();
 
     // The version never goes backwards, even if status was lost: the published Secret is a second
-    // source of truth, as for a policy. Its annotations only, never its data.
+    // source, as for a policy. Its metadata first; its data only when its envelope must be checked.
     let secrets: Api<Secret> = Api::namespaced(ctx.client.clone(), &ns);
     let secret_name = trap_catalogue_secret_name(&name);
     let published = secrets.get_metadata_opt(&secret_name).await?;
@@ -78,12 +82,50 @@ pub async fn reconcile_trap_catalogue(
     };
     let secret_version: Option<u64> = ann(ANN_VERSION).and_then(|v| v.parse().ok());
     let prev = catalogue.status.clone().unwrap_or_default();
-    let (prev_version, prev_digest) = match (prev.bundle_version, secret_version) {
-        (Some(s), Some(c)) if c > s => (Some(c), ann(ANN_DIGEST)),
-        (Some(s), _) => (Some(s), prev.bundle_digest.clone()),
-        (None, Some(c)) => (Some(c), ann(ANN_DIGEST)),
-        (None, None) => (None, None),
-    };
+    // Status, which only notaio writes, unless the published envelope verifies under notaio's own
+    // keys and backs a higher version; the annotations alone never move it (ADR-0038). The Secret's
+    // data is read only then, and only to verify it.
+    let mut prev_version = prev.bundle_version;
+    let mut prev_digest = prev.bundle_digest.clone();
+    if let Some(annotated) = secret_version.filter(|a| needs_check(prev.bundle_version, Some(*a))) {
+        let envelope = secrets
+            .get_opt(&secret_name)
+            .await?
+            .and_then(|s| s.data)
+            .and_then(|d| d.get(TRAP_CATALOGUE_BUNDLE_KEY).cloned())
+            .and_then(|b| String::from_utf8(b.0).ok());
+        let uid = catalogue.uid().unwrap_or_default();
+        let subject = Subject {
+            namespace: &ns,
+            name: &name,
+            uid: &uid,
+        };
+        let digest = ann(ANN_DIGEST);
+        let claim = Annotated {
+            version: annotated,
+            digest: digest.as_deref(),
+        };
+        let checked = match own_keys(&ctx).await {
+            Ok(keys) => backed_trap_catalogue_version(envelope.as_deref(), &keys, subject, claim),
+            Err(why) => Err(why),
+        };
+        match checked {
+            Ok(p) => {
+                prev_version = Some(p.meta.version);
+                prev_digest = Some(p.content_digest);
+            }
+            Err(why) => {
+                report_ignored(
+                    &ctx,
+                    &catalogue.object_ref(&()),
+                    KIND_TRAP_CATALOGUE,
+                    annotated,
+                    &why,
+                )
+                .await;
+            }
+        }
+    }
 
     let out = evaluate_trap_catalogue(&TrapCatalogueEvalInput {
         now,

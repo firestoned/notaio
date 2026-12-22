@@ -1,0 +1,1 @@
+--8<-- "adr/0038-a-bundle-version-is-taken-only-from-a-published-envelope-that-verifies.md"

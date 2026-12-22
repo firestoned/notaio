@@ -25,6 +25,8 @@ Bundle schema `sandbox.firestoned.io/bundle/v4`; v3 was removed ([ADR-0026](../a
 | `refused-audience-envelope` | none | refused: `PayloadType` | A valid audience bundle (ADR-0020), signed by the trusted key: refused by its payload type, never read as a policy. |
 | `refused-wrong-policy` | none | refused: `WrongSubject` | A valid bundle for another policy (conformance/other-agent), where the consumer asked for conformance/agent: refused, the floor of neither touched (ADR-0008, decision 7). |
 | `refused-lifetime-too-long` | none | refused: `LifetimeTooLong` | Validly signed and inside its window, but notAfter is 25 hours after issuedAt, past the one-day maximum: refused (ADR-0002, decision 5). |
+| `refused-version-above-max-safe` | none | refused: `VersionOutOfRange` | Validly signed and inside its window, but meta.version is 2^53, above the largest integer a JSON consumer reads exactly: refused (ADR-0038, decision 7). |
+| `refused-not-after-before-issued-at` | none | refused: `InvertedWindow` | Validly signed, issuedAt inside the skew and notAfter not yet passed, but notAfter is before issuedAt: refused (ADR-0038, decision 7). |
 | `v4-accepted` | none | accepted, v3 | A bundle of a composite (subjects, an include, a tool it supplied): accepted (ADR-0026). |
 | `v3-refused` | none | refused: `PayloadType` | A validly signed v3 bundle, under the v3 payload type: refused by its payload type, since v4 is the only schema (ADR-0026 decision 9). |
 | `v4-refused-v3-under-v4-type` | none | refused: `Schema` | A v3 payload under the v4 payload type: the pair does not match, refused. |
@@ -81,6 +83,8 @@ In `audience-vectors.json`, with `audience-bundle-v1.schema.json`, `audience-bun
 | `refused-malformed` | none | refused: `Malformed` | The payload is not base64: refused. |
 | `refused-wrong-audience` | none | refused: `WrongSubject` | A valid bundle for another audience (conformance/nexus), where the consumer asked for conformance/artifactory: refused (ADR-0008, decision 7). |
 | `refused-lifetime-too-long` | none | refused: `LifetimeTooLong` | Validly signed and inside its window, but notAfter is 25 hours after issuedAt, past the one-day maximum: refused (ADR-0002, decision 5). |
+| `refused-version-above-max-safe` | none | refused: `VersionOutOfRange` | Validly signed and inside its window, but meta.version is 2^53, above the largest integer a JSON consumer reads exactly: refused (ADR-0038, decision 7). |
+| `refused-not-after-before-issued-at` | none | refused: `InvertedWindow` | Validly signed, issuedAt inside the skew and notAfter not yet passed, but notAfter is before issuedAt: refused (ADR-0038, decision 7). |
 
 ## Hybrid signatures
 

@@ -210,6 +210,8 @@ pub fn error_name(e: &BundleError) -> &'static str {
         BundleError::Floor(_) => "Floor",
         BundleError::WrongSubject { .. } => "WrongSubject",
         BundleError::LifetimeTooLong { .. } => "LifetimeTooLong",
+        BundleError::VersionOutOfRange { .. } => "VersionOutOfRange",
+        BundleError::InvertedWindow { .. } => "InvertedWindow",
     }
 }
 

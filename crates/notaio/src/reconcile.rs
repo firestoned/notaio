@@ -17,11 +17,15 @@ use notaio::events::{self, Note};
 use notaio::guard::{self, Evaluated};
 use notaio::include::included_by;
 use notaio::metrics::Counters;
+use notaio::published::{
+    backed_policy_version, ignored_note, needs_check, Annotated, Ignored, Subject, KIND_POLICY,
+};
 use notaio::refresh;
 use sandboxpolicy_api::{
     ExposureCeiling, GrantPhase, KnobGrant, KnobGrantStatus, SandboxAudience, SandboxPolicy,
     SandboxPolicyStatus, SandboxProfile, SandboxProfileStatus,
 };
+use sandboxpolicy_bundle::TrustedKeys;
 use sandboxpolicy_core::ceilings::Ceilings;
 use sandboxpolicy_core::evaluate::{condition, profile_digest};
 use sandboxpolicy_core::lint::{has_errors, lint_knobs, summarize, valid_message};
@@ -77,6 +81,42 @@ pub(crate) async fn record(ctx: &Ctx, regarding: &ObjectReference, note: Option<
     if let Err(e) = ctx.recorder.publish(&ev, regarding).await {
         tracing::warn!(error = %e, object = ?regarding.name, "could not record an Event");
     }
+}
+
+/// The controller's own public keys, or why there are none (ADR-0038, decision 5). The cause is
+/// logged; the Event says only that they could not be read, since an Event's note is readable in
+/// the object's namespace and the cause may carry what OpenBao answered.
+pub(crate) async fn own_keys(ctx: &Ctx) -> Result<Arc<TrustedKeys>, Ignored> {
+    let Some(signer) = &ctx.signer else {
+        return Err(Ignored::NoKeys("no signer is configured".to_string()));
+    };
+    signer.trusted_keys().await.map_err(|e| {
+        tracing::warn!(error = %e, "could not read the signer's public keys");
+        Ignored::NoKeys(
+            "they could not be read from the signer; the controller's log says why".to_string(),
+        )
+    })
+}
+
+/// Report a version annotation of `annotated` on `kind`'s published object that no signed
+/// envelope backed: logged, counted, and a Warning Event on the object (ADR-0038, decision 6).
+pub(crate) async fn report_ignored(
+    ctx: &Ctx,
+    regarding: &ObjectReference,
+    kind: &str,
+    annotated: u64,
+    why: &Ignored,
+) {
+    tracing::warn!(
+        kind,
+        namespace = ?regarding.namespace,
+        object = ?regarding.name,
+        annotated,
+        reason = %why,
+        "version annotation ignored: the next version follows status"
+    );
+    ctx.counters.version_annotation_ignored(kind);
+    record(ctx, regarding, Some(ignored_note(kind, annotated, why))).await;
 }
 
 /// `status` with its Ready condition replaced by a false one with `reason` and `message`.
@@ -148,7 +188,7 @@ pub async fn reconcile_policy(policy: Arc<SandboxPolicy>, ctx: Arc<Ctx>) -> Resu
         .await?;
 
     // The version must never go backwards, even if status was lost, so the published object is a
-    // second source of truth.
+    // second source, when its envelope verifies (ADR-0038).
     let cms: Api<ConfigMap> = Api::namespaced(client.clone(), &ns);
     let cm_name = bundle_object_name(&name);
     let published = cms.get_opt(&cm_name).await?;
@@ -164,6 +204,10 @@ pub async fn reconcile_policy(policy: Arc<SandboxPolicy>, ctx: Arc<Ctx>) -> Resu
     };
     let cm_version: Option<u64> = ann(ANN_VERSION).and_then(|v| v.parse().ok());
     let cm_digest = ann(ANN_DIGEST);
+    let envelope = published
+        .as_ref()
+        .and_then(|c| c.data.as_ref())
+        .and_then(|d| d.get(BUNDLE_KEY).cloned());
 
     // Every policy in this namespace, read once (ADR-0023): the evaluator picks this policy's
     // includes from it by name, and reports one that is missing as `IncludeNotFound`; and the
@@ -177,13 +221,37 @@ pub async fn reconcile_policy(policy: Arc<SandboxPolicy>, ctx: Arc<Ctx>) -> Resu
     )
     .await?;
 
+    // Status, which only notaio writes, unless the published envelope verifies under notaio's own
+    // keys and backs a higher version than status holds; its annotations alone never move the
+    // version (ADR-0038).
     let prev = policy.status.clone().unwrap_or_default();
-    let (prev_version, prev_digest) = match (prev.bundle_version, cm_version) {
-        (Some(s), Some(c)) if c > s => (Some(c), cm_digest),
-        (Some(s), _) => (Some(s), prev.bundle_digest.clone()),
-        (None, Some(c)) => (Some(c), cm_digest),
-        (None, None) => (None, None),
-    };
+    let mut prev_version = prev.bundle_version;
+    let mut prev_digest = prev.bundle_digest.clone();
+    if let Some(annotated) = cm_version.filter(|a| needs_check(prev.bundle_version, Some(*a))) {
+        let uid = policy.uid().unwrap_or_default();
+        let subject = Subject {
+            namespace: &ns,
+            name: &name,
+            uid: &uid,
+        };
+        let claim = Annotated {
+            version: annotated,
+            digest: cm_digest.as_deref(),
+        };
+        let checked = match own_keys(&ctx).await {
+            Ok(keys) => backed_policy_version(envelope.as_deref(), &keys, subject, claim),
+            Err(why) => Err(why),
+        };
+        match checked {
+            Ok(p) => {
+                prev_version = Some(p.meta.version);
+                prev_digest = Some(p.content_digest);
+            }
+            Err(why) => {
+                report_ignored(&ctx, &policy.object_ref(&()), KIND_POLICY, annotated, &why).await;
+            }
+        }
+    }
 
     let defined = ctx
         .audiences

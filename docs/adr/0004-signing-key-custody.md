@@ -4,7 +4,7 @@
 - **Date:** 2026-10-16
 - **Deciders:** Erick Bourgeois
 - **Amended:** 2026-12-05 (decision 1: a second transit key, type `mldsa-65`, with the same
-  custody, by ADR-0030)
+  custody, by ADR-0030); 2026-12-21 (decision 2: `read` on the keys' public halves, by ADR-0038)
 - **Resolves:** [ADR-0002](0002-bundle-contract.md) open decision 2 (signing key custody)
 - **Related:** threat model T8.2 and scenario S6; mediatore's STS key, which uses the same
   OpenBao transit backend (mediatore threat model, asset A-1)
@@ -51,6 +51,13 @@ Options considered:
    `notaio-system/notaio` ServiceAccount, with short-lived tokens. Its OpenBao policy allows
    `update` on `transit/sign/<key>` and nothing else: no read of the key's private part, no
    export, no rotation, no configuration.
+
+   *Amended 2026-12-21 by [ADR-0038](0038-a-bundle-version-is-taken-only-from-a-published-envelope-that-verifies.md):*
+   the policy also allows `read` on `transit/keys/<key>` for both keys. That read returns each
+   version's public key and the key's settings, never a private part, so custody is unchanged:
+   notaio still cannot export, rotate, configure or sign with any other key. The controller uses
+   the public keys to check that a published envelope is its own before it continues a version
+   series from it. Without the capability it signs as before and continues from status alone.
 3. **The key id names the key version,** `<key name>:v<N>`, so a rotation is visible in every
    envelope. Consumers are configured with a set of trusted public keys, taken from OpenBao by an
    operator and distributed out of band, which lets the old and new keys overlap during a rotation.

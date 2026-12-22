@@ -112,6 +112,8 @@ if login > /tmp/login; then
   echo "export=$(r bao read transit/export/signing-key/notaio)"
   echo "rotate=$(r bao write -f transit/keys/notaio/rotate)"
   echo "read-key=$(r bao read transit/keys/notaio)"
+  echo "read-key-mldsa=$(r bao read transit/keys/notaio-mldsa)"
+  echo "read-other-key=$(r bao read transit/keys/other)"
   echo "other-key=$(r bao write transit/sign/other input=aGVsbG8=)"
   echo "encrypt=$(r bao write transit/encrypt/notaio plaintext=aGVsbG8=)"
   echo "list-policies=$(r bao policy list)"
@@ -184,7 +186,11 @@ expect "log in (role notaio)" ok "$(field login "$out")"
 echo "        (logged in on attempt $(field attempts "$out"); a new pod waits for the NetworkPolicy)"
 expect "sign with transit/notaio" allowed "$(field sign "$out")"
 expect "sign with transit/notaio-mldsa" allowed "$(field sign-mldsa "$out")"
-for op in export rotate read-key other-key encrypt list-policies export-mldsa rotate-mldsa; do
+# Reading a key returns its public halves only; the controller verifies its own envelopes with
+# them (ADR-0038).
+expect "read the public keys of transit/notaio" allowed "$(field read-key "$out")"
+expect "read the public keys of transit/notaio-mldsa" allowed "$(field read-key-mldsa "$out")"
+for op in export rotate read-other-key other-key encrypt list-policies export-mldsa rotate-mldsa; do
   expect "$op" denied "$(field "$op" "$out")"
 done
 echo "other identities"

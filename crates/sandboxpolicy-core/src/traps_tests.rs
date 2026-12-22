@@ -174,3 +174,17 @@ fn an_exhausted_version_publishes_nothing() {
     assert!(o.bundle.is_none());
     assert_eq!(ready(&o).1, REASON_VERSION_EXHAUSTED);
 }
+
+/// Unchanged content keeps its version only up to the largest safe integer (ADR-0038, decision 7).
+#[test]
+fn a_matching_digest_never_keeps_a_version_above_max_safe() {
+    let c = object(spec());
+    let digest = eval(&c, None, None).status.bundle_digest.unwrap();
+    for prev in [1u64 << 53, u64::MAX] {
+        let o = eval(&c, Some(prev), Some(&digest));
+        assert!(o.bundle.is_none(), "{prev}");
+        assert_eq!(ready(&o).1, "VersionExhausted");
+    }
+    let o = eval(&c, Some((1 << 53) - 1), Some(&digest));
+    assert_eq!(o.bundle.unwrap().meta.version, (1 << 53) - 1);
+}

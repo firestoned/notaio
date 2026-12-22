@@ -103,7 +103,9 @@ spec:
             # later). Every bundle carries an Ed25519 and an ML-DSA-65 signature, and nothing is
             # published if either fails. Required: the controller does not start with an Ed25519
             # key alone. The OpenBao policy must allow update on this key's transit/sign path too,
-            # and consumers need its public key (key id <key>:v<N>): they require both signatures
+            # and read on transit/keys/<key> for both keys, so the controller can check the envelope
+            # it published before it continues a version series from it (ADR-0038); consumers
+            # need its public key (key id <key>:v<N>): they require both signatures
             # by default. Its version is pinned on its own, with
             # NOTAIO_OPENBAO_ML_DSA_KEY_VERSION. See the OpenBao signer guide.
             - name: NOTAIO_OPENBAO_ML_DSA_KEY
