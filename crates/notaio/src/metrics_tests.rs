@@ -233,3 +233,35 @@ fn ignored_version_annotations_are_counted_by_kind_from_zero() {
         "notaio_version_annotation_ignored_total{kind=\"SandboxAudience\"} 0",
     );
 }
+
+#[test]
+fn admission_gauge_is_zero_for_both_policies_until_a_check_finds_them() {
+    let c = Counters::default();
+    let text = scrape(&[], &[], &c);
+    assert!(
+        text.contains("notaio_admission_installed{policy=\"sandbox-policy-gitops-only\"} 0"),
+        "{text}"
+    );
+    assert!(
+        text.contains("notaio_admission_installed{policy=\"sandbox-status-notaio-only\"} 0"),
+        "{text}"
+    );
+
+    c.set_admission_installed("sandbox-policy-gitops-only", true);
+    let text = scrape(&[], &[], &c);
+    assert!(
+        text.contains("notaio_admission_installed{policy=\"sandbox-policy-gitops-only\"} 1"),
+        "{text}"
+    );
+    assert!(
+        text.contains("notaio_admission_installed{policy=\"sandbox-status-notaio-only\"} 0"),
+        "{text}"
+    );
+
+    c.set_admission_installed("sandbox-policy-gitops-only", false);
+    let text = scrape(&[], &[], &c);
+    assert!(
+        text.contains("notaio_admission_installed{policy=\"sandbox-policy-gitops-only\"} 0"),
+        "a policy removed after it was found must go back to 0: {text}"
+    );
+}

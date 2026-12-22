@@ -138,3 +138,82 @@ fn crds_use_only_formats_kubernetes_recognises() {
         "formats Kubernetes does not recognise: {unknown:#?}"
     );
 }
+
+/// The shipped admission manifest, as notaio's startup check judges it (ADR-0040): both policies
+/// and both bindings, each policy matching every resource it must, each binding denying.
+#[test]
+fn shipped_admission_policies_are_what_the_startup_check_expects() {
+    use k8s_openapi::api::admissionregistration::v1::{
+        ValidatingAdmissionPolicy, ValidatingAdmissionPolicyBinding,
+    };
+    use notaio::admission::{assess, EXPECTED};
+
+    let docs: Vec<serde_json::Value> = docs(&read("deploy/admission/gitops-only.yaml"));
+    let of_kind = |kind: &str| -> Vec<serde_json::Value> {
+        docs.iter().filter(|d| d["kind"] == kind).cloned().collect()
+    };
+    let policies: Vec<ValidatingAdmissionPolicy> = of_kind("ValidatingAdmissionPolicy")
+        .into_iter()
+        .map(|d| serde_json::from_value(d).unwrap())
+        .collect();
+    let bindings: Vec<ValidatingAdmissionPolicyBinding> =
+        of_kind("ValidatingAdmissionPolicyBinding")
+            .into_iter()
+            .map(|d| serde_json::from_value(d).unwrap())
+            .collect();
+    assert_eq!(policies.len(), EXPECTED.len());
+    assert_eq!(bindings.len(), EXPECTED.len());
+    for e in &EXPECTED {
+        let named = |n: &Option<String>| n.as_deref() == Some(e.policy);
+        let p = policies.iter().find(|p| named(&p.metadata.name));
+        let b = bindings.iter().find(|b| named(&b.metadata.name));
+        assert_eq!(assess(e, p, b), vec![], "{}", e.policy);
+    }
+}
+
+/// Every kind in the CRDs is matched by the GitOps-only policy, and every kind with a status
+/// subresource by the status policy (ADR-0021, ADR-0040). A kind added to the CRDs and not to the
+/// admission manifest and the startup check fails here.
+#[test]
+fn admission_policies_cover_every_kind_in_the_crds() {
+    use std::collections::BTreeSet;
+
+    use notaio::admission::{EXPECTED, GITOPS_ONLY, GROUP, STATUS_NOTAIO_ONLY};
+
+    let crds: Vec<serde_json::Value> = docs(&read("deploy/crds/sandbox.firestoned.io.yaml"));
+    let mut plurals = BTreeSet::new();
+    let mut with_status = BTreeSet::new();
+    for crd in &crds {
+        assert_eq!(crd["spec"]["group"], GROUP);
+        let plural = crd["spec"]["names"]["plural"].as_str().unwrap().to_string();
+        let has_status = crd["spec"]["versions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["subresources"]["status"].is_object());
+        if has_status {
+            with_status.insert(format!("{plural}/status"));
+        }
+        plurals.insert(plural);
+    }
+    let expected = |name: &str| -> BTreeSet<String> {
+        EXPECTED
+            .iter()
+            .find(|e| e.policy == name)
+            .unwrap()
+            .resources
+            .iter()
+            .map(|r| (*r).to_string())
+            .collect()
+    };
+    assert_eq!(
+        expected(GITOPS_ONLY),
+        plurals,
+        "gitops-only against the CRDs"
+    );
+    assert_eq!(
+        expected(STATUS_NOTAIO_ONLY),
+        with_status,
+        "status-notaio-only against the CRDs' status subresources"
+    );
+}

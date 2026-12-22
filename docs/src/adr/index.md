@@ -45,6 +45,7 @@ code that implements it, and every implemented ADR ends with a full pass over th
 | [ADR-0037](0037-one-undecodable-object-never-stops-a-watch.md) | One undecodable object never stops a watch; CRD integer and timestamp bounds |
 | [ADR-0038](0038-a-bundle-version-is-taken-only-from-a-published-envelope-that-verifies.md) | A bundle version is taken only from a published envelope that verifies |
 | [ADR-0039](0039-endpoint-rule-paths-and-lists-are-bounded.md) | Endpoint rule paths and lists are bounded; coverage is matched in polynomial time |
+| [ADR-0040](0040-admission-policies-ship-with-every-release-and-every-publish-is-logged.md) | Admission policies ship with every release and their absence is reported; every publish is logged |
 
 ADRs live in [`docs/adr/`](https://github.com/firestoned/notaio/tree/main/docs/adr) in the
 repository and are never renumbered.
