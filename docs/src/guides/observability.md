@@ -35,9 +35,31 @@ keeping pods labelled `app.kubernetes.io/name=notaio` and port name `http`, does
 
 Every metric, its labels and its meaning are in the [Metrics reference](../reference/metrics.md),
 generated from what notaio serves. Two must stay at 0: `notaio_relaxations_past_expiry` and
-`notaio_fail_open_total`. Gauges are computed at scrape time, so a deleted object leaves no stale
-series. Counters reset when the pod restarts. Both must-be-zero series exist at 0 from the start,
-so an alert compares a value, not an absence.
+`notaio_fail_open_total`. One must stay at 1: `notaio_admission_installed`, for each of the two
+admission policies. Gauges are computed at scrape time, so a deleted object leaves no stale
+series. Counters reset when the pod restarts. The must-be-zero series exist at 0 from the start,
+and the admission series at 0 until the first check finds the policies, so an alert compares a
+value, not an absence.
+
+### Admission policies
+
+At startup, and every five minutes after, each replica reads the two admission policies of the
+release's admission manifest (`sandbox-policy-gitops-only` and `sandbox-status-notaio-only`) and
+their bindings, by name, and sets `notaio_admission_installed{policy}` to 1 when the policy and
+its binding are installed, the binding denies (`validationActions` includes `Deny`) and selects
+no subset of namespaces or objects, and the policy matches every policy kind it must. Anything
+else, including a policy it cannot read, is 0 and a warning naming what is wrong:
+
+```text
+WARN admission policy not installed or not enforcing: ... policy="sandbox-policy-gitops-only"
+     findings=["the policy does not match CREATE of sandboxtrapcatalogues", ...]
+```
+
+The check is a report. notaio keeps signing without the policies: they protect the objects notaio
+reads, and refusing to sign would turn a missing policy into an outage for every consumer.
+A copy of the policies from an older release, which predates a kind, shows here as a
+`does not match` finding for that kind. Keep the shipped names: a policy installed
+under another name is reported as missing.
 
 ## Alerts to start from
 
@@ -80,6 +102,12 @@ groups:
         labels: { severity: critical }
         annotations:
           summary: "notaio has {{ $value }} leaders: nothing is being signed, or two replicas both lead"
+      - alert: NotaioAdmissionNotInstalled
+        expr: min by (policy) (notaio_admission_installed) < 1
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Admission policy {{ $labels.policy }} is not installed or not enforcing: policy objects or their status can be changed outside GitOps"
       - alert: NotaioDown
         expr: absent(up{job=~".*notaio.*"} == 1)
         for: 5m
@@ -116,6 +144,61 @@ kubectl apply -k deploy/monitoring
 
 Without the sidecar, import `deploy/monitoring/notaio-dashboard.json` in Grafana and pick the
 Prometheus data source when asked.
+
+## The signing record
+
+Every bundle notaio signs, for a policy, an audience or the trap catalogue, logs one `info` line
+after the signer returned both signatures and before the bundle is written:
+
+```json
+{"level":"INFO","fields":{"message":"bundle signed for publishing",
+  "kind":"SandboxPolicy","namespace":"team-docs","name":"docs-agent",
+  "uid":"5f0c...","version":12,"content_digest":"sha256:9b1e...",
+  "not_after":"2026-12-21T13:15:00Z","key_ids":"notaio:v3,notaio-mldsa:v2",
+  "signed_sha256":"sha256:41d7..."}}
+```
+
+`signed_sha256` is the SHA-256 of the exact bytes sent to the signer: the DSSE pre-authentication
+encoding of the payload, which both halves of the hybrid sign. Set `NOTAIO_LOG_JSON=1` and ship
+the controller's logs somewhere durable to keep the record.
+
+A signing failure logs a warning with the same `kind`, `namespace`, `name` and `uid`, and a
+reconcile that fails logs `reconcile failed, retrying` with the object's `kind`, `namespace` and
+`name`. A retried OpenBao request logs inside a `sign` span that names the object.
+
+### Matching the record against OpenBao's audit log
+
+OpenBao's audit device records every `transit/sign` request, but by default it stores the
+request's `input` as an HMAC. List `input` as a non-HMAC key on the transit mount, so the audit log
+carries it as sent. It is the base64 of the bytes to sign, not a secret: those bytes are the
+payload notaio publishes anyway.
+
+```sh
+bao secrets tune -audit-non-hmac-request-keys=input transit/
+```
+
+Then each `transit/sign/<key>` request in the audit log has a line in notaio's record with the same
+digest, two requests per line (one per key of the hybrid):
+
+```sh
+# The digest of each signing request in the audit log.
+jq -r 'select(.type == "request" and (.request.path | startswith("transit/sign/")))
+       | .request.data.input' audit.log \
+  | while read -r input; do printf '%s' "$input" | base64 -d | sha256sum | sed 's/^/sha256:/; s/ .*//'; done \
+  | sort -u > signed-by-openbao.txt
+
+# The digests notaio recorded.
+jq -r 'select(.fields.message == "bundle signed for publishing") | .fields.signed_sha256' notaio.log \
+  | sort -u > signed-by-notaio.txt
+
+# Signatures OpenBao made that notaio has no record of.
+comm -23 signed-by-openbao.txt signed-by-notaio.txt
+```
+
+Anything `comm` prints is a signature made with notaio's key that notaio did not ask for, or asked
+for and logged nowhere you kept: investigate it as a use of the signing key outside notaio. A
+request that failed is in the audit log with an error response and has no record line; filter the
+audit log on responses without an error to leave those out.
 
 ## Events
 

@@ -1,14 +1,20 @@
 # Direct edits to policy objects are refused: changes arrive only through review and GitOps
 # (threat model T8.2, scenario S6). Notaio's own writes go to the /status subresource, which
 # this policy does not match; the second policy below admits only notaio there (ADR-0021).
-# Replace the allowed user with your GitOps reconciler.
+# Replace the allowed user with your GitOps reconciler, or render this file for it with
+# `make admission-manifest ADMISSION_GITOPS_USERS="<username> ..."`. Each release attaches this file,
+# signed, as notaio-<version>-admission.yaml (ADR-0040).
+#
+# Keep the policy and binding names: notaio reads both policies and both bindings by those names
+# and reports each as notaio_admission_installed{policy} (ADR-0040).
 #
 # One identity for every namespace. Where teams deliver their own SandboxAudience and
 # SandboxPolicy (ADR-0020, decision 12), give each team namespace its own binding that admits only
 # that team's GitOps identity there, and keep the ceilings Security's alone.
 #
 # Needs Kubernetes 1.30 or later (ValidatingAdmissionPolicy is GA). Tested by the `e2e_admission`
-# suite (`make kind-e2e-admission`) on kind (1.36) and on k0s (1.36).
+# suite (`make kind-e2e-admission`) on kind (1.36) and on k0s (1.36); every kind suite runs with it
+# installed.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:

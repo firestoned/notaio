@@ -4,12 +4,15 @@ use std::sync::Arc;
 
 use anyhow::Context as _;
 use notaio::openbao::{choose_signer, SignerChoice, TransitSigner};
+use notaio::signing_log::{self, Signed, Subject};
+use sandboxpolicy_bundle::BundleMeta;
 use sandboxpolicy_bundle::{
     audience_envelope, audience_signing_input, envelope, sign_audience_bundle_with,
     sign_bundle_with, sign_trap_catalogue_bundle_with, signing_input, trap_catalogue_envelope,
     trap_catalogue_signing_input, AudienceBundlePayload, BundlePayload, Ed25519Signer, Envelope,
     MlDsa65Signer, Signer, TrapCatalogueBundlePayload,
 };
+use tracing::Instrument as _;
 
 use crate::error::Error;
 
@@ -31,23 +34,32 @@ pub enum BundleSigner {
 pub type SharedSigner = Arc<BundleSigner>;
 
 impl BundleSigner {
-    /// The signed envelope for `payload`.
+    /// The signed envelope for `payload`, a bundle for `subject`. Logs the signing record, or the
+    /// failure, naming `subject` (ADR-0040).
     ///
     /// # Errors
     /// `Error::Bundle` if the payload cannot be serialised, `Error::Signing` if OpenBao does not
     /// sign. Nothing is published on either.
-    pub async fn sign(&self, payload: &BundlePayload) -> Result<Envelope, Error> {
-        match self {
-            BundleSigner::Development { ed25519, ml_dsa } => {
-                Ok(sign_bundle_with(payload, &local_signers(ed25519, ml_dsa))?)
-            }
-            BundleSigner::OpenBao(t) => {
-                let input = signing_input(payload)?;
-                let (key_id, sig) = t.sign(&input.message).await?;
-                let env = envelope(&input, &key_id, &sig);
-                Ok(add_ml_dsa(t, env, &input.message).await?)
-            }
-        }
+    pub async fn sign(
+        &self,
+        subject: &Subject<'_>,
+        payload: &BundlePayload,
+    ) -> Result<Envelope, Error> {
+        let signed = async {
+            let input = signing_input(payload)?;
+            let env = match self {
+                BundleSigner::Development { ed25519, ml_dsa } => {
+                    sign_bundle_with(payload, &local_signers(ed25519, ml_dsa))?
+                }
+                BundleSigner::OpenBao(t) => {
+                    let (key_id, sig) = t.sign(&input.message).await?;
+                    let env = envelope(&input, &key_id, &sig);
+                    add_ml_dsa(t, env, &input.message).await?
+                }
+            };
+            Ok::<_, Error>((env, input.message))
+        };
+        recorded(subject, &payload.meta, &payload.content_digest, signed).await
     }
 
     /// The signed envelope for an audience `payload` (ADR-0020, decision 9): the same keys and
@@ -55,19 +67,26 @@ impl BundleSigner {
     ///
     /// # Errors
     /// As [`BundleSigner::sign`].
-    pub async fn sign_audience(&self, payload: &AudienceBundlePayload) -> Result<Envelope, Error> {
-        match self {
-            BundleSigner::Development { ed25519, ml_dsa } => Ok(sign_audience_bundle_with(
-                payload,
-                &local_signers(ed25519, ml_dsa),
-            )?),
-            BundleSigner::OpenBao(t) => {
-                let input = audience_signing_input(payload)?;
-                let (key_id, sig) = t.sign(&input.message).await?;
-                let env = audience_envelope(&input.payload, &key_id, &sig);
-                Ok(add_ml_dsa(t, env, &input.message).await?)
-            }
-        }
+    pub async fn sign_audience(
+        &self,
+        subject: &Subject<'_>,
+        payload: &AudienceBundlePayload,
+    ) -> Result<Envelope, Error> {
+        let signed = async {
+            let input = audience_signing_input(payload)?;
+            let env = match self {
+                BundleSigner::Development { ed25519, ml_dsa } => {
+                    sign_audience_bundle_with(payload, &local_signers(ed25519, ml_dsa))?
+                }
+                BundleSigner::OpenBao(t) => {
+                    let (key_id, sig) = t.sign(&input.message).await?;
+                    let env = audience_envelope(&input.payload, &key_id, &sig);
+                    add_ml_dsa(t, env, &input.message).await?
+                }
+            };
+            Ok::<_, Error>((env, input.message))
+        };
+        recorded(subject, &payload.meta, &payload.content_digest, signed).await
     }
 
     /// The signed envelope for a trap catalogue `payload` (ADR-0033, decision 4): the same keys and
@@ -77,20 +96,24 @@ impl BundleSigner {
     /// As [`BundleSigner::sign`].
     pub async fn sign_trap_catalogue(
         &self,
+        subject: &Subject<'_>,
         payload: &TrapCatalogueBundlePayload,
     ) -> Result<Envelope, Error> {
-        match self {
-            BundleSigner::Development { ed25519, ml_dsa } => Ok(sign_trap_catalogue_bundle_with(
-                payload,
-                &local_signers(ed25519, ml_dsa),
-            )?),
-            BundleSigner::OpenBao(t) => {
-                let input = trap_catalogue_signing_input(payload)?;
-                let (key_id, sig) = t.sign(&input.message).await?;
-                let env = trap_catalogue_envelope(&input.payload, &key_id, &sig);
-                Ok(add_ml_dsa(t, env, &input.message).await?)
-            }
-        }
+        let signed = async {
+            let input = trap_catalogue_signing_input(payload)?;
+            let env = match self {
+                BundleSigner::Development { ed25519, ml_dsa } => {
+                    sign_trap_catalogue_bundle_with(payload, &local_signers(ed25519, ml_dsa))?
+                }
+                BundleSigner::OpenBao(t) => {
+                    let (key_id, sig) = t.sign(&input.message).await?;
+                    let env = trap_catalogue_envelope(&input.payload, &key_id, &sig);
+                    add_ml_dsa(t, env, &input.message).await?
+                }
+            };
+            Ok::<_, Error>((env, input.message))
+        };
+        recorded(subject, &payload.meta, &payload.content_digest, signed).await
     }
 
     /// The TLS key exchange group the signer's server negotiates, for the startup log (ADR-0031);
@@ -146,6 +169,36 @@ fn local_signers<'a>(
     ml_dsa: &'a MlDsa65Signer,
 ) -> [&'a dyn Signer; HYBRID_SIGNERS] {
     [ed25519, ml_dsa]
+}
+
+/// Run `signing` inside a span naming `subject`, so the signer's own lines carry the object, then
+/// log the signing record or the failure (ADR-0040). `signing` yields the envelope and the bytes it
+/// sent to the signer, the DSSE pre-authentication encoding both halves sign.
+async fn recorded(
+    subject: &Subject<'_>,
+    meta: &BundleMeta,
+    content_digest: &str,
+    signing: impl std::future::Future<Output = Result<(Envelope, Vec<u8>), Error>>,
+) -> Result<Envelope, Error> {
+    match signing.instrument(signing_log::span(subject)).await {
+        Ok((envelope, signed_bytes)) => {
+            signing_log::log_signed(
+                subject,
+                &Signed {
+                    version: meta.version,
+                    content_digest,
+                    not_after: meta.not_after,
+                    envelope: &envelope,
+                    signed_bytes: &signed_bytes,
+                },
+            );
+            Ok(envelope)
+        }
+        Err(e) => {
+            signing_log::log_signing_failed(subject, &e);
+            Err(e)
+        }
+    }
 }
 
 /// `env` with the ML-DSA-65 signature of `message` added. A failure fails the whole envelope: no

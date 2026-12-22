@@ -169,13 +169,18 @@ sequenceDiagram
   signs: its one listener serves health and metrics, reads nothing from a request but its path, and
   admits only the monitoring namespace ([ADR-0010](adr/0010-health-metrics-and-events.md)). It
   holds no hypervisor credentials, and no agent traffic reaches it. Its RBAC is read on the five
-  kinds, status writes, Events, its own leader Lease, and bundle writes in named namespaces.
+  kinds, status writes, Events, its own leader Lease, bundle writes in named namespaces, and a
+  named `get` of the two admission policies and their bindings
+  ([ADR-0040](adr/0040-admission-policies-ship-with-every-release-and-every-publish-is-logged.md)).
 - **Duties are split on purpose.** banlieue holds the keys to the VMs, mediatore holds the power to
   mint tokens, and notaio holds the power to sign policy. The threat model requires that whoever
   holds the keys to the VMs does not also sign the policy (T8.2, scenario S6). In production
   both signing keys, Ed25519 and ML-DSA-65, sit in OpenBao transit, where they cannot be
   exported: notaio may only ask for signatures, and every request is audited outside the cluster
   ([ADR-0004](adr/0004-signing-key-custody.md), [ADR-0030](adr/0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md)).
+  notaio logs one record per signature, with the SHA-256 of the bytes it sent, so the audit log
+  can be matched against what notaio meant to sign
+  ([ADR-0040](adr/0040-admission-policies-ship-with-every-release-and-every-publish-is-logged.md)).
 - **What notaio sends is post-quantum.** Every TLS connection the controller opens, to OpenBao
   and to the API server, offers only post-quantum key exchange groups, `X25519MLKEM768` first,
   from one `aws-lc-rs` provider, and a server that offers none is refused; the group each server
@@ -354,6 +359,16 @@ API to resolve includes and to write `status.includedBy`.
   grants: policies by `Ready` reason, lint failures, relaxations by phase, age and time to expiry,
   bundle age, and two series that must be 0, `notaio_relaxations_past_expiry` and `notaio_fail_open_total`
   ([ADR-0010](adr/0010-health-metrics-and-events.md)).
+- **Reports its admission policies.** At startup and every five minutes each replica reads the
+  two admission policies and their bindings by name and sets `notaio_admission_installed{policy}`
+  to 1 when they are installed, bound to `Deny` and match every policy kind, 0 with a warning
+  otherwise. A report, never a gate: signing goes on without them. The policies ship with every
+  release as a signed asset, and every kind e2e suite runs under them
+  ([ADR-0040](adr/0040-admission-policies-ship-with-every-release-and-every-publish-is-logged.md)).
+- **Records what it signs.** One `info` line per signature, before the bundle is written: kind,
+  namespace, name and uid of the object, version, content digest, `notAfter`, key ids, and the
+  SHA-256 of the DSSE pre-authentication encoding sent to the signer. Every signing and reconcile
+  failure names its object.
 - **One leader.** Two replicas run; the one holding the Lease `notaio` in its own namespace
   reconciles, signs and publishes, and the other waits with warm caches. A leader that cannot renew
   within 10 seconds, or finds another holder, exits; a clean shutdown releases the Lease at once. A
@@ -366,7 +381,8 @@ API to resolve includes and to write `status.includedBy`.
 - **Least privilege.** Read on the six kinds, `patch` on their status, `create/patch` on
   `events.k8s.io` Events, `get/update` on its own Lease, `get/create/patch` on ConfigMaps in named
   namespaces only, and, with the trap catalogue on, `get/patch` on the one Secret `<name>-traps`
-  and `create` on Secrets in its own namespace (ADR-0033). It cannot create, edit or delete a policy object, and it holds no hypervisor
+  and `create` on Secrets in its own namespace (ADR-0033), and `get` on the admission policies
+  and bindings named `sandbox-policy-gitops-only` and `sandbox-status-notaio-only` (ADR-0040). It cannot create, edit or delete a policy object, and it holds no hypervisor
   credentials. It never reads the Secrets or ConfigMaps an audience references. Its only inbound
   port is health and metrics.
 

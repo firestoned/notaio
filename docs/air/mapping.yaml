@@ -91,10 +91,11 @@ risks:
     status: partial
     knobs: [K8.3, K8.2]
     lint: [L013]
-    other: [signed bundle, KnobGrant, gitops-only admission]
+    other: [signed bundle, KnobGrant, gitops-only admission, signing record]
     note: >
       Every policy version is signed, numbered and traceable to a grant with named approvers,
-      K8.3 has a Compliance approver role.
+      K8.3 has a Compliance approver role. Every signature is logged with the object, version,
+      content digest and the digest of the bytes signed, to match the signer's audit log (ADR-0040).
     gap: No retention period or records-class field, so the record-keeping obligations the framework names are not expressed.
   ri-23:
     status: out_of_scope
@@ -164,7 +165,8 @@ mitigations:
     other: [status conditions, KnobGrant status]
     note: >
       Controller status shows version, digest, exposure and lint conditions; metrics, Events
-      (ADR-0010) and a Grafana dashboard (deploy/monitoring) show them over time.
+      (ADR-0010) and a Grafana dashboard (deploy/monitoring) show them over time. Whether the
+      admission policies are installed is a metric too (ADR-0040).
     gap: Decision audit is mediatore's.
   mi-5:
     status: gap

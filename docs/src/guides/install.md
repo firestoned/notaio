@@ -21,11 +21,12 @@ NetworkPolicy, and the built-in profiles. It takes about fifteen minutes once Op
 
 ## 1. Download and verify the release
 
-Each release attaches two manifests:
-`notaio-<version>-crds.yaml`, the four CustomResourceDefinitions, and `notaio-<version>.yaml`, the
-controller and the built-in profiles with the image pinned by digest. They are separate because
-the profiles need the CRDs to exist before `kubectl` can even read them. Verify both before you
-apply them:
+Each release attaches three manifests:
+`notaio-<version>-crds.yaml`, the six CustomResourceDefinitions, `notaio-<version>.yaml`, the
+controller and the built-in profiles with the image pinned by digest, and
+`notaio-<version>-admission.yaml`, the admission policies that refuse direct edits (step 5). The
+first two are separate because the profiles need the CRDs to exist before `kubectl` can even read
+them. Verify all three before you apply them:
 
 ```sh
 V=0.3.6
@@ -34,7 +35,7 @@ gh release download "v$V" --repo firestoned/notaio \
 sha256sum -c checksums.sha256 --ignore-missing
 
 ID='^https://github.com/firestoned/notaio/.github/workflows/build.yaml@refs/tags/v.+$'
-for f in "notaio-$V-crds.yaml" "notaio-$V.yaml"; do
+for f in "notaio-$V-crds.yaml" "notaio-$V.yaml" "notaio-$V-admission.yaml"; do
   cosign verify-blob "$f" --bundle "$f.sigstore.json" \
     --certificate-identity-regexp "$ID" \
     --certificate-oidc-issuer https://token.actions.githubusercontent.com
@@ -56,10 +57,11 @@ gh attestation verify "oci://$IMAGE" --repo firestoned/notaio
     even though the image is public. Run it with an empty Docker config, which reads anonymously:
     `DOCKER_CONFIG=$(mktemp -d) gh attestation verify ...`
 
-The manifests hold `deploy/crds/`, then `deploy/controller/` and `deploy/profiles/`, from the
-tagged commit. They do not hold two things you adapt yourself, both taken from the same tag in
-step 5: the bundle Role for each of your policy namespaces, and the admission policy, which names
-your GitOps identity.
+The manifests hold `deploy/crds/`, then `deploy/controller/` and `deploy/profiles/`, then
+`deploy/admission/`, from the tagged commit. The admission manifest admits Flux's
+`kustomize-controller`; step 5 says how to name another GitOps identity. One thing is not in them,
+because you adapt it per namespace: the bundle Role for each of your policy namespaces, taken from
+the same tag in step 5.
 
 ## 2. Edit for your cluster
 
@@ -131,13 +133,14 @@ kubectl -n sandboxes apply -f notaio-bundles.yaml
 
 With GitOps, put it in each policy namespace's kustomization instead.
 
-**Direct edits are refused.** Take `deploy/admission/gitops-only.yaml` from the same tag, replace
-the allowed username with your GitOps reconciler's, and apply it:
+**Direct edits are refused.** Apply the release's admission manifest, verified in step 1. It
+admits `system:serviceaccount:flux-system:kustomize-controller`; if your GitOps reconciler runs as
+another identity, replace that username in your copy first (or, from a checkout of the tag,
+render it with `make admission-manifest ADMISSION_GITOPS_USERS="<username> ..."`):
 
 ```sh
-curl -fsSLO "$RAW/deploy/admission/gitops-only.yaml"
-# edit the allowed username, then:
-kubectl apply -f gitops-only.yaml
+# with another GitOps identity, edit the allowed username first, then:
+kubectl apply -f "notaio-$V-admission.yaml"
 ```
 
 From then on only that identity can create, change or delete the six kinds, cluster-admin
@@ -146,12 +149,18 @@ kinds is notaio's own record, which it reads back to number the next bundle, so 
 ServiceAccount may write it. If you installed notaio in a namespace other than
 `notaio-system`, change that username too.
 
+notaio checks that both policies are installed and enforcing, at startup and every five minutes,
+and reports it as `notaio_admission_installed{policy}` (1 when installed) with a warning in its log
+when one is not. It keeps signing either way. Keep the shipped policy and binding names, or the
+check reports them missing.
+
 ## 6. Check it
 
 ```sh
 kubectl -n notaio-system port-forward deploy/notaio 8080:8080 &
 curl -s localhost:8080/readyz                                  # ready
 curl -s localhost:8080/metrics | grep -E 'fail_open|past_expiry'  # all 0
+curl -s localhost:8080/metrics | grep admission_installed         # both 1
 kill %1
 ```
 

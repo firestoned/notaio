@@ -20,3 +20,4 @@ Served on `GET /metrics`, port 8080, in the OpenMetrics text format ([ADR-0010](
 | `notaio_signing_failures_total` | counter |  | Signing attempts that failed, so nothing was published. |
 | `notaio_reconcile_errors_total` | counter |  | Reconciles that returned an error and were retried. |
 | `notaio_fail_open_total` | counter | `check` | Publications refused because the bundle failed a check the evaluator should have made. Must be 0. |
+| `notaio_admission_installed` | gauge | `policy` | 1 when the admission policy is installed and enforcing, 0 when it is missing, not bound to Deny, does not match every policy kind, or cannot be read. Must be 1. |

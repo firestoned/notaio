@@ -39,6 +39,8 @@ pub struct Counters {
     /// 1 on the replica holding the leader Lease, 0 on the others (ADR-0011).
     pub leader: Gauge,
     fail_open: Family<Labels, Counter>,
+    /// 1 for each shipped admission policy found installed and enforcing, 0 otherwise (ADR-0040).
+    admission: Family<Labels, Gauge>,
 }
 
 impl Counters {
@@ -47,6 +49,14 @@ impl Counters {
         self.fail_open
             .get_or_create(&vec![("check".to_string(), check.to_string())])
             .inc();
+    }
+
+    /// Record whether the admission policy `policy` (one of `crate::admission::EXPECTED`) is
+    /// installed and enforcing (ADR-0040).
+    pub fn set_admission_installed(&self, policy: &str, installed: bool) {
+        self.admission
+            .get_or_create(&vec![("policy".to_string(), policy.to_string())])
+            .set(i64::from(installed));
     }
 }
 
@@ -271,6 +281,20 @@ pub fn render(counters: &Counters, snap: &Snapshot<'_>) -> String {
         "notaio_fail_open",
         "Publications refused because the bundle failed a check the evaluator should have made. Must be 0",
         counters.fail_open.clone(),
+    );
+
+    // Both policies are present from the start, at 0 until a check finds them, so "must be 1" is a
+    // series, not an absence (ADR-0040).
+    for expected in &crate::admission::EXPECTED {
+        let _ = counters
+            .admission
+            .get_or_create(&label(&[("policy", expected.policy)]));
+    }
+    registry.register(
+        "notaio_admission_installed",
+        "1 when the admission policy is installed and enforcing, 0 when it is missing, not bound to Deny, \
+         does not match every policy kind, or cannot be read. Must be 1",
+        counters.admission.clone(),
     );
 
     let mut out = String::new();
