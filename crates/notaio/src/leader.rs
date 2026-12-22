@@ -27,6 +27,63 @@ pub const RENEW_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
 pub const RENEW_DEADLINE: SignedDuration = SignedDuration::from_secs(10);
 /// How often a follower checks whether the Lease is free.
 pub const RETRY_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
+/// How long a new leader waits for a cache's first full list before it gives the Lease up and
+/// exits (ADR-0037). The audience list is small; a wait this long means the API server is
+/// unreachable or refusing the list, and a restart is the answer to both.
+pub const CACHE_FILL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// Why a leader stopped leading.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum LeadError {
+    /// The Lease was lost (`Elector::hold` returned): another replica may already lead.
+    #[error("stopped leading: {0}")]
+    Lost(String),
+    /// A cache had no full list within `CACHE_FILL_TIMEOUT` (ADR-0037).
+    #[error("the {cache} cache had no full list after {after:?}")]
+    CacheTimedOut {
+        cache: &'static str,
+        after: std::time::Duration,
+    },
+    /// A cache's writer went away before its first full list.
+    #[error("the {cache} cache never filled: its watch stopped")]
+    CacheClosed { cache: &'static str },
+}
+
+/// Waits for a cache's first full list (`ready`, a store's `wait_until_ready`), at most `limit`.
+///
+/// # Errors
+/// `LeadError::CacheTimedOut` when `limit` passes first, `LeadError::CacheClosed` when `ready`
+/// fails.
+pub async fn wait_for_cache<E>(
+    cache: &'static str,
+    ready: impl std::future::Future<Output = Result<(), E>>,
+    limit: std::time::Duration,
+) -> Result<(), LeadError> {
+    match tokio::time::timeout(limit, ready).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(_)) => Err(LeadError::CacheClosed { cache }),
+        Err(_) => Err(LeadError::CacheTimedOut {
+            cache,
+            after: limit,
+        }),
+    }
+}
+
+/// Runs a leader's `work` while `hold` (`Elector::hold`) keeps the Lease renewed; whichever ends
+/// first decides. `hold` is polled from the start, so the Lease is renewed while `work` still waits
+/// for its caches (ADR-0011 decision 3, ADR-0037).
+///
+/// # Errors
+/// `LeadError::Lost` with `hold`'s reason when the Lease is lost first, or `work`'s own error.
+pub async fn while_holding<T>(
+    hold: impl std::future::Future<Output = String>,
+    work: impl std::future::Future<Output = Result<T, LeadError>>,
+) -> Result<T, LeadError> {
+    tokio::select! {
+        out = work => out,
+        reason = hold => Err(LeadError::Lost(reason)),
+    }
+}
 
 /// What a Lease says, as `decide` needs it.
 #[derive(Debug, Clone, PartialEq, Eq)]

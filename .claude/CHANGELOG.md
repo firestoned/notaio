@@ -2,6 +2,73 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-21 16:00] - One undecodable object never stops a watch; CRD integer and timestamp bounds (ADR-0037)
+
+**Author:** Erick Bourgeois
+
+### Added
+- `docs/adr/0037-one-undecodable-object-never-stops-a-watch.md`, with its site stub, index row and
+  nav entry.
+- `crates/notaio/src/decode.rs`: watches and lists that decode one object at a time. Every watch
+  lists and watches `DynamicObject` and converts each object to its kind on its own; an object
+  that does not convert is skipped, logged at warning with its kind, namespace, name and the
+  decode error, and counted. An object already cached that stops decoding is removed from the
+  cache, as for a delete.
+- Metric `notaio_undecodable_objects_total{kind}`, every watched kind present at 0 from the start.
+- `crates/notaio/src/leader.rs`: `CACHE_FILL_TIMEOUT` (120 seconds), `LeadError`,
+  `wait_for_cache` and `while_holding`.
+- `docs/src/guides/observability.md`: the new counter and a `NotaioUndecodableObject` alert.
+  `docs/src/guides/troubleshooting.md`: a skipped object, and a leader whose audience cache did not
+  fill.
+
+### Changed
+- `crates/notaio/src/bin/crdgen.rs`: `uint32` fields get `maximum: 4294967295` and `uint64` fields
+  `maximum: 9223372036854774784` (the largest float64 at or below `i64::MAX`) when their format is
+  rewritten to `int64`; every `format: date-time` gets a pattern of the RFC 3339 forms jiff parses
+  (years 0000 to 9998, upper case `T`, at most nine fractional digits, offsets within 23:59). The
+  comment that said validation does not change is corrected. `deploy/crds/` regenerated.
+- `crates/notaio/src/main.rs`: every controller and trigger watch, and the listener's caches, use
+  the per-object watch (`Controller::for_stream`, `watches_stream`). The leader polls its Lease
+  renewal from the moment it acquires it, concurrently with the audience cache wait, which is
+  bounded by `CACHE_FILL_TIMEOUT`; on timeout it releases the Lease and exits with a named error.
+- `crates/notaio/src/reconcile.rs`: the namespace's grants and policies are listed one object at a
+  time, so one undecodable grant or policy no longer fails every reconcile in its namespace; an
+  undecodable grant is never applied.
+- `crates/notaio/Cargo.toml`: kube's `unstable-runtime` feature (for the stream API); dev-dependency
+  `regex` (already in the graph through `tracing-subscriber`; MIT or Apache-2.0) and tokio's
+  `test-util`.
+- `docs/architecture.md`: the leader renews while its caches fill; one object cannot stop a watch.
+- `docs/threat-model-mapping.md`: full pass, stamp bumped with ADR-0037; one row added to
+  "Implemented here". No other row changed, no AIR control moved.
+- `docs/src/reference/metrics.md` regenerated.
+
+### Why
+The CRD schema admitted values the controller's types refuse: a `u32` above `u32::MAX`, a
+timestamp with ten fractional digits or a `+99:00` offset. kube's typed watcher decodes a list page
+as a whole, so one such object kept a cluster-wide watch from ever filling: no policy reconciled,
+the audience cache never filled while the leader waited on it without renewing its Lease, and
+`/readyz` stayed 503. Admission now refuses those values, and the controller survives one that is
+stored anyway.
+
+### Upgrading
+Apply the new CRDs before or with the controller. The API server now refuses an unsigned integer
+above its type's maximum and a timestamp outside the pattern, including a lower case `t` or `z`
+and a year of 9999. Such an object could not be decoded by the controller before either.
+
+### Tests
+- `crdgen_tests` (unit): every non-negative integer in every CRD has a maximum; the `u32` bound is
+  `u32::MAX`; the `u64` bound survives float64 and fits int64; every timestamp has the pattern; what
+  the pattern accepts jiff parses; what jiff refuses the pattern refuses; what the controller
+  writes matches.
+- `decode_tests` (unit) and `tests/decode.rs` (integration): a list page with one bad item yields
+  the good ones and names the bad one; a store fills and is ready; an object that stops decoding
+  leaves the cache; watch errors pass through.
+- `leader_tests::the_lease_is_renewed_while_the_audience_cache_waits` (paused clock), and the
+  cache that fills, the Lease lost while waiting, a watch that stopped.
+- `metrics_tests`: the counter's series exist from the start and accumulate.
+- `e2e_install`: an out-of-range integer and three timestamps jiff refuses are refused at admission
+  (server-side dry run), with in-range controls admitted.
+
 ## [2026-12-21 16:00] - Endpoint rule paths and every authored list are bounded; L028 coverage matched in polynomial time (ADR-0039)
 
 **Author:** Erick Bourgeois

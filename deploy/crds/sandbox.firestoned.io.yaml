@@ -73,6 +73,8 @@ spec:
                     lastTransitionTime:
                       description: When the status last changed.
                       format: date-time
+                      pattern: >-
+                        ^([0-8][0-9]{3}|9[0-8][0-9]{2}|99[0-8][0-9]|999[0-8])-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]{1,9})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$
                       type: string
                     message:
                       description: A human-readable explanation, with lint codes when findings caused it.
@@ -218,6 +220,7 @@ spec:
                     ttlSeconds:
                       description: Requested token lifetime. Defaults to the K5.1 ceiling when omitted.
                       format: int64
+                      maximum: 4294967295
                       minimum: 0.0
                       nullable: true
                       type: integer
@@ -233,16 +236,19 @@ spec:
                   maxEgressBytes:
                     description: The most bytes of egress per lease.
                     format: int64
+                    maximum: 9223372036854774784
                     minimum: 0.0
                     type: integer
                   maxToolCalls:
                     description: The most tool calls per lease.
                     format: int64
+                    maximum: 4294967295
                     minimum: 0.0
                     type: integer
                   maxWallClockSeconds:
                     description: The most wall-clock time per lease, in seconds.
                     format: int64
+                    maximum: 4294967295
                     minimum: 0.0
                     type: integer
                 required:
@@ -336,6 +342,7 @@ spec:
                   maxDurationSeconds:
                     description: The longest a sandbox may run, in seconds.
                     format: int64
+                    maximum: 4294967295
                     minimum: 0.0
                     type: integer
                 required:
@@ -407,10 +414,13 @@ spec:
                 description: When the published bundle stops being valid.
                 format: date-time
                 nullable: true
+                pattern: >-
+                  ^([0-8][0-9]{3}|9[0-8][0-9]{2}|99[0-8][0-9]|999[0-8])-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]{1,9})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$
                 type: string
               bundleVersion:
                 description: Monotonic version of the compiled content. Bumps only when the content changes.
                 format: int64
+                maximum: 9223372036854774784
                 minimum: 0.0
                 nullable: true
                 type: integer
@@ -425,6 +435,8 @@ spec:
                     lastTransitionTime:
                       description: When the status last changed.
                       format: date-time
+                      pattern: >-
+                        ^([0-8][0-9]{3}|9[0-8][0-9]{2}|99[0-8][0-9]|999[0-8])-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]{1,9})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$
                       type: string
                     message:
                       description: A human-readable explanation, with lint codes when findings caused it.
@@ -515,6 +527,7 @@ spec:
                         ttlSeconds:
                           description: The token lifetime, in seconds.
                           format: int64
+                          maximum: 4294967295
                           minimum: 0.0
                           type: integer
                       required:
@@ -531,6 +544,7 @@ spec:
                   leaseMaxSeconds:
                     description: The longest lease, in seconds.
                     format: int64
+                    maximum: 4294967295
                     minimum: 0.0
                     type: integer
                   tools:
@@ -552,6 +566,8 @@ spec:
                 description: The soonest expiry among the active grants.
                 format: date-time
                 nullable: true
+                pattern: >-
+                  ^([0-8][0-9]{3}|9[0-8][0-9]{2}|99[0-8][0-9]|999[0-8])-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]{1,9})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$
                 type: string
               observedGeneration:
                 description: The generation the status was computed from.
@@ -644,6 +660,8 @@ spec:
               expiresAt:
                 description: When it ends. At most 90, 30 or 7 days away for R1, R2 or R3 (lint L012).
                 format: date-time
+                pattern: >-
+                  ^([0-8][0-9]{3}|9[0-8][0-9]{2}|99[0-8][0-9]|999[0-8])-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]{1,9})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$
                 type: string
               knob:
                 description: |-
@@ -689,6 +707,8 @@ spec:
                     lastTransitionTime:
                       description: When the status last changed.
                       format: date-time
+                      pattern: >-
+                        ^([0-8][0-9]{3}|9[0-8][0-9]{2}|99[0-8][0-9]|999[0-8])-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]{1,9})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$
                       type: string
                     message:
                       description: A human-readable explanation, with lint codes when findings caused it.
@@ -835,6 +855,7 @@ spec:
                     maxTtlSeconds:
                       description: The longest token lifetime, in seconds.
                       format: int64
+                      maximum: 4294967295
                       minimum: 0.0
                       type: integer
                     name:
@@ -871,6 +892,7 @@ spec:
               maxLeaseSeconds:
                 description: The longest lease, in seconds.
                 format: int64
+                maximum: 4294967295
                 minimum: 0.0
                 type: integer
               tools:
@@ -1098,6 +1120,7 @@ spec:
                   The longest token lifetime any grant may have (L028), and no more than the
                   ceiling's (L014).
                 format: int64
+                maximum: 4294967295
                 minimum: 0.0
                 type: integer
               role:
@@ -1172,6 +1195,8 @@ spec:
                 description: When the published bundle stops being valid.
                 format: date-time
                 nullable: true
+                pattern: >-
+                  ^([0-8][0-9]{3}|9[0-8][0-9]{2}|99[0-8][0-9]|999[0-8])-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]{1,9})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$
                 type: string
               bundleTraps:
                 description: |-
@@ -1190,6 +1215,7 @@ spec:
               bundleVersion:
                 description: Monotonic version of the definition. Bumps only when the content changes.
                 format: int64
+                maximum: 9223372036854774784
                 minimum: 0.0
                 nullable: true
                 type: integer
@@ -1204,6 +1230,8 @@ spec:
                     lastTransitionTime:
                       description: When the status last changed.
                       format: date-time
+                      pattern: >-
+                        ^([0-8][0-9]{3}|9[0-8][0-9]{2}|99[0-8][0-9]|999[0-8])-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]{1,9})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$
                       type: string
                     message:
                       description: A human-readable explanation, with lint codes when findings caused it.
@@ -1424,10 +1452,13 @@ spec:
                 description: When the published bundle stops being valid.
                 format: date-time
                 nullable: true
+                pattern: >-
+                  ^([0-8][0-9]{3}|9[0-8][0-9]{2}|99[0-8][0-9]|999[0-8])-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]{1,9})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$
                 type: string
               bundleVersion:
                 description: Monotonic version of the catalogue. Bumps only when the content changes.
                 format: int64
+                maximum: 9223372036854774784
                 minimum: 0.0
                 nullable: true
                 type: integer
@@ -1442,6 +1473,8 @@ spec:
                     lastTransitionTime:
                       description: When the status last changed.
                       format: date-time
+                      pattern: >-
+                        ^([0-8][0-9]{3}|9[0-8][0-9]{2}|99[0-8][0-9]|999[0-8])-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]{1,9})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$
                       type: string
                     message:
                       description: A human-readable explanation, with lint codes when findings caused it.

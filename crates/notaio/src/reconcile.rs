@@ -7,7 +7,7 @@ use std::time::Duration as StdDuration;
 use jiff::{SignedDuration, Timestamp};
 use k8s_openapi::api::core::v1::{ConfigMap, ObjectReference};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
-use kube::api::{Api, ListParams, Patch, PatchParams};
+use kube::api::{Api, Patch, PatchParams};
 use kube::runtime::controller::Action;
 use kube::runtime::events::{Event, EventType, Recorder};
 use kube::runtime::reflector::Store;
@@ -135,7 +135,13 @@ pub async fn reconcile_policy(policy: Arc<SandboxPolicy>, ctx: Arc<Ctx>) -> Resu
         .get_opt(&policy.spec.profile_ref)
         .await?;
     let grants_api: Api<KnobGrant> = Api::namespaced(client.clone(), &ns);
-    let grants = grants_api.list(&ListParams::default()).await?.items;
+    // One at a time: a grant that does not decode is skipped and counted, never applied, and does
+    // not stop every reconcile in the namespace (ADR-0037).
+    let grants: Vec<KnobGrant> = notaio::decode::list(
+        &notaio::decode::api_namespaced::<KnobGrant>(client.clone(), &ns),
+        &ctx.counters,
+    )
+    .await?;
     // The approved maximum exposure has the policy's own name (ADR-0007). None fails closed.
     let exposure_ceiling = Api::<ExposureCeiling>::namespaced(client.clone(), &ns)
         .get_opt(&name)
@@ -163,10 +169,13 @@ pub async fn reconcile_policy(policy: Arc<SandboxPolicy>, ctx: Arc<Ctx>) -> Resu
     // includes from it by name, and reports one that is missing as `IncludeNotFound`; and the
     // policies that include this one are its `includedBy`. Read from the API, not a cache, so a
     // composite is never compiled from an include older than what the reconcile was woken for.
-    let namespace_policies = Api::<SandboxPolicy>::namespaced(client.clone(), &ns)
-        .list(&ListParams::default())
-        .await?
-        .items;
+    // One that does not decode is skipped and counted (ADR-0037): an include missing for that
+    // reason is reported like any missing include.
+    let namespace_policies: Vec<SandboxPolicy> = notaio::decode::list(
+        &notaio::decode::api_namespaced::<SandboxPolicy>(client.clone(), &ns),
+        &ctx.counters,
+    )
+    .await?;
 
     let prev = policy.status.clone().unwrap_or_default();
     let (prev_version, prev_digest) = match (prev.bundle_version, cm_version) {

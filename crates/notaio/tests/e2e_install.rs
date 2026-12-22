@@ -11,12 +11,15 @@
 mod common;
 
 use k8s_openapi::api::apps::v1::Deployment;
-use kube::api::PostParams;
-use kube::Api;
-use sandboxpolicy_api::{SandboxPolicy, SandboxProfile};
-use serde_json::Value;
+use kube::api::{ApiResource, DynamicObject, PostParams};
+use kube::{Api, Client};
+use sandboxpolicy_api::{KnobGrant, SandboxPolicy, SandboxProfile};
+use serde_json::{json, Value};
 
-use common::{client, condition_true, controller_get, controller_namespace, wait_for};
+use common::{
+    client, condition_true, controller_get, controller_namespace, hardened_policy,
+    package_install_grant, policy_namespace, unique_name, wait_for,
+};
 
 /// Names of the built-in profiles, read from the generated manifest the Makefile applied.
 fn builtin_profile_names() -> Vec<String> {
@@ -167,5 +170,75 @@ async fn the_api_server_refuses_a_rule_list_or_path_past_its_bound() {
             }
             Err(e) => panic!("the API server could not be asked: {e}"),
         }
+    }
+}
+
+/// A server-side dry run of `obj` as kind `K` in the policy namespace: the HTTP status, 201 when
+/// admitted. Nothing is stored.
+async fn dry_run<K: kube::Resource<DynamicType = ()>>(client: &Client, obj: Value) -> u16 {
+    let api: Api<DynamicObject> = Api::namespaced_with(
+        client.clone(),
+        &policy_namespace(),
+        &ApiResource::erase::<K>(&()),
+    );
+    let obj: DynamicObject = serde_json::from_value(obj).unwrap();
+    let params = PostParams {
+        dry_run: true,
+        ..Default::default()
+    };
+    match api.create(&params, &obj).await {
+        Ok(_) => 201,
+        Err(kube::Error::Api(s)) => s.code,
+        Err(e) => panic!("dry run failed before the API server answered: {e}"),
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs a kind cluster: make kind-e2e-install"]
+async fn an_out_of_range_integer_is_refused_at_admission() {
+    // ADR-0037: the API server refuses what the controller cannot decode, so one object can never
+    // reach a watch it would stop. The in-range value is the control: the refusal is the bound.
+    let client = client().await;
+    let ns = policy_namespace();
+    let with_lease = |max: Value| {
+        let mut p = hardened_policy(&unique_name("lease"), &ns);
+        p["spec"]["lease"] = json!({ "maxDurationSeconds": max, "maxConcurrent": 1 });
+        p
+    };
+    assert_eq!(
+        dry_run::<SandboxPolicy>(&client, with_lease(json!(4_294_967_295_u64))).await,
+        201,
+        "u32::MAX is in range"
+    );
+    assert_eq!(
+        dry_run::<SandboxPolicy>(&client, with_lease(json!(4_294_967_296_u64))).await,
+        422,
+        "one past u32::MAX must be refused"
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs a kind cluster: make kind-e2e-install"]
+async fn a_timestamp_the_controller_cannot_parse_is_refused_at_admission() {
+    let client = client().await;
+    let ns = policy_namespace();
+    let grant = |expires: Option<&str>| {
+        let mut g = package_install_grant(&unique_name("expiry"), &ns, "p");
+        if let Some(e) = expires {
+            g["spec"]["expiresAt"] = json!(e);
+        }
+        g
+    };
+    assert_eq!(dry_run::<KnobGrant>(&client, grant(None)).await, 201);
+    for bad in [
+        "2027-01-01T00:00:00.1234567890Z",
+        "2027-01-01T00:00:00+99:00",
+        "9999-12-31T23:00:00Z",
+    ] {
+        assert_eq!(
+            dry_run::<KnobGrant>(&client, grant(Some(bad))).await,
+            422,
+            "{bad} must be refused"
+        );
     }
 }

@@ -72,6 +72,7 @@ kubectl -n notaio-system logs deploy/notaio | grep -i openbao
 | Exits at start: binding the health and metrics listener | Port 8080 is taken, or `NOTAIO_HTTP_ADDR` is invalid. |
 | Exits at start: `NOTAIO_POD_NAME is required` | The Deployment lost its downward API env; it is the replica's identity in leader election. |
 | Restarts with `stopped leading` in the last log | The leader could not renew its Lease for 10 seconds (the API server was unreachable or slow), or found another holder. It restarts as a follower; one restart is normal after an API server outage. |
+| Restarts with `the SandboxAudience cache had no full list after 120s` in the last log | The new leader could not list SandboxAudience objects within two minutes. It gives the Lease up and restarts, so the other replica can try. Check its RBAC and the NetworkPolicy egress to the API server. |
 | Running, `/readyz` 503 | The controller cannot list a kind: check its RBAC and the NetworkPolicy egress to the API server. |
 | `ImagePullBackOff` | The image reference; install from a release manifest, which pins it by digest. |
 
@@ -86,6 +87,15 @@ kubectl -n notaio-system logs <pod> | grep -i lease
 
 No holder, and `Lease check failed` in the logs, means neither replica can create or update it:
 check the `notaio-leader` Role and RoleBinding in the controller's namespace.
+
+## An object is ignored, with `skipped an object that does not decode` in the logs
+
+The object is in the cluster, but its content does not decode into its kind: a value out of range
+for its field, or a timestamp the controller cannot parse. The CRDs refuse such values, so it was
+stored under an older CRD or by something that bypasses validation. The controller skips it, keeps
+reconciling everything else, and counts it in `notaio_undecodable_objects_total{kind}`. A policy in
+this state is not reconciled, so its last bundle expires. The log line names the kind, namespace,
+name and what was refused; fix the field or delete the object.
 
 ## A policy never gets a status, or keeps an old one
 

@@ -20,6 +20,7 @@ use std::sync::Arc;
 use clap::Parser;
 use futures::StreamExt;
 use jiff::{SignedDuration, Timestamp};
+use kube::api::DynamicObject;
 use kube::runtime::controller::Controller;
 use kube::runtime::events::{Recorder, Reporter};
 use kube::runtime::reflector::{self, ObjectRef, Store};
@@ -31,9 +32,10 @@ use notaio::cli::{
     ENV_BUNDLE_SCHEMA, ENV_HTTP_ADDR, ENV_LOG_JSON, ENV_NAMESPACE, ENV_POD_NAME,
     ENV_TLS_REQUIRE_PQ, ENV_TRAP_CATALOGUE,
 };
+use notaio::decode;
 use notaio::http::Observed;
 use notaio::include::related;
-use notaio::leader::Elector;
+use notaio::leader::{wait_for_cache, while_holding, Elector, LeadError, CACHE_FILL_TIMEOUT};
 use notaio::metrics::{Counters, Snapshot};
 use notaio::watch::deserves_warning;
 use sandboxpolicy_api::{
@@ -99,20 +101,44 @@ impl Observed for Observer {
     }
 }
 
-/// A cache of every `K`, and the watch that fills it. Watch errors are retried with backoff.
-fn cache<K>(api: Api<K>, kind: &'static str) -> (Store<K>, impl std::future::Future<Output = ()>)
-where
-    K: kube::Resource
+/// The bounds every watched kind meets. Every kind is a custom resource, so its dynamic type is `()`.
+trait Watched:
+    kube::Resource<DynamicType = ()>
+    + Clone
+    + serde::de::DeserializeOwned
+    + std::fmt::Debug
+    + Send
+    + Sync
+    + 'static
+{
+}
+
+impl<K> Watched for K where
+    K: kube::Resource<DynamicType = ()>
         + Clone
         + serde::de::DeserializeOwned
         + std::fmt::Debug
         + Send
         + Sync
-        + 'static,
-    K::DynamicType: Default + Eq + std::hash::Hash + Clone,
+        + 'static
 {
+}
+
+/// A cache of every `K` `api` sees, and the watch that fills it. Watch errors are retried with
+/// backoff; an object that does not decode is skipped and counted (ADR-0037).
+fn cache<K: Watched>(
+    api: Api<DynamicObject>,
+    kind: &'static str,
+    counters: &Counters,
+) -> (Store<K>, impl std::future::Future<Output = ()>) {
     let (store, writer) = reflector::store();
-    let task = reflector::reflector(writer, watcher(api, watcher::Config::default()))
+    let events = decode::watch(
+        api,
+        watcher::Config::default(),
+        Some(store.clone()),
+        counters.clone(),
+    );
+    let task = reflector::reflector(writer, events)
         .default_backoff()
         .touched_objects()
         .for_each(move |res| async move {
@@ -121,6 +147,30 @@ where
             }
         });
     (store, task)
+}
+
+/// A controller for `K`, fed by a watch that decodes one object at a time (ADR-0037). The same as
+/// `Controller::new`, which decodes a whole list page at once.
+fn controller<K: Watched>(
+    api: Api<DynamicObject>,
+    config: watcher::Config,
+    counters: &Counters,
+) -> Controller<K> {
+    let (store, writer) = reflector::store();
+    let events = decode::watch(api, config, Some(store.clone()), counters.clone());
+    Controller::for_stream(
+        reflector::reflector(writer, events).applied_objects(),
+        store,
+    )
+}
+
+/// The objects of a related kind `K` that trigger reconciles, decoded one at a time (ADR-0037).
+/// The same as what `Controller::watches` watches.
+fn triggers<K: Watched>(
+    api: Api<DynamicObject>,
+    counters: &Counters,
+) -> impl futures::Stream<Item = Result<K, watcher::Error>> + Send {
+    decode::watch::<K>(api, watcher::Config::default(), None, counters.clone()).touched_objects()
 }
 
 fn run_lint(args: &LintArgs) -> ExitCode {
@@ -238,13 +288,13 @@ async fn run_controller() -> anyhow::Result<()> {
     spawn_tls_probes(&kube_config, signer.clone());
     let client = Client::try_from(kube_config)?;
     // Every audience definition, cached for both controllers, only when audiences are on.
-    let audiences_api: Api<SandboxAudience> = Api::all(client.clone());
+    let counters = Counters::default();
+    let audiences_api = decode::api_all::<SandboxAudience>(client.clone());
     let audience_cache = platform_namespace
         .as_ref()
-        .map(|_| cache(audiences_api.clone(), "audience"));
+        .map(|_| cache::<SandboxAudience>(audiences_api.clone(), "audience", &counters));
     let audience_store = audience_cache.as_ref().map(|(store, _)| store.clone());
     let elector = Elector::new(client.clone(), &namespace, &identity);
-    let counters = Counters::default();
     let reporter = Reporter {
         controller: "notaio".to_string(),
         instance: Some(identity.clone()),
@@ -267,33 +317,38 @@ async fn run_controller() -> anyhow::Result<()> {
         .await
         .map_err(|e| anyhow::anyhow!("binding the health and metrics listener on {addr}: {e}"))?;
 
-    let policies: Api<SandboxPolicy> = Api::all(client.clone());
-    let profiles: Api<SandboxProfile> = Api::all(client.clone());
-    let grants: Api<KnobGrant> = Api::all(client.clone());
+    // Every watch decodes one object at a time, so one object that does not decode is skipped and
+    // counted instead of failing the list for every other (ADR-0037).
+    let policies = decode::api_all::<SandboxPolicy>(client.clone());
+    let profiles = decode::api_all::<SandboxProfile>(client.clone());
+    let grants = decode::api_all::<KnobGrant>(client.clone());
     // The listener's own caches, one per kind, for readiness and the gauges. Not the
     // controllers' stores: a store's readiness wakes only one waiter, and the controller is
     // already waiting on its own, so a second waiter there could stall either of them.
-    let (policy_cache, policy_cache_task) = cache(policies.clone(), "policy");
-    let (profile_cache, profile_cache_task) = cache(profiles.clone(), "profile");
-    let (grant_cache, grant_cache_task) = cache(grants.clone(), "grant");
-    let exposure_ceilings: Api<ExposureCeiling> = Api::all(client.clone());
+    let (policy_cache, policy_cache_task) = cache(policies.clone(), "policy", &counters);
+    let (profile_cache, profile_cache_task) = cache(profiles.clone(), "profile", &counters);
+    let (grant_cache, grant_cache_task) = cache(grants.clone(), "grant", &counters);
+    let exposure_ceilings = decode::api_all::<ExposureCeiling>(client.clone());
 
-    let mut policy_controller = Controller::new(policies.clone(), watcher::Config::default());
+    let mut policy_controller =
+        controller::<SandboxPolicy>(policies.clone(), watcher::Config::default(), &counters);
     let store = policy_controller.store();
     // A policy's change re-evaluates the policies that include it and the ones it includes
     // (ADR-0023): their effective content, or their `includedBy`, may have moved. Deletions too.
     let include_store = store.clone();
-    policy_controller = policy_controller.watches(policies, watcher::Config::default(), move |p| {
-        let all = include_store.state();
-        related(all.iter().map(|a| &**a), &p)
-    });
+    policy_controller = policy_controller.watches_stream(
+        triggers::<SandboxPolicy>(policies, &counters),
+        move |p| {
+            let all = include_store.state();
+            related(all.iter().map(|a| &**a), &p)
+        },
+    );
     if let Some(platform) = platform_namespace.clone() {
         // An audience change re-evaluates every policy that grants it (ADR-0020): in every
         // namespace for a platform audience, in its own namespace for a team audience.
         let store = store.clone();
-        policy_controller = policy_controller.watches(
-            audiences_api.clone(),
-            watcher::Config::default(),
+        policy_controller = policy_controller.watches_stream(
+            triggers::<SandboxAudience>(audiences_api.clone(), &counters),
             move |a| {
                 let name = kube::ResourceExt::name_any(&a);
                 let ns = kube::ResourceExt::namespace(&a).unwrap_or_default();
@@ -310,28 +365,34 @@ async fn run_controller() -> anyhow::Result<()> {
     }
     let policy_task = policy_controller
         // A profile change re-evaluates every policy that references it.
-        .watches(profiles.clone(), watcher::Config::default(), move |p| {
-            let name = kube::ResourceExt::name_any(&p);
-            store
-                .state()
-                .into_iter()
-                .filter(|pol| pol.spec.profile_ref == name)
-                .map(|pol| ObjectRef::from_obj(&*pol))
-                .collect::<Vec<_>>()
-        })
+        .watches_stream(
+            triggers::<SandboxProfile>(profiles.clone(), &counters),
+            move |p| {
+                let name = kube::ResourceExt::name_any(&p);
+                store
+                    .state()
+                    .into_iter()
+                    .filter(|pol| pol.spec.profile_ref == name)
+                    .map(|pol| ObjectRef::from_obj(&*pol))
+                    .collect::<Vec<_>>()
+            },
+        )
         // A grant change re-evaluates the policy it names.
-        .watches(grants, watcher::Config::default(), |g| {
+        .watches_stream(triggers::<KnobGrant>(grants, &counters), |g: KnobGrant| {
             let ns = kube::ResourceExt::namespace(&g);
             let mut r = ObjectRef::<SandboxPolicy>::new(&g.spec.policy_ref);
             r.namespace = ns;
             Some(r)
         })
         // A ceiling change re-evaluates the policy with its name (ADR-0007).
-        .watches(exposure_ceilings, watcher::Config::default(), |c| {
-            let mut r = ObjectRef::<SandboxPolicy>::new(&kube::ResourceExt::name_any(&c));
-            r.namespace = kube::ResourceExt::namespace(&c);
-            Some(r)
-        })
+        .watches_stream(
+            triggers::<ExposureCeiling>(exposure_ceilings, &counters),
+            |c: ExposureCeiling| {
+                let mut r = ObjectRef::<SandboxPolicy>::new(&kube::ResourceExt::name_any(&c));
+                r.namespace = kube::ResourceExt::namespace(&c);
+                Some(r)
+            },
+        )
         .shutdown_on_signal()
         .run(reconcile_policy, error_policy, ctx.clone())
         .for_each(|res| async move {
@@ -348,7 +409,11 @@ async fn run_controller() -> anyhow::Result<()> {
     let audience_task: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> =
         match (platform_namespace.clone(), audience_store.clone()) {
             (Some(platform), Some(all)) => {
-                let controller = Controller::new(audiences_api.clone(), watcher::Config::default());
+                let controller = controller::<SandboxAudience>(
+                    audiences_api.clone(),
+                    watcher::Config::default(),
+                    &counters,
+                );
                 let own = controller.store();
                 let actx = Arc::new(AudienceCtx {
                     ctx: ctx.clone(),
@@ -359,9 +424,8 @@ async fn run_controller() -> anyhow::Result<()> {
                     controller
                         // A change to one audience can move a collision finding (L024, L025) on
                         // another: re-evaluate every audience that shares its name or an endpoint.
-                        .watches(
-                            audiences_api.clone(),
-                            watcher::Config::default(),
+                        .watches_stream(
+                            triggers::<SandboxAudience>(audiences_api.clone(), &counters),
                             move |a| colliding(&own, &a),
                         )
                         .shutdown_on_signal()
@@ -385,10 +449,11 @@ async fn run_controller() -> anyhow::Result<()> {
     let traps_task: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> =
         match trap_catalogue.as_deref() {
             Some(name) => {
-                let api: Api<SandboxTrapCatalogue> = Api::namespaced(client.clone(), &namespace);
+                let api =
+                    decode::api_namespaced::<SandboxTrapCatalogue>(client.clone(), &namespace);
                 let only = watcher::Config::default().fields(&format!("metadata.name={name}"));
                 Box::pin(
-                    Controller::new(api, only)
+                    controller::<SandboxTrapCatalogue>(api, only, &counters)
                         .shutdown_on_signal()
                         .run(reconcile_trap_catalogue, error_trap_catalogue, ctx.clone())
                         .for_each(|res| async move {
@@ -409,7 +474,8 @@ async fn run_controller() -> anyhow::Result<()> {
             None => Box::pin(futures::future::ready(())),
         };
 
-    let profile_controller = Controller::new(profiles, watcher::Config::default());
+    let profile_controller =
+        controller::<SandboxProfile>(profiles, watcher::Config::default(), &counters);
     let observer = Arc::new(Observer {
         leading: elector.leading(),
         policies: policy_cache,
@@ -473,24 +539,33 @@ async fn run_controller() -> anyhow::Result<()> {
             return Ok(());
         }
     }
-    // A policy or an audience evaluated against a half-filled cache would see definitions missing
-    // (L027) or collisions absent (L024, L025): wait for the first full list. The only waiter.
-    if let Some(store) = &audience_store {
-        if store.wait_until_ready().await.is_err() {
-            anyhow::bail!("the SandboxAudience cache never filled");
+    // From here the Lease is renewed while the leader waits for its caches and while it works: the
+    // wait must never stop the renewals (ADR-0011 decision 3, ADR-0037).
+    let lead = async {
+        // A policy or an audience evaluated against a half-filled cache would see definitions
+        // missing (L027) or collisions absent (L024, L025): wait for the first full list, bounded.
+        // The only waiter.
+        if let Some(store) = &audience_store {
+            wait_for_cache(
+                "SandboxAudience",
+                store.wait_until_ready(),
+                CACHE_FILL_TIMEOUT,
+            )
+            .await?;
         }
-    }
-    let outcome = tokio::select! {
-        () = async { futures::join!(policy_task, profile_task, audience_task, traps_task); } => Ok(()),
-        // Losing the Lease ends the process; the pod restarts as a follower.
-        reason = elector.hold() => Err(anyhow::anyhow!("stopped leading: {reason}")),
+        futures::join!(policy_task, profile_task, audience_task, traps_task);
+        Ok(())
     };
-    if outcome.is_ok() {
+    // Losing the Lease ends the process; the pod restarts as a follower.
+    let outcome = while_holding(elector.hold(), lead).await;
+    // A lost Lease is already someone else's. Otherwise (a clean shutdown, or a cache that never
+    // filled) give it up, so the other replica takes over at once.
+    if !matches!(outcome, Err(LeadError::Lost(_))) {
         elector.release().await;
     }
     server.abort();
     caches.abort();
-    outcome
+    outcome.map_err(anyhow::Error::from)
 }
 
 /// The audiences in `store` that collide with `a` on its name or an endpoint (ADR-0020,

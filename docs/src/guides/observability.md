@@ -39,6 +39,12 @@ generated from what notaio serves. Two must stay at 0: `notaio_relaxations_past_
 series. Counters reset when the pod restarts. Both must-be-zero series exist at 0 from the start,
 so an alert compares a value, not an absence.
 
+`notaio_undecodable_objects_total{kind}` counts objects a watch skipped because they do not decode
+into their kind. The controller keeps working without them, but such an object is never reconciled
+and gets no status, so the log line `skipped an object that does not decode`, which names its kind,
+namespace and name, is the only other place it shows. Every watch of a kind counts it, and again on
+every relist, so alert on an increase rather than a value.
+
 ## Alerts to start from
 
 ```yaml
@@ -74,6 +80,11 @@ groups:
         expr: sum(notaio_policies{reason!="Published"}) > 0
         for: 30m
         labels: { severity: info }
+      - alert: NotaioUndecodableObject
+        expr: increase(notaio_undecodable_objects_total[15m]) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "A {{ $labels.kind }} does not decode and is skipped: see the controller log for its name"
       - alert: NotaioNoLeader
         expr: sum(notaio_leader) != 1
         for: 2m

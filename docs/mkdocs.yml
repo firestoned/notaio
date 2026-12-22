@@ -212,6 +212,7 @@ nav:
       - "ADR-0034: A signed key exchange setting for upstreams": adr/0034-a-signed-key-exchange-setting-for-the-upstreams-a-bundle-names.md
       - "ADR-0035: Small dependency use is brought into the repository": adr/0035-small-dependency-use-is-brought-into-the-repository.md
       - "ADR-0036: A signed confinement for the command jail": adr/0036-a-signed-confinement-for-the-command-jail-its-ceiling-on-the-profile.md
+      - "ADR-0037: One undecodable object never stops a watch": adr/0037-one-undecodable-object-never-stops-a-watch.md
       - "ADR-0039: Endpoint rule paths and lists are bounded": adr/0039-endpoint-rule-paths-and-lists-are-bounded.md
   - Reference:
       - Glossary: glossary.md
