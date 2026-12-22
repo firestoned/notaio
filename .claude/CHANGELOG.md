@@ -46,6 +46,34 @@ license-check` and `make docs` (strict).
 - [x] Config or examples change only: the release workflow and its Makefile targets.
 - [ ] Documentation only
 
+## [2026-12-22 10:00] - ci(dependabot): only a writer's approval releases a held update
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `.github/workflows/dependabot-auto-merge.yaml`: the Classify step runs `make dependabot-classify`
+  from a checkout of the base branch, never the pull request, and passes the reviewer's login.
+- `Makefile`: `dependabot-classify` looks up the reviewer's permission with the collaborators API
+  (`gh api repos/<repo>/collaborators/<login>/permission`) and runs
+  `scripts/dependabot_classify.py`; `dependabot-classify-test` runs its tests.
+- `scripts/dependabot_classify.py` (new): the classification that was inline shell. An approval
+  releases a held major or Poetry update only when the reviewer's permission is `admin`,
+  `maintain` or `write`; an empty or failed lookup never counts. Otherwise the hold stays and the
+  comment says whose approval did not count. patch, minor, SHA-only and Poetry rules unchanged.
+- `scripts/test_dependabot_classify.py` (new), run by the Build workflow's test job.
+
+### Why
+A `pull_request_review` event fires for a review from any GitHub account, and the workflow took
+any `approved` review as the maintainer's sign-off. Classification also moves out of the workflow
+into a Makefile target, so it runs and is tested the same way locally
+(`.claude/rules/github-workflows.md`).
+
+### Tests
+`make dependabot-classify-test`: 12 tests, including `an_approval_from_a_non_collaborator_keeps_the_hold`
+and `a_maintainer_approval_releases_it`; 8 of them fail when the writer check is made to accept
+anyone. CI only, no ADR: no controller, bundle or deployment change, and no row of
+`docs/threat-model-mapping.md` describes this workflow.
+
 ## [2026-12-20 10:00] - Release v0.15.1
 
 **Author:** Erick Bourgeois

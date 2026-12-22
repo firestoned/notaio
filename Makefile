@@ -20,7 +20,7 @@ RUST_LOG         ?= info
         kind-e2e-install kind-e2e-bundle kind-e2e-rbac kind-e2e-admission kind-e2e-leader kind-e2e-compose kind-e2e-schema-v4 kind-e2e-traps kind-e2e-openbao \
         kind-cert-manager kind-openbao cluster-deploy cluster-undeploy cluster-smoke openbao-e2e \
         docs docs-serve docs-clean docs-linkcheck docs-reference docs-reference-check policy-lint openbao-dev openbao-dev-check \
-        license-check bundle-deps-check conformance conformance-check cargo-auditable release-binary release-version sbom-check grype-install vexctl-install python-tools vex-evidence vex-evidence-test vex-assemble vex-review vex-review-test image-scan image-gate release-manifest release-manifest-sign release-manifest-test release-tests release-binary-assets release-binary-sign release-binary-assets-test set-version set-version-test release-version-test
+        license-check bundle-deps-check conformance conformance-check cargo-auditable release-binary release-version sbom-check grype-install vexctl-install python-tools vex-evidence vex-evidence-test vex-assemble vex-review vex-review-test dependabot-classify dependabot-classify-test image-scan image-gate release-manifest release-manifest-sign release-manifest-test release-tests release-binary-assets release-binary-sign release-binary-assets-test set-version set-version-test release-version-test
 
 help: ## Show this help
 	@echo 'Usage: make [target] [VAR=value ...]'
@@ -272,6 +272,21 @@ vex-review: grype-install ## Compare .vex with a scan of IMAGE that applies no V
 
 vex-review-test: ## Tests for the VEX review: a stale statement and one hiding a fix are named, an unusable scan fails
 	@cd scripts && python3 -m unittest -q test_check_vex_review
+
+# Dependabot auto-merge (dependabot-auto-merge.yaml): an approval releases a held update only when
+# the reviewer can write to the repository, since a pull_request_review event fires for a review
+# from any GitHub account. The permission comes from the collaborators API; a failed lookup leaves
+# it empty, which never counts as a writer. GH_TOKEN, GITHUB_REPOSITORY and the classify inputs
+# (UPDATE_TYPE, NEW_VERSION, DIRECTORY, REVIEW_STATE, REVIEWER) come from the workflow.
+dependabot-classify: ## Decide whether a Dependabot PR may merge itself; writes auto-merge and hold-reason
+	@perm=""; \
+	  if [ "$$REVIEW_STATE" = "approved" ] && [ -n "$$REVIEWER" ]; then \
+	    perm=$$(gh api "repos/$$GITHUB_REPOSITORY/collaborators/$$REVIEWER/permission" --jq .permission 2>/dev/null || true); \
+	  fi; \
+	  REVIEWER_PERMISSION="$$perm" python3 scripts/dependabot_classify.py
+
+dependabot-classify-test: ## Tests for the Dependabot classifier: only a writer's approval releases a held update
+	@cd scripts && python3 -m unittest -q test_dependabot_classify
 
 image-scan: grype-install ## Scan IMAGE with VEX_OUT applied; every finding to SARIF
 	@test -n "$(IMAGE)" || { echo "set IMAGE=<image@digest>"; exit 1; }
