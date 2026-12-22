@@ -484,7 +484,7 @@ fn rules_table_matches_the_documented_codes() {
             "{code} differs between RULES and the documented table"
         );
     }
-    assert_eq!(sandboxpolicy_core::lint::RULES.len(), 39);
+    assert_eq!(sandboxpolicy_core::lint::RULES.len(), 40);
 }
 
 fn ready_reason(o: &EvalOutput) -> Option<&str> {
@@ -1476,4 +1476,56 @@ fn an_api_audience_named_like_a_registry_still_counts_against_k53() {
     api.spec.definition.role = AudienceRole::Api;
     let o = run_with_audiences(&po, &[git, api]);
     assert!(has_code(&o, "L005"), "{:?}", o.findings);
+}
+
+// List bounds (ADR-0039): checked on the policy's own lists and each include's, before anything
+// compares one list with another.
+
+fn valid_reason(o: &EvalOutput) -> (String, String) {
+    let c = o
+        .status
+        .conditions
+        .iter()
+        .find(|c| c.type_ == "Valid")
+        .unwrap();
+    (c.status.clone(), c.reason.clone())
+}
+
+#[test]
+fn a_policy_list_past_its_bound_is_invalid_and_never_compiled() {
+    let mut a = audience("github", Access::Read);
+    a.rules = (0..33)
+        .map(|i| EndpointRule {
+            method: "GET".into(),
+            path: format!("/repos/{i}"),
+        })
+        .collect();
+    let p = policy("standard", vec![a]);
+    let o = run(&p, Some(&profile("standard")), &[], None);
+    assert!(o.bundle.is_none());
+    assert_eq!(
+        valid_reason(&o),
+        ("False".to_string(), "InvalidPolicy".to_string())
+    );
+    let l043: Vec<_> = o.findings.iter().filter(|f| f.code == "L043").collect();
+    assert_eq!(l043.len(), 1, "{:?}", o.findings);
+    assert_eq!(l043[0].path, "audiences[github].rules");
+    assert_eq!(l043[0].severity, Severity::Error);
+}
+
+#[test]
+fn an_include_list_past_its_bound_makes_the_composite_invalid() {
+    let (dev, mut parts) = composite_and_parts();
+    parts[0].spec.audiences[0].rules = (0..33)
+        .map(|i| EndpointRule {
+            method: "GET".into(),
+            path: format!("/repos/{i}"),
+        })
+        .collect();
+    let ceiling = composite_ceiling(&dev, &parts);
+    let o = run_composite(&dev, &parts, Some(&ceiling));
+    assert!(o.bundle.is_none());
+    let l043: Vec<_> = o.findings.iter().filter(|f| f.code == "L043").collect();
+    assert_eq!(l043.len(), 1, "{:?}", o.findings);
+    assert_eq!(l043[0].path, "includes[git].audiences[github].rules");
 }

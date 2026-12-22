@@ -1,11 +1,22 @@
 // Copyright (c) 2026 Erick Bourgeois, notaio
 // SPDX-License-Identifier: Apache-2.0
 use kube::CustomResource;
-use sandboxpolicy_types::{Access, AudienceTraps, DataScope};
+use sandboxpolicy_types::{
+    Access, AudienceTraps, DataScope, MAX_APPROVALS, MAX_AUDIENCES, MAX_EGRESS, MAX_ENDPOINTS,
+    MAX_TOOLS,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::Approval;
+use crate::{Approval, MAX_INCLUDES};
+
+/// The most audiences a ceiling lists (ADR-0039): as many as a composite policy can expose, its
+/// own and each include's.
+pub const MAX_CEILING_AUDIENCES: usize = MAX_AUDIENCES * (1 + MAX_INCLUDES);
+/// The most egress hosts a ceiling lists (ADR-0039), on the same reasoning.
+pub const MAX_CEILING_EGRESS_HOSTS: usize = MAX_EGRESS * (1 + MAX_INCLUDES);
+/// The most tools a ceiling lists (ADR-0039), on the same reasoning.
+pub const MAX_CEILING_TOOLS: usize = MAX_TOOLS * (1 + MAX_INCLUDES);
 
 /// One audience a policy may expose, with the most access and the longest token it may have.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -17,8 +28,10 @@ pub struct CeilingAudience {
     pub access: Access,
     /// The longest token lifetime, in seconds.
     pub max_ttl_seconds: u32,
-    /// The endpoints, `host:port`, at which the audience may be reached (ADR-0013).
+    /// The endpoints, `host:port`, at which the audience may be reached (ADR-0013), at most 16
+    /// (L043).
     #[serde(default)]
+    #[schemars(length(max = MAX_ENDPOINTS))]
     pub endpoints: Vec<String>,
     /// What data the audience serves (ADR-0017): `LabOnly` lets a policy on a `LabOnly` profile
     /// expose it (lint L020). Unset means `Internal`: calling an audience lab is a claim Security
@@ -49,16 +62,20 @@ pub struct CeilingAudience {
 #[serde(rename_all = "camelCase")]
 pub struct ExposureCeilingSpec {
     #[serde(default)]
-    /// The audiences the policy may expose.
+    /// The audiences the policy may expose, at most 160 (L043).
+    #[schemars(length(max = MAX_CEILING_AUDIENCES))]
     pub audiences: Vec<CeilingAudience>,
-    /// `host:port`, as in `status.maxExposure.egressHosts`.
+    /// `host:port`, as in `status.maxExposure.egressHosts`, at most 320 (L043).
     #[serde(default)]
+    #[schemars(length(max = MAX_CEILING_EGRESS_HOSTS))]
     pub egress_hosts: Vec<String>,
-    /// Tool names.
+    /// Tool names, at most 320 (L043).
     #[serde(default)]
+    #[schemars(length(max = MAX_CEILING_TOOLS))]
     pub tools: Vec<String>,
     /// The longest lease, in seconds.
     pub max_lease_seconds: u32,
-    /// Must include one from the `Security` role (lint L016).
+    /// Must include one from the `Security` role (lint L016), at most 16 (L043).
+    #[schemars(length(max = MAX_APPROVALS))]
     pub approvals: Vec<Approval>,
 }

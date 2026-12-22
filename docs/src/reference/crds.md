@@ -42,25 +42,25 @@ Binds subjects to a profile and adds the concrete audiences, egress entries and 
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `audiences` | array of object |  | Downstream services the sandbox may obtain tokens for. |
+| `audiences` | array of object |  | Downstream services the sandbox may obtain tokens for, at most 32 (L043). |
 | `audiences[].access` | string: `Read`, `Write` |  | `Read` or `Write`. `Write` needs K5.2 above R0 (lint L006). |
-| `audiences[].endpoints` | array of string |  | Where the audience is reached, `host:port`, through the broker's proxy, which injects the token: brokered calls, allowed at any K4.1 step. Exact names only (lint L017). |
+| `audiences[].endpoints` | array of string |  | Where the audience is reached, `host:port`, through the broker's proxy, which injects the token: brokered calls, allowed at any K4.1 step. Exact names only (lint L017), at most 16 (L043). |
 | `audiences[].name` | string | yes | The audience: the downstream service. |
-| `audiences[].rules` | array of object |  | What may be called at those endpoints. None means every method and path. |
+| `audiences[].rules` | array of object |  | What may be called at those endpoints, at most 32 rules (L043). None means every method and path. |
 | `audiences[].rules[].method` | string | yes | An HTTP method, or `*`. |
-| `audiences[].rules[].path` | string | yes | A path glob starting with `/`. |
-| `audiences[].scopes` | array of string |  | Scopes requested for the token. |
+| `audiences[].rules[].path` | string | yes | A path glob starting with `/`, at most one `**`, 64 segments and 1024 bytes (L017). |
+| `audiences[].scopes` | array of string |  | Scopes requested for the token, at most 32 (L043). |
 | `audiences[].ttlSeconds` | integer |  | Requested token lifetime. Defaults to the K5.1 ceiling when omitted. |
 | `budgets` | object |  | Budgets. Defaults to the ceilings for the profile when omitted. |
 | `budgets.maxEgressBytes` | integer | yes | The most bytes of egress per lease. |
 | `budgets.maxToolCalls` | integer | yes | The most tool calls per lease. |
 | `budgets.maxWallClockSeconds` | integer | yes | The most wall-clock time per lease, in seconds. |
-| `egress` | array of object |  | The egress allowlist. |
+| `egress` | array of object |  | The egress allowlist, at most 64 entries (L043). |
 | `egress[].endpoint` | string | yes | `host:port`, a DNS name. IP literals are refused; a wildcard host needs K4.1 R3 (lint L007). |
 | `egress[].keyExchange` | string: `hybrid-first`, `hybrid-only` |  | The key exchange the consumer offers this endpoint: `hybrid-first` (the default, left out when signed) or `hybrid-only`. A bundle with a `hybrid-only` entry is schema v5 (ADR-0034). |
-| `egress[].rules` | array of object |  | What may be called there. Only accepted at K4.1 R2 and above. None means anything. |
+| `egress[].rules` | array of object |  | What may be called there, at most 32 rules (L043). Only accepted at K4.1 R2 and above. None means anything. |
 | `egress[].rules[].method` | string | yes | An HTTP method, or `*`. |
-| `egress[].rules[].path` | string | yes | A path glob starting with `/`. |
+| `egress[].rules[].path` | string | yes | A path glob starting with `/`, at most one `**`, 64 segments and 1024 bytes (L017). |
 | `includes` | array of object |  | Other policies in this namespace whose audiences, egress entries and tools this one includes, at most four, names unique. An entry this policy declares replaces an included one with the same key; two includes supplying the same key are refused (L031). An included policy may not include others (L032), and this policy's groups must be in every include's (L033). Everything else (profile, subjects, lease, budgets, knobs) is this policy's own. |
 | `includes[].name` | string | yes | The included policy's name, in this policy's namespace. |
 | `lease` | object |  | Lease limits. Defaults to the K7.3 ceiling for the profile when omitted. |
@@ -69,8 +69,8 @@ Binds subjects to a profile and adds the concrete audiences, egress entries and 
 | `profileRef` | string | yes | Name of a cluster-scoped SandboxProfile. |
 | `publish` | boolean |  | `false` for a policy that exists only to be included: linted against its profile, but never compiled, signed or published, and needing no ExposureCeiling. A sandbox that names it finds no bundle. Defaults to `true` (ADR-0023, decision 8). |
 | `subjects` | object |  | Who may claim a sandbox under this policy. |
-| `subjects.groups` | array of string |  | Identity provider group ids allowed to claim a sandbox under this policy. |
-| `tools` | array of object |  | Tools and MCP servers the agent may use. |
+| `subjects.groups` | array of string |  | Identity provider group ids allowed to claim a sandbox under this policy, at most 64 (L043). |
+| `tools` | array of object |  | Tools and MCP servers the agent may use, at most 64 (L043). |
 | `tools[].manifestDigest` | string | yes | `sha256:<hex>` of the tool manifest. |
 | `tools[].name` | string | yes | The tool or MCP server's name. |
 
@@ -118,7 +118,7 @@ A time-boxed relaxation of one knob for one policy. Every relaxation has an owne
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `approvals` | array of object |  | One approval from every role the knob register names for this knob (lint L013). |
+| `approvals` | array of object |  | One approval from every role the knob register names for this knob (lint L013), at most 16 (L043). |
 | `approvals[].reference` | string | yes | Where the approval was given: a link to the reviewed change. |
 | `approvals[].role` | string: `Security`, `PlatformOwner`, `DataOwner`, `Compliance`, `ToolOwner`, `RiskOwner` | yes | Approver roles named in the knob register. |
 | `expiresAt` | string | yes | When it ends. At most 90, 30 or 7 days away for R1, R2 or R3 (lint L012). |
@@ -152,20 +152,20 @@ The approved maximum exposure of the SandboxPolicy with the same name and namesp
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `approvals` | array of object | yes | Must include one from the `Security` role (lint L016). |
+| `approvals` | array of object | yes | Must include one from the `Security` role (lint L016), at most 16 (L043). |
 | `approvals[].reference` | string | yes | Where the approval was given: a link to the reviewed change. |
 | `approvals[].role` | string: `Security`, `PlatformOwner`, `DataOwner`, `Compliance`, `ToolOwner`, `RiskOwner` | yes | Approver roles named in the knob register. |
-| `audiences` | array of object |  | The audiences the policy may expose. |
+| `audiences` | array of object |  | The audiences the policy may expose, at most 160 (L043). |
 | `audiences[].access` | string: `Read`, `Write` | yes | `Write` allows `Read`. |
 | `audiences[].dataScope` | string: `LabOnly`, `Internal` |  | What data the audience serves (ADR-0017): `LabOnly` lets a policy on a `LabOnly` profile expose it (lint L020). Unset means `Internal`: calling an audience lab is a claim Security makes on purpose. |
-| `audiences[].endpoints` | array of string |  | The endpoints, `host:port`, at which the audience may be reached (ADR-0013). |
+| `audiences[].endpoints` | array of string |  | The endpoints, `host:port`, at which the audience may be reached (ADR-0013), at most 16 (L043). |
 | `audiences[].maxTtlSeconds` | integer | yes | The longest token lifetime, in seconds. |
 | `audiences[].name` | string | yes | The audience. |
 | `audiences[].traps` | object |  | Security's approval of the audience's tripwire mark (ADR-0029): `body: skip` lets a policy grant the audience when its definition skips body checks (lint L014). Unset means `match`: no skip is approved. |
 | `audiences[].traps.body` | string: `match`, `skip` |  | `match` (the default) or `skip`. |
-| `egressHosts` | array of string |  | `host:port`, as in `status.maxExposure.egressHosts`. |
+| `egressHosts` | array of string |  | `host:port`, as in `status.maxExposure.egressHosts`, at most 320 (L043). |
 | `maxLeaseSeconds` | integer | yes | The longest lease, in seconds. |
-| `tools` | array of string |  | Tool names. |
+| `tools` | array of string |  | Tool names, at most 320 (L043). |
 
 ## SandboxAudience
 
@@ -183,7 +183,7 @@ The definition of one audience (ADR-0020). In the platform audience namespace it
 | `caSha256` | string |  | The SHA-256 of the exact bytes of the CA that `caRef` names (the ConfigMap's `data[key]` value, not normalised), as 64 lowercase hexadecimal characters, for example the output of `kubectl get configmap <name> -o jsonpath='{.data.<key>}' \| sha256sum`. Signed beside the definition; a consumer serves the CA only when the bytes it reads match. A `caRef` without it is published but not attested, so no consumer routes it (L038, a warning); one without a `caRef` is an error (ADR-0027). |
 | `credential` | object | yes | The credential. |
 | `credential.backend` | string: `sts`, `secret`, `delegated`, `entra-obo`, `none` | yes | How the credential is obtained. |
-| `credential.extraHeaders` | array of object |  | Further headers set with fixed values. |
+| `credential.extraHeaders` | array of object |  | Further headers set with fixed values, at most 16 (L043). |
 | `credential.extraHeaders[].name` | string | yes | The header name, a lowercase token (L026). |
 | `credential.extraHeaders[].value` | string | yes | The value, as sent: printable ASCII, no line break (L026). Published in the bundle as written, so never a credential. |
 | `credential.format` | string: `bearer`, `basic` |  | What it is. Defaults to `bearer`. |
@@ -202,13 +202,13 @@ The definition of one audience (ADR-0020). In the platform audience namespace it
 | `credential.source.secretRef.name` | string | yes | The Secret's name. |
 | `credential.source.secretRef.tokenKey` | string | yes | The key holding the token or password. |
 | `credential.source.secretRef.usernameKey` | string |  | The key holding the username, for `format: basic`. |
-| `endpoints` | array of string | yes | Where the audience is reached, `host:port`, exact names only (L017). Every one must be in the ceiling of each policy that grants the audience (L014). |
+| `endpoints` | array of string | yes | Where the audience is reached, `host:port`, exact names only (L017). Every one must be in the ceiling of each policy that grants the audience (L014). At most 16 (L043). |
 | `keyExchange` | string: `hybrid-first`, `hybrid-only` |  | The key exchange the consumer offers the audience's endpoints: `hybrid-first` (the default, left out when signed) or `hybrid-only`. A `hybrid-only` definition is published under `audience-bundle/v3` (ADR-0034). |
 | `maxTtlSeconds` | integer | yes | The longest token lifetime any grant may have (L028), and no more than the ceiling's (L014). |
 | `role` | string: `api`, `registry` |  | What the audience is for: `api` (the default) or `registry` (ADR-0022). Serialised only when it is `registry`. |
-| `rules` | array of object |  | The widest any grant may be (L028). None means every method and path. |
+| `rules` | array of object |  | The widest any grant may be (L028), at most 32 rules (L043). None means every method and path. |
 | `rules[].method` | string | yes | An HTTP method, or `*`. |
-| `rules[].path` | string | yes | A path glob starting with `/`. |
+| `rules[].path` | string | yes | A path glob starting with `/`, at most one `**`, 64 segments and 1024 bytes (L017). |
 | `traps` | object |  | How the consumer's tripwires treat this audience's routes. `body: skip` says the proxy does not match request bodies here (headers, path and query still are), for an audience that carries the agent's own conversation, such as a model API. Unset means `match`. Signed beside the definition. A policy that grants a `skip` audience publishes only if its ceiling approves `skip` for it (L014); a registry audience may not skip (L039). ADR-0029. |
 | `traps.body` | string: `match`, `skip` |  | `match` (the default) or `skip`. |
 

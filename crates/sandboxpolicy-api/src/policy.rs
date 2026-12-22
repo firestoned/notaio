@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 use jiff::Timestamp;
 use kube::CustomResource;
-use sandboxpolicy_types::{Access, AudienceGrant, Budgets, EgressRule, Lease, ToolRef};
+use sandboxpolicy_types::{
+    Access, AudienceGrant, Budgets, EgressRule, Lease, ToolRef, MAX_AUDIENCES, MAX_EGRESS,
+    MAX_GROUPS, MAX_TOOLS,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -11,8 +14,10 @@ use crate::Condition;
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Subjects {
-    /// Identity provider group ids allowed to claim a sandbox under this policy.
+    /// Identity provider group ids allowed to claim a sandbox under this policy, at most 64
+    /// (L043).
     #[serde(default)]
+    #[schemars(length(max = MAX_GROUPS))]
     pub groups: Vec<String>,
 }
 
@@ -67,13 +72,16 @@ pub struct SandboxPolicySpec {
     /// Who may claim a sandbox under this policy.
     pub subjects: Subjects,
     #[serde(default)]
-    /// Downstream services the sandbox may obtain tokens for.
+    /// Downstream services the sandbox may obtain tokens for, at most 32 (L043).
+    #[schemars(length(max = MAX_AUDIENCES))]
     pub audiences: Vec<AudienceGrant>,
     #[serde(default)]
-    /// The egress allowlist.
+    /// The egress allowlist, at most 64 entries (L043).
+    #[schemars(length(max = MAX_EGRESS))]
     pub egress: Vec<EgressRule>,
     #[serde(default)]
-    /// Tools and MCP servers the agent may use.
+    /// Tools and MCP servers the agent may use, at most 64 (L043).
+    #[schemars(length(max = MAX_TOOLS))]
     pub tools: Vec<ToolRef>,
     /// Lease limits. Defaults to the K7.3 ceiling for the profile when omitted.
     #[serde(default, skip_serializing_if = "Option::is_none")]

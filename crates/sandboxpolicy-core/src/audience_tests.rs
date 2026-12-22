@@ -1316,3 +1316,232 @@ fn a_platform_skip_mark_needs_the_ceiling_too() {
 fn l039_is_in_the_rules_table() {
     assert!(crate::lint::RULES.iter().any(|(c, _)| *c == "L039"));
 }
+
+// Coverage in polynomial time (ADR-0039). The matcher before it, kept as the oracle: the new one
+// must answer exactly as it did, on every input it could finish.
+
+fn old_glob_covers(outer: &[&str], inner: &[&str]) -> bool {
+    match outer.split_first() {
+        None => inner.is_empty(),
+        Some((&"**", rest)) => (0..=inner.len()).any(|skip| old_glob_covers(rest, &inner[skip..])),
+        Some((&"*", rest)) => inner
+            .split_first()
+            .is_some_and(|(head, tail)| *head != "**" && old_glob_covers(rest, tail)),
+        Some((lit, rest)) => inner
+            .split_first()
+            .is_some_and(|(head, tail)| head == lit && old_glob_covers(rest, tail)),
+    }
+}
+
+/// Every sequence of up to `max_len` segments over `alphabet`.
+fn all_patterns<'a>(alphabet: &[&'a str], max_len: usize) -> Vec<Vec<&'a str>> {
+    let mut out = vec![vec![]];
+    let mut frontier = vec![vec![]];
+    for _ in 0..max_len {
+        let mut next = Vec::new();
+        for p in &frontier {
+            for s in alphabet {
+                let mut q: Vec<&str> = p.clone();
+                q.push(s);
+                next.push(q);
+            }
+        }
+        out.extend(next.iter().cloned());
+        frontier = next;
+    }
+    out
+}
+
+#[test]
+fn glob_covers_matches_the_old_matcher_on_every_small_pattern() {
+    let patterns = all_patterns(&["a", "b", "*", "**"], 4);
+    assert_eq!(patterns.len(), 341);
+    let mut covered = 0;
+    for outer in &patterns {
+        for inner in &patterns {
+            let want = old_glob_covers(outer, inner);
+            assert_eq!(glob_covers(outer, inner), want, "{outer:?} over {inner:?}");
+            covered += usize::from(want);
+        }
+    }
+    // Both answers occur, so the comparison is not vacuous.
+    assert!(covered > 0 && covered < patterns.len() * patterns.len());
+}
+
+/// A small linear congruential generator: deterministic, so a failure reproduces.
+struct Lcg(u64);
+
+impl Lcg {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((self.0 >> 33) % n as u64) as usize
+    }
+}
+
+#[test]
+fn glob_covers_matches_the_old_matcher_on_generated_patterns() {
+    let alphabet = ["a", "b", "c", "*", "**"];
+    let mut rng = Lcg(0x5eed);
+    let mut gen = |max_len: usize, max_stars: usize| {
+        let len = rng.below(max_len + 1);
+        let mut stars = 0;
+        let mut p = Vec::with_capacity(len);
+        for _ in 0..len {
+            let mut s = alphabet[rng.below(alphabet.len())];
+            if s == "**" {
+                stars += 1;
+                if stars > max_stars {
+                    s = "a";
+                }
+            }
+            p.push(s);
+        }
+        p
+    };
+    let mut covered = 0;
+    let cases = 20_000;
+    for _ in 0..cases {
+        // Up to three `**` in the outer pattern, which the oracle still finishes quickly on.
+        let outer = gen(10, 3);
+        let inner = gen(14, 3);
+        let want = old_glob_covers(&outer, &inner);
+        assert_eq!(
+            glob_covers(&outer, &inner),
+            want,
+            "{outer:?} over {inner:?}"
+        );
+        covered += usize::from(want);
+    }
+    assert!(
+        covered > 0 && covered < cases,
+        "{covered} of {cases} covered"
+    );
+}
+
+#[test]
+fn glob_covers_is_polynomial() {
+    // Fourteen `**` and a 40-segment literal path: C(54, 14) steps for a backtracking matcher.
+    let outer = rule("GET", &format!("{}/zz", "/**".repeat(14)));
+    let inner = rule("GET", &"/a".repeat(40));
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let t = std::time::Instant::now();
+        let covers = rule_covers(&outer, &inner);
+        let _ = tx.send((covers, t.elapsed()));
+    });
+    let (covers, took) = rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("rule_covers did not finish in 5 s");
+    assert!(!covers);
+    assert!(took < std::time::Duration::from_millis(50), "{took:?}");
+}
+
+#[test]
+fn l028_at_the_bounds_is_cheap_even_when_nothing_covers() {
+    // 32 definition rules of 64 segments, one `**` each, against 32 grant rules of 64 segments
+    // that none covers: every pair is compared to the end.
+    let def_path = format!("/**{}", "/*".repeat(62)) + "/zz";
+    let mut d = def("af.foo.io:443");
+    d.rules = (0..32).map(|_| rule("GET", &def_path)).collect();
+    let all = [audience("team-a", "af", d)];
+    let cat = AudienceCatalog::new(PLATFORM, &all);
+    let mut g = grant("af");
+    g.rules = (0..32)
+        .map(|i| rule("GET", &format!("{}/{i}", "/a".repeat(63))))
+        .collect();
+    let t = std::time::Instant::now();
+    let f = lint_grants(&[g], "team-a", &cat);
+    let took = t.elapsed();
+    assert_eq!(f.len(), 32, "{f:?}");
+    assert!(f.iter().all(|f| f.code == "L028"));
+    assert!(took < std::time::Duration::from_secs(2), "{took:?}");
+}
+
+// L043 (ADR-0039) on an audience, and the coverage check skipped past the bound.
+
+#[test]
+fn l028_refuses_rule_lists_past_the_maximum() {
+    let mut d = def("af.foo.io:443");
+    d.rules = (0..33).map(|i| rule("GET", &format!("/v{i}/**"))).collect();
+    let all = [audience("team-a", "af", d)];
+    let cat = AudienceCatalog::new(PLATFORM, &all);
+    let mut g = grant("af");
+    g.rules = vec![rule("GET", "/elsewhere")];
+    let f = lint_grants(&[g], "team-a", &cat);
+    assert_eq!(codes(&f), ["L043"], "{f:?}");
+    assert_eq!(f[0].path, "audiences[af].definition.rules");
+
+    let all = [team("af", "af.foo.io:443")];
+    let cat = AudienceCatalog::new(PLATFORM, &all);
+    let mut g = grant("af");
+    g.rules = (0..33).map(|i| rule("GET", &format!("/v2/{i}"))).collect();
+    let f = lint_grants(&[g], "team-a", &cat);
+    assert_eq!(codes(&f), ["L043"], "{f:?}");
+    assert_eq!(f[0].path, "audiences[af].rules");
+}
+
+#[test]
+fn l043_audience_lists_at_their_bound_pass_and_one_past_is_refused() {
+    let header = |i: usize| HeaderPair {
+        name: format!("x-h{i}"),
+        value: "v".into(),
+    };
+    let mut at = def("af.foo.io:443");
+    at.endpoints = (0..16).map(|i| format!("h{i}.foo.io:443")).collect();
+    at.rules = (0..32).map(|i| rule("GET", &format!("/v2/{i}"))).collect();
+    at.credential.extra_headers = (0..16).map(header).collect();
+    let a = audience("team-a", "af", at.clone());
+    let all = [a.clone()];
+    assert!(
+        !codes(&lint_one(&a, &all)).contains(&"L043"),
+        "{:?}",
+        lint_one(&a, &all)
+    );
+
+    let mut endpoints = at.clone();
+    endpoints.endpoints.push("h16.foo.io:443".into());
+    let mut rules = at.clone();
+    rules.rules.push(rule("GET", "/v2/x"));
+    let mut headers = at;
+    headers.credential.extra_headers.push(header(16));
+    for (d, path) in [
+        (endpoints, "spec.endpoints"),
+        (rules, "spec.rules"),
+        (headers, "spec.credential.extraHeaders"),
+    ] {
+        let a = audience("team-a", "af", d);
+        let all = [a.clone()];
+        let f: Vec<_> = lint_one(&a, &all)
+            .into_iter()
+            .filter(|f| f.code == "L043")
+            .collect();
+        assert_eq!(f.len(), 1, "{path}: {f:?}");
+        assert_eq!(f[0].path, path);
+        assert_eq!(f[0].severity, Severity::Error);
+    }
+}
+
+#[test]
+fn l028_never_compares_a_rule_past_the_path_bounds() {
+    // Neither path passes L017, so neither is split and compared; the definition's covers
+    // nothing, which fails closed.
+    let huge = "/a".repeat(100_000);
+    let mut d = def("af.foo.io:443");
+    d.rules = vec![rule("GET", &format!("/**{huge}/**"))];
+    let all = [audience("team-a", "af", d)];
+    let cat = AudienceCatalog::new(PLATFORM, &all);
+    let mut g = grant("af");
+    g.rules = vec![rule("GET", &huge), rule("GET", "/v2/x")];
+    let t = std::time::Instant::now();
+    let f = lint_grants(&[g], "team-a", &cat);
+    assert!(
+        t.elapsed() < std::time::Duration::from_secs(1),
+        "{:?}",
+        t.elapsed()
+    );
+    assert_eq!(codes(&f), ["L028"], "{f:?}");
+    assert_eq!(f[0].path, "audiences[af].rules[1]");
+}

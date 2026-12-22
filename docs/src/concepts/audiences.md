@@ -30,7 +30,8 @@ namespace. notaio never reads the Secret; it signs the reference, and the consum
 
 | Code | Rule |
 | --- | --- |
-| L017 | Each endpoint is an exact `host:port` name (no wildcard, no IP literal), each rule a method and a path |
+| L017 | Each endpoint is an exact `host:port` name (no wildcard, no IP literal), each rule a method and a path of at most one `**`, 64 segments and 1024 bytes |
+| L043 | At most 16 endpoints, 32 rules and 16 `extraHeaders` |
 | L022 | A team audience's backend is `secret` or `none` |
 | L023 | A team audience never reads OpenBao |
 | L024 | A team audience and a platform audience never share a name |

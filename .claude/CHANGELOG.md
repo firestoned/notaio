@@ -2,6 +2,89 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-21 16:00] - Endpoint rule paths and every authored list are bounded; L028 coverage matched in polynomial time (ADR-0039)
+
+**Author:** Erick Bourgeois
+
+### Added
+- `docs/adr/0039-endpoint-rule-paths-and-lists-are-bounded.md`, its site stub, index row and
+  nav entry.
+- `crates/sandboxpolicy-types/src/bounds.rs`: `MAX_RULE_PATH_BYTES` (1024),
+  `MAX_RULE_PATH_SEGMENTS` (64, mediatore's `MAX_PATH_SEGMENTS`), `MAX_RULE_DOUBLE_STARS` (1),
+  `MAX_RULES` (32), `MAX_ENDPOINTS` (16), `MAX_SCOPES` (32), `MAX_EXTRA_HEADERS` (16),
+  `MAX_AUDIENCES` (32), `MAX_EGRESS` (64), `MAX_TOOLS` (64), `MAX_GROUPS` (64), `MAX_APPROVALS`
+  (16). `crates/sandboxpolicy-api/src/ceiling.rs`: `MAX_CEILING_AUDIENCES` (160),
+  `MAX_CEILING_EGRESS_HOSTS` (320), `MAX_CEILING_TOOLS` (320), five times the policy's, since a
+  ceiling covers a composite and its four includes.
+- Lint rule **L043**: a policy, audience, grant or ceiling list longer than its bound
+  (`list_bound`, `lint_policy_bounds` in `crates/sandboxpolicy-core/src/lint.rs`; on an audience
+  in `lint_audience`; on a grant's approvals in `lint_grant`; on a ceiling in `lint_exposure`,
+  before any lookup into it).
+- `crates/notaio/tests/crd_list_bounds.rs`: every list in `deploy/crds/` has `maxItems` (status
+  lists, written by the controller alone, are named there and exempt), every rule path has
+  `maxLength: 1024`, and each CRD bound equals its lint constant.
+- `e2e_install`: `the_api_server_refuses_a_rule_list_or_path_past_its_bound`, a server-side dry
+  run that 32 rules and a 1024-byte path are admitted and 33 rules or a 1025-byte path are
+  refused with 422.
+
+### Changed
+- `rule_problem` (L017, and L007 on direct egress rules) refuses a rule path of more than 1024
+  bytes, 64 non-empty segments or one `**` segment, as mediatore's `EndpointRule::validate`. It
+  now returns `Option<String>`. The L017 meaning in `RULES` says so.
+- `glob_covers` (`crates/sandboxpolicy-core/src/audience.rs`) is a dynamic program in
+  `O(outer x inner)` time and `O(inner)` space with the same answers as before. `lint_grants`
+  splits each definition rule once per grant, skips the rule comparison when either rule list is
+  past its bound (L043), and leaves out a rule that fails L017 on either side.
+- `evaluate` checks L043 on the policy as written and on each include it names (findings
+  prefixed `includes[<name>].`) before composing, and stops with `Valid=False, InvalidPolicy`.
+- CRDs (`make manifests`): `maxItems` on `SandboxPolicy.spec.subjects.groups`, `.audiences`,
+  `.audiences[].scopes`, `.endpoints`, `.rules`, `.egress`, `.egress[].rules`, `.tools`;
+  `SandboxAudience.spec.endpoints`, `.rules`, `.credential.extraHeaders`;
+  `KnobGrant.spec.approvals`; `ExposureCeiling.spec.audiences`, `.audiences[].endpoints`,
+  `.egressHosts`, `.tools`, `.approvals`; `SandboxTrapCatalogue.spec.ports`, `.host_stems`,
+  `.host_suffixes`, `.variables` (the bounds L040 already enforced). `maxLength: 1024` on every
+  rule `path`. `docs/src/reference/` regenerated.
+- Conformance kit (`make conformance`): the payload schemas (`bundle-v4`, `bundle-v5`,
+  `audience-bundle-v1` to `v3`) carry the same `maxItems` and `maxLength`, generated from the same
+  types. The canonical form of every bundle is unchanged.
+- Docs: `docs/architecture.md` (Evaluation), the glossary, and the policies, audiences, ceilings
+  and grants concept pages state the bounds.
+- `docs/threat-model-mapping.md`: full pass, stamp bumped with ADR-0039; one "Implemented here"
+  row added for bounded evaluation cost. No other row changed: the checks they cite are the same,
+  with more inputs refused. `docs/air/` unchanged (no AIR control moved; `make air-check` passes).
+
+### Why
+A definition rule with many `**` segments made the old recursive matcher take C(n + k, k) steps,
+and no rule path or list had a size bound short of the object size limit, so the cost of one
+evaluation, in the controller and in `notaio lint`, was chosen by whoever wrote the object, a team
+included. The bounds sit far above what any policy writes, and make the worst L028 for one grant
+about four million cell updates.
+
+### Tests
+- `audience_tests`: `glob_covers_matches_the_old_matcher_on_every_small_pattern` (every pair up
+  to four segments over `a`, `b`, `*`, `**`, the old recursion kept as the oracle),
+  `glob_covers_matches_the_old_matcher_on_generated_patterns` (20,000 seeded pairs),
+  `glob_covers_is_polynomial` (14 `**` against 40 segments under 50 ms in debug),
+  `l028_at_the_bounds_is_cheap_even_when_nothing_covers`, `l028_refuses_rule_lists_past_the_maximum`,
+  `l028_never_compares_a_rule_past_the_path_bounds`,
+  `l043_audience_lists_at_their_bound_pass_and_one_past_is_refused`.
+- `lint_tests`: `a_rule_with_two_double_stars_is_refused`,
+  `a_rule_path_past_the_segment_bound_is_refused`, `a_rule_path_past_the_byte_bound_is_refused`,
+  `a_policy_grant_rule_with_two_double_stars_is_l017`,
+  `the_rule_path_and_list_bounds_are_the_adr_values` (fails when a bound is raised), L043 at and one
+  past each policy, grant and ceiling bound, `l043_is_in_the_rule_table`.
+- `tests/evaluate.rs`: `a_policy_list_past_its_bound_is_invalid_and_never_compiled`,
+  `an_include_list_past_its_bound_makes_the_composite_invalid`; the `RULES` count is 40.
+- `make lint test manifests-check docs-reference-check conformance-check bundle-deps-check
+  license-check air-check` pass.
+
+### Impact
+- [x] Breaking change (CRD schema, bundle schema, public API): new `maxItems`/`maxLength` refuse
+  objects past the bounds; `rule_problem` is crate-private, no public signature changed.
+- [x] Requires cluster rollout (CRDs, profiles or controller)
+- [ ] Config or examples change only
+- [ ] Documentation only
+
 ## [2026-12-21 10:00] - A patch release is stamped from its tag, with no `Cargo.toml` bump (ADR-0009 amended)
 
 **Author:** Erick Bourgeois

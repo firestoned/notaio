@@ -45,10 +45,11 @@
         },
         "endpoints": {
           "default": [],
-          "description": "Where the audience is reached, `host:port`, through the broker's proxy, which injects the\ntoken: brokered calls, allowed at any K4.1 step. Exact names only (lint L017).",
+          "description": "Where the audience is reached, `host:port`, through the broker's proxy, which injects the\ntoken: brokered calls, allowed at any K4.1 step. Exact names only (lint L017), at most 16\n(L043).",
           "items": {
             "type": "string"
           },
+          "maxItems": 16,
           "type": "array"
         },
         "from": {
@@ -64,18 +65,20 @@
         },
         "rules": {
           "default": [],
-          "description": "What may be called at those endpoints. None means every method and path.",
+          "description": "What may be called at those endpoints, at most 32 rules (L043). None means every method\nand path.",
           "items": {
             "$ref": "#/$defs/EndpointRule"
           },
+          "maxItems": 32,
           "type": "array"
         },
         "scopes": {
           "default": [],
-          "description": "Scopes requested for the token.",
+          "description": "Scopes requested for the token, at most 32 (L043).",
           "items": {
             "type": "string"
           },
+          "maxItems": 32,
           "type": "array"
         },
         "ttlSeconds": {
@@ -200,10 +203,11 @@
         },
         "rules": {
           "default": [],
-          "description": "What may be called there. Only accepted at K4.1 R2 and above. None means anything.",
+          "description": "What may be called there, at most 32 rules (L043). Only accepted at K4.1 R2 and above.\nNone means anything.",
           "items": {
             "$ref": "#/$defs/EndpointRule"
           },
+          "maxItems": 32,
           "type": "array"
         }
       },
@@ -270,7 +274,8 @@
           "type": "string"
         },
         "path": {
-          "description": "A path glob starting with `/`.",
+          "description": "A path glob starting with `/`, at most one `**`, 64 segments and 1024 bytes (L017).",
+          "maxLength": 1024,
           "type": "string"
         }
       },

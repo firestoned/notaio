@@ -33,6 +33,7 @@ This is `examples/knobgrant-package-install.yaml`.
 | At most one active grant per knob per policy. | `L011` |
 | `expiresAt` is within the cap for the target step: `R1` 90 days, `R2` 30 days, `R3` 7 days. | `L012` |
 | An approval from every role the register names for the knob, each with a `reference` to the reviewed change. | `L013` |
+| At most 16 approvals. | `L043` |
 | With the grant applied, the knob set still passes `L001` to `L004`: a grant cannot complete a toxic combination. | `L002` to `L004` |
 
 ## Phases

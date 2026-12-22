@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Erick Bourgeois, notaio
 // SPDX-License-Identifier: Apache-2.0
 //! Audience definitions (ADR-0020): the lint rules on a `SandboxAudience` (L017 on its endpoints
-//! and rules, L022 to L026, L029, L037, L038, L039), on the policy grants that name one (L027,
-//! L028), and the definition's half of the ceiling check (L014). Pure, like the rest of this crate.
+//! and rules, L022 to L026, L029, L037, L038, L039, L043), on the policy grants that name one
+//! (L027, L028, L043), and the definition's half of the ceiling check (L014). Pure, like the
+//! rest of this crate.
 //!
 //! None of this applies until the platform audience namespace is configured: the caller passes no
 //! [`AudienceCatalog`], and policies behave as before ADR-0020 (decision 2, opt-in).
@@ -16,11 +17,13 @@ use sandboxpolicy_bundle::{
 };
 use sandboxpolicy_types::{
     AudienceDefinition, AudienceGrant, AudienceRole, AudienceTraps, Backend, CredentialSource,
-    EndpointRule, Placement,
+    EndpointRule, Placement, MAX_ENDPOINTS, MAX_EXTRA_HEADERS, MAX_RULES,
 };
 
 use crate::evaluate::{condition, next_version, REASON_VERSION_EXHAUSTED, VERSION_EXHAUSTED};
-use crate::lint::{endpoint_problem, has_errors, rule_problem, summarize, valid_message, Finding};
+use crate::lint::{
+    endpoint_problem, has_errors, list_bound, rule_problem, summarize, valid_message, Finding,
+};
 
 /// The shortest requeue, whatever the bundle lifetime: the same floor as a policy's.
 const MIN_REQUEUE_SECONDS: i64 = 10;
@@ -259,6 +262,21 @@ pub fn lint_audience(a: &SandboxAudience, catalog: &AudienceCatalog<'_>) -> Vec<
     let d = &a.spec.definition;
     let team = !catalog.is_platform(a);
 
+    // L043 (ADR-0039): each list within its bound, the CRD's `maxItems` checked again.
+    out.extend(
+        [
+            list_bound("spec.endpoints", d.endpoints.len(), MAX_ENDPOINTS),
+            list_bound("spec.rules", d.rules.len(), MAX_RULES),
+            list_bound(
+                "spec.credential.extraHeaders",
+                d.credential.extra_headers.len(),
+                MAX_EXTRA_HEADERS,
+            ),
+        ]
+        .into_iter()
+        .flatten(),
+    );
+
     for e in &d.endpoints {
         if let Some(why) = endpoint_problem(e) {
             out.push(Finding::err("L017", format!("spec.endpoints[{e}]"), why));
@@ -436,23 +454,55 @@ fn segments(path: &str) -> Vec<&str> {
 /// Does the glob `outer` match every path the glob `inner` matches, segment-wise (`*` one segment,
 /// `**` zero or more)? Sound, not complete: a `*` or a literal never covers a `**`, and a literal
 /// never covers a `*`. The same rule as mediatore's `glob_covers`, so both sides agree.
+///
+/// Matched in `O(outer x inner)` time and `O(inner)` space, whatever the patterns hold
+/// (ADR-0039): `below[j]` says whether the outer segments after the current one cover
+/// `inner[j..]`, and each outer segment, taken from the last, computes its row from the one below.
+/// A `**` covers `inner[j..]` when the rest covers it, or when the `**` also covers `inner[j..]`
+/// without its first segment: one pass from the end, where backtracking would try every split.
 fn glob_covers(outer: &[&str], inner: &[&str]) -> bool {
-    match outer.split_first() {
-        None => inner.is_empty(),
-        Some((&"**", rest)) => (0..=inner.len()).any(|skip| glob_covers(rest, &inner[skip..])),
-        Some((&"*", rest)) => inner
-            .split_first()
-            .is_some_and(|(head, tail)| *head != "**" && glob_covers(rest, tail)),
-        Some((lit, rest)) => inner
-            .split_first()
-            .is_some_and(|(head, tail)| head == lit && glob_covers(rest, tail)),
+    let m = inner.len();
+    // The empty pattern covers only the empty path.
+    let mut below: Vec<bool> = (0..=m).map(|j| j == m).collect();
+    let mut row = vec![false; m + 1];
+    for seg in outer.iter().rev() {
+        match *seg {
+            "**" => {
+                let mut any = false;
+                for (slot, rest) in row.iter_mut().zip(&below).rev() {
+                    any |= *rest;
+                    *slot = any;
+                }
+            }
+            one => {
+                for ((slot, head), rest) in row.iter_mut().zip(inner).zip(below.iter().skip(1)) {
+                    let head_ok = if one == "*" {
+                        *head != "**"
+                    } else {
+                        *head == one
+                    };
+                    *slot = head_ok && *rest;
+                }
+                // A segment never covers the empty path.
+                if let Some(last) = row.last_mut() {
+                    *last = false;
+                }
+            }
+        }
+        std::mem::swap(&mut below, &mut row);
     }
+    below.first().copied().unwrap_or(false)
+}
+
+/// Whether `method` matches the definition's method `outer` (`*` matches any).
+fn method_covers(outer: &str, method: &str) -> bool {
+    outer == "*" || outer.eq_ignore_ascii_case(method)
 }
 
 /// Does the definition's rule `outer` allow everything the grant's rule `inner` allows?
 pub fn rule_covers(outer: &EndpointRule, inner: &EndpointRule) -> bool {
-    let method = outer.method == "*" || outer.method.eq_ignore_ascii_case(&inner.method);
-    method && glob_covers(&segments(&outer.path), &segments(&inner.path))
+    method_covers(&outer.method, &inner.method)
+        && glob_covers(&segments(&outer.path), &segments(&inner.path))
 }
 
 /// The policy's audience grants against their definitions: L027 and L028. `grants` are the
@@ -480,10 +530,39 @@ pub fn lint_grants(
                 "endpoint not in the audience's definition",
             ));
         }
+        // Past a bound (L043, ADR-0039), the rules are not compared: the audience's own lint and
+        // the policy's refuse the list, and the comparison is what the bound keeps small.
+        let too_many = [
+            list_bound(
+                format!("{path}.definition.rules"),
+                def.rules.len(),
+                MAX_RULES,
+            ),
+            list_bound(format!("{path}.rules"), g.rules.len(), MAX_RULES),
+        ];
+        let compare = too_many.iter().all(Option::is_none);
+        out.extend(too_many.into_iter().flatten());
         // Empty grant rules are the definition's; an empty definition bounds nothing by rule.
-        if !def.rules.is_empty() {
+        if compare && !def.rules.is_empty() {
+            // Each definition rule split once per grant, not once per pair. A malformed rule
+            // (L017, past the path bounds included) is left out on either side: on the
+            // definition's it covers nothing, which fails closed, and on the grant's it is
+            // already refused.
+            let def_rules: Vec<(&str, Vec<&str>)> = def
+                .rules
+                .iter()
+                .filter(|d| rule_problem(d).is_none())
+                .map(|d| (d.method.as_str(), segments(&d.path)))
+                .collect();
             for (j, r) in g.rules.iter().enumerate() {
-                if !def.rules.iter().any(|d| rule_covers(d, r)) {
+                if rule_problem(r).is_some() {
+                    continue;
+                }
+                let inner = segments(&r.path);
+                let covered = def_rules
+                    .iter()
+                    .any(|(m, outer)| method_covers(m, &r.method) && glob_covers(outer, &inner));
+                if !covered {
                     out.push(Finding::err(
                         "L028",
                         format!("{path}.rules[{j}]"),
