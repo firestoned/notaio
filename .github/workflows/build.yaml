@@ -192,6 +192,10 @@ jobs:
       - name: VEX review checker
         run: make vex-review-test
 
+      # Only an approval from a writer releases a held Dependabot update.
+      - name: Dependabot classifier
+        run: make dependabot-classify-test
+
   security:
     name: 🛡️ Security Vulnerability Scan
     if: needs.changes.outputs.code == 'true'

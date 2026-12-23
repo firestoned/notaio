@@ -55,6 +55,7 @@ jobs:
           || github.event.review.state == 'approved')
     runs-on: ubuntu-24.04
     permissions:
+      contents: read
       pull-requests: read
     outputs:
       update-type: ${{ steps.meta.outputs.update-type }}
@@ -70,35 +71,32 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      # The single place that decides "may this merge itself?". Both the
-      # auto-merge and hold-major jobs branch on this one output so they cannot
-      # drift into overlapping or contradictory conditions.
+      # The classifier runs from the base branch, never from the pull request: on a
+      # review event the default checkout is the PR merge ref, and the PR must not be
+      # able to change the rule that decides whether it merges.
+      - name: Check out the base branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+
+      # The single place that decides "may this merge itself?" (`make dependabot-classify`,
+      # scripts/dependabot_classify.py, tested by `make dependabot-classify-test`). Both the
+      # auto-merge and hold-major jobs branch on its one output so they cannot drift into
+      # overlapping or contradictory conditions.
       #
-      #   patch / minor  -> yes, unchanged behaviour.
-      #
-      #   human approval -> yes. A maintainer approving a held PR *is* the
-      #                     manual review the hold was waiting for. Before the
-      #                     pull_request_review trigger above, approving did
-      #                     nothing at all.
-      #
-      #   SHA-only bump  -> yes. An action pinned to a moving tag with no
-      #                     release can never produce a semver delta, and
-      #                     fetch-metadata reports that unknown delta as
-      #                     `semver-major`. That is a missing version number,
-      #                     not a breaking change, so holding it for "manual
-      #                     review of the major" reviews nothing. The gate is
-      #                     what actually vets these. Detection is deliberately
-      #                     dumb and dependency-free: every semver contains a
-      #                     dot, no commit SHA does.
-      #
-      #   Poetry lock    -> no, unless approved. `.github/requirements/poetry.txt`
-      #                     is compiled by uv for Python 3.11 (see docs.yaml);
-      #                     Dependabot recompiles it without that target and
-      #                     drops what 3.11 needs (#105). The e2e gate never
-      #                     installs it, so a green gate says nothing about it:
-      #                     a person checks the Documentation job, which does.
-      #
-      #   otherwise      -> no; held for manual review.
+      #   patch / minor   -> yes.
+      #   writer approval -> yes. A maintainer approving a held PR is the manual review the
+      #                      hold was waiting for. Only an approval from an account that can
+      #                      write to the repository counts: a pull_request_review event fires
+      #                      for a review from anyone, so the reviewer's permission is looked
+      #                      up, and a failed lookup counts as no permission.
+      #   SHA-only bump   -> yes. fetch-metadata reports a missing semver delta as
+      #                      `semver-major`; every semver contains a dot, no commit SHA does.
+      #   Poetry lock     -> no, unless a writer approved. Dependabot recompiles
+      #                      `.github/requirements/poetry.txt` without the Python 3.11 target
+      #                      (#105), and e2e never installs it.
+      #   otherwise       -> no; held for manual review.
       - name: Classify
         id: classify
         env:
@@ -106,21 +104,9 @@ jobs:
           NEW_VERSION: ${{ steps.meta.outputs.new-version }}
           DIRECTORY: ${{ steps.meta.outputs.directory }}
           REVIEW_STATE: ${{ github.event.review.state }}
-        run: |
-          auto=false
-          reason="this is a **major** version update"
-          if [ "$REVIEW_STATE" = "approved" ]; then
-            auto=true
-          elif [ "$DIRECTORY" = "/.github/requirements" ]; then
-            reason="it changes the hash-locked Poetry, which e2e never installs: check the **Build Documentation** job, and that the lock still targets Python 3.11"
-          elif [ "$UPDATE_TYPE" != "version-update:semver-major" ]; then
-            auto=true
-          elif [ -n "$NEW_VERSION" ] && [ "${NEW_VERSION#*.}" = "$NEW_VERSION" ]; then
-            auto=true
-          fi
-          echo "auto-merge=$auto" >> "$GITHUB_OUTPUT"
-          echo "hold-reason=$reason" >> "$GITHUB_OUTPUT"
-          echo "update-type=$UPDATE_TYPE directory=$DIRECTORY new-version=$NEW_VERSION review=${REVIEW_STATE:-none} -> auto-merge=$auto"
+          REVIEWER: ${{ github.event.review.user.login }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: make dependabot-classify
 
   e2e:
     name: E2E gate
