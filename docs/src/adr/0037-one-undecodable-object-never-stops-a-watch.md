@@ -1,0 +1,1 @@
+--8<-- "adr/0037-one-undecodable-object-never-stops-a-watch.md"

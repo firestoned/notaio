@@ -30,6 +30,16 @@ pub const FAIL_OPEN_CHECKS: [&str; 5] = [
     "subjects-mismatch",
 ];
 
+/// Every kind notaio watches, each a stable label value of `notaio_undecodable_objects_total`.
+pub const WATCHED_KINDS: [&str; 6] = [
+    "SandboxProfile",
+    "SandboxPolicy",
+    "KnobGrant",
+    "ExposureCeiling",
+    "SandboxAudience",
+    "SandboxTrapCatalogue",
+];
+
 /// Counters the controller increments as things happen. Cloning shares the values.
 #[derive(Clone, Default)]
 pub struct Counters {
@@ -39,6 +49,7 @@ pub struct Counters {
     /// 1 on the replica holding the leader Lease, 0 on the others (ADR-0011).
     pub leader: Gauge,
     fail_open: Family<Labels, Counter>,
+    undecodable: Family<Labels, Counter>,
 }
 
 impl Counters {
@@ -46,6 +57,13 @@ impl Counters {
     pub fn fail_open(&self, check: &str) {
         self.fail_open
             .get_or_create(&vec![("check".to_string(), check.to_string())])
+            .inc();
+    }
+
+    /// Count one object of `kind` that a watch skipped because it does not decode (ADR-0037).
+    pub fn undecodable(&self, kind: &str) {
+        self.undecodable
+            .get_or_create(&vec![("kind".to_string(), kind.to_string())])
             .inc();
     }
 }
@@ -271,6 +289,18 @@ pub fn render(counters: &Counters, snap: &Snapshot<'_>) -> String {
         "notaio_fail_open",
         "Publications refused because the bundle failed a check the evaluator should have made. Must be 0",
         counters.fail_open.clone(),
+    );
+
+    // Every watched kind is present from the start, like the fail-open checks.
+    for kind in WATCHED_KINDS {
+        let _ = counters
+            .undecodable
+            .get_or_create(&label(&[("kind", kind)]));
+    }
+    registry.register(
+        "notaio_undecodable_objects",
+        "Objects a watch skipped because they do not decode into their kind; each watch and each relist counts again, so alert on an increase",
+        counters.undecodable.clone(),
     );
 
     let mut out = String::new();

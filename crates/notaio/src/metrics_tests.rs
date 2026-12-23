@@ -186,3 +186,26 @@ fn the_configured_lifetime_is_a_series() {
     let out = scrape(&[], &[], &Counters::default());
     has(&out, "notaio_bundle_lifetime_seconds 3600");
 }
+
+#[test]
+fn every_watched_kind_has_an_undecodable_series_from_the_start() {
+    let c = Counters::default();
+    let out = scrape(&[], &[], &c);
+    for kind in WATCHED_KINDS {
+        has(
+            &out,
+            &format!("notaio_undecodable_objects_total{{kind=\"{kind}\"}} 0"),
+        );
+    }
+    c.undecodable("SandboxPolicy");
+    c.undecodable("SandboxPolicy");
+    let out = scrape(&[], &[], &c);
+    has(
+        &out,
+        "notaio_undecodable_objects_total{kind=\"SandboxPolicy\"} 2",
+    );
+    has(
+        &out,
+        "notaio_undecodable_objects_total{kind=\"KnobGrant\"} 0",
+    );
+}

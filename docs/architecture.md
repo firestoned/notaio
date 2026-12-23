@@ -367,7 +367,16 @@ API to resolve includes and to write `status.includedBy`.
   reconciles, signs and publishes, and the other waits with warm caches. A leader that cannot renew
   within 10 seconds, or finds another holder, exits; a clean shutdown releases the Lease at once. A
   brief overlap from clock skew can at worst republish an older bundle, which consumers' version
-  floor refuses ([ADR-0011](adr/0011-leader-election.md)).
+  floor refuses ([ADR-0011](adr/0011-leader-election.md)). The leader renews from the moment it
+  acquires the Lease, also while it waits for the audience cache's first list; that wait is bounded
+  by 120 seconds, after which it releases the Lease and exits
+  ([ADR-0037](adr/0037-one-undecodable-object-never-stops-a-watch.md)).
+- **One object cannot stop a watch.** Every watch decodes objects one at a time. An object that does
+  not decode into its type is skipped, logged with its kind, namespace and name, and counted in
+  `notaio_undecodable_objects_total{kind}`; the others keep flowing, and a cached copy of an object
+  that stopped decoding is dropped. The CRDs bound every unsigned integer by its type's maximum and
+  give every timestamp a pattern the controller's parser accepts, so admission refuses such an
+  object in the first place ([ADR-0037](adr/0037-one-undecodable-object-never-stops-a-watch.md)).
 - **Scanned and accounted for.** Every published image is scanned with Grype against an SBOM that
   lists every Rust crate. A finding is suppressed only by an OpenVEX statement in `.vex/` backed
   by a fact about the binary, re-checked on every pull request; a fixable High or Critical fails
