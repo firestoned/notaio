@@ -47,8 +47,10 @@ pub struct KnobGrantSpec {
     pub reason: String,
     /// When it ends. At most 90, 30 or 7 days away for R1, R2 or R3 (lint L012).
     pub expires_at: Timestamp,
-    /// One approval from every role the knob register names for this knob (lint L013).
+    /// One approval from every role the knob register names for this knob (lint L013), at most
+    /// 16 (L043).
     #[serde(default)]
+    #[schemars(length(max = sandboxpolicy_types::MAX_APPROVALS))]
     pub approvals: Vec<Approval>,
 }
 

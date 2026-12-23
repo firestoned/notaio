@@ -5,6 +5,7 @@
 use super::*;
 use crate::builtin;
 use sandboxpolicy_api::Subjects;
+use sandboxpolicy_types::AudienceGrant;
 
 fn knobs(pairs: &[(&str, Step)]) -> BTreeMap<KnobId, Step> {
     pairs.iter().map(|(k, s)| (KnobId::new(k), *s)).collect()
@@ -321,4 +322,274 @@ fn valid_message_names_warnings_only() {
     let msg = valid_message("audience", &f);
     assert!(msg.contains("L019"), "{msg}");
     assert!(!msg.contains("L007"), "{msg}");
+}
+
+// Rule path bounds, part of L017 (ADR-0039): one `**`, 64 segments, 1024 bytes.
+
+fn stars(n: usize) -> String {
+    format!("{}/zz", "/**".repeat(n))
+}
+
+#[test]
+fn a_rule_with_two_double_stars_is_refused() {
+    assert_eq!(rule_problem(&path_rule(&stars(1))), None);
+    for bad in [stars(2), stars(14), "/a/**/b/**".to_string()] {
+        let why = rule_problem(&path_rule(&bad)).expect("two `**` passed");
+        assert!(why.contains("`**`"), "{bad}: {why}");
+    }
+    // A segment that only contains `**` is a literal to the matcher, so it is not counted.
+    assert_eq!(rule_problem(&path_rule("/a**/**/b**")), None);
+}
+
+#[test]
+fn a_rule_path_past_the_segment_bound_is_refused() {
+    let at = "/a".repeat(64);
+    assert_eq!(rule_problem(&path_rule(&at)), None);
+    assert_eq!(rule_problem(&path_rule(&format!("{at}/"))), None);
+    let past = "/a".repeat(65);
+    let why = rule_problem(&path_rule(&past)).expect("65 segments passed");
+    assert!(why.contains("64 segments"), "{why}");
+}
+
+#[test]
+fn a_rule_path_past_the_byte_bound_is_refused() {
+    let at = format!("/{}", "a".repeat(1023));
+    assert_eq!(at.len(), 1024);
+    assert_eq!(rule_problem(&path_rule(&at)), None);
+    let past = format!("/{}", "a".repeat(1024));
+    let why = rule_problem(&path_rule(&past)).expect("1025 bytes passed");
+    assert!(why.contains("1024 bytes"), "{why}");
+}
+
+/// Raising a bound is loosening a lint rule: this pins each value to ADR-0039.
+#[test]
+fn the_rule_path_and_list_bounds_are_the_adr_values() {
+    use sandboxpolicy_api::{MAX_CEILING_AUDIENCES, MAX_CEILING_EGRESS_HOSTS, MAX_CEILING_TOOLS};
+    use sandboxpolicy_types::{
+        MAX_APPROVALS, MAX_AUDIENCES, MAX_EGRESS, MAX_ENDPOINTS, MAX_EXTRA_HEADERS, MAX_GROUPS,
+        MAX_RULES, MAX_RULE_DOUBLE_STARS, MAX_RULE_PATH_BYTES, MAX_RULE_PATH_SEGMENTS, MAX_SCOPES,
+        MAX_TOOLS,
+    };
+    assert_eq!(
+        (
+            MAX_RULE_PATH_BYTES,
+            MAX_RULE_PATH_SEGMENTS,
+            MAX_RULE_DOUBLE_STARS
+        ),
+        (1024, 64, 1)
+    );
+    assert_eq!(
+        (
+            MAX_RULES,
+            MAX_ENDPOINTS,
+            MAX_SCOPES,
+            MAX_EXTRA_HEADERS,
+            MAX_AUDIENCES,
+            MAX_EGRESS,
+            MAX_TOOLS,
+            MAX_GROUPS,
+            MAX_APPROVALS
+        ),
+        (32, 16, 32, 16, 32, 64, 64, 64, 16)
+    );
+    assert_eq!(
+        (
+            MAX_CEILING_AUDIENCES,
+            MAX_CEILING_EGRESS_HOSTS,
+            MAX_CEILING_TOOLS
+        ),
+        (160, 320, 320)
+    );
+}
+
+#[test]
+fn a_policy_grant_rule_with_two_double_stars_is_l017() {
+    let mut spec = spec_with_groups(&["devs"]);
+    spec.audiences = vec![AudienceGrant {
+        name: "api".into(),
+        access: Access::Read,
+        scopes: vec![],
+        ttl_seconds: None,
+        endpoints: vec!["api.foo.io:443".into()],
+        rules: vec![path_rule("/**/x/**")],
+    }];
+    let standard = builtin::profile("standard").unwrap();
+    let f = lint_policy(
+        &standard.knobs,
+        &spec,
+        &Ceilings::default(),
+        &BTreeSet::new(),
+    );
+    let l017: Vec<_> = f.iter().filter(|f| f.code == "L017").collect();
+    assert_eq!(l017.len(), 1, "{f:?}");
+    assert_eq!(l017[0].path, "audiences[api].rules[0]");
+}
+
+// L043 (ADR-0039): a list longer than its bound.
+
+fn l043(f: &[Finding]) -> Vec<String> {
+    f.iter()
+        .filter(|f| f.code == "L043")
+        .inspect(|f| assert_eq!(f.severity, Severity::Error))
+        .map(|f| f.path.clone())
+        .collect()
+}
+
+fn grant_with(n_scopes: usize, n_endpoints: usize, n_rules: usize) -> AudienceGrant {
+    AudienceGrant {
+        name: "api".into(),
+        access: Access::Read,
+        scopes: (0..n_scopes).map(|i| format!("s{i}")).collect(),
+        ttl_seconds: None,
+        endpoints: (0..n_endpoints)
+            .map(|i| format!("h{i}.foo.io:443"))
+            .collect(),
+        rules: (0..n_rules)
+            .map(|i| path_rule(&format!("/r/{i}")))
+            .collect(),
+    }
+}
+
+fn egress_with(i: usize, n_rules: usize) -> sandboxpolicy_types::EgressRule {
+    sandboxpolicy_types::EgressRule {
+        endpoint: format!("e{i}.foo.io:443"),
+        rules: (0..n_rules)
+            .map(|j| path_rule(&format!("/r/{j}")))
+            .collect(),
+        key_exchange: Default::default(),
+    }
+}
+
+fn tools(n: usize) -> Vec<sandboxpolicy_types::ToolRef> {
+    (0..n)
+        .map(|i| sandboxpolicy_types::ToolRef {
+            name: format!("t{i}"),
+            manifest_digest: format!("sha256:{}", "a".repeat(64)),
+        })
+        .collect()
+}
+
+#[test]
+fn l043_every_policy_list_at_its_bound_passes() {
+    let groups: Vec<String> = (0..64).map(|i| format!("g{i}")).collect();
+    let mut spec = spec_with_groups(&groups.iter().map(String::as_str).collect::<Vec<_>>());
+    spec.audiences = (0..32)
+        .map(|i| AudienceGrant {
+            name: format!("a{i}"),
+            ..grant_with(32, 16, 32)
+        })
+        .collect();
+    spec.egress = (0..64).map(|i| egress_with(i, 32)).collect();
+    spec.tools = tools(64);
+    assert!(lint_policy_bounds(&spec).is_empty());
+}
+
+#[test]
+fn l043_each_policy_list_one_past_its_bound_is_refused_at_its_path() {
+    let groups: Vec<String> = (0..65).map(|i| format!("g{i}")).collect();
+    let spec = spec_with_groups(&groups.iter().map(String::as_str).collect::<Vec<_>>());
+    assert_eq!(l043(&lint_policy_bounds(&spec)), ["subjects.groups"]);
+
+    let mut spec = spec_with_groups(&["devs"]);
+    spec.audiences = (0..33)
+        .map(|i| AudienceGrant {
+            name: format!("a{i}"),
+            ..grant_with(0, 0, 0)
+        })
+        .collect();
+    assert_eq!(l043(&lint_policy_bounds(&spec)), ["audiences"]);
+
+    for (g, path) in [
+        (grant_with(33, 0, 0), "audiences[api].scopes"),
+        (grant_with(0, 17, 0), "audiences[api].endpoints"),
+        (grant_with(0, 0, 33), "audiences[api].rules"),
+    ] {
+        spec.audiences = vec![g];
+        assert_eq!(l043(&lint_policy_bounds(&spec)), [path]);
+    }
+    spec.audiences = vec![];
+
+    spec.egress = (0..65).map(|i| egress_with(i, 0)).collect();
+    assert_eq!(l043(&lint_policy_bounds(&spec)), ["egress"]);
+    spec.egress = vec![egress_with(0, 33)];
+    assert_eq!(l043(&lint_policy_bounds(&spec)), ["egress[0].rules"]);
+    spec.egress = vec![];
+
+    spec.tools = tools(65);
+    let f = lint_policy_bounds(&spec);
+    assert_eq!(l043(&f), ["tools"]);
+    assert!(f[0].message.contains("at most 64"), "{}", f[0].message);
+}
+
+#[test]
+fn l043_a_grant_with_too_many_approvals_is_refused() {
+    let spec = KnobGrantSpec {
+        policy_ref: "p".into(),
+        knob: KnobId::new("K4.1"),
+        step: Step::R1,
+        owner: "o".into(),
+        reason: "r".into(),
+        expires_at: "2026-12-22T00:00:00Z".parse().unwrap(),
+        approvals: (0..17)
+            .map(|_| sandboxpolicy_api::Approval {
+                role: Role::Security,
+                reference: "https://example.com/pr/1".into(),
+            })
+            .collect(),
+    };
+    let hardened = builtin::profile("hardened").unwrap();
+    let now = "2026-12-21T00:00:00Z".parse().unwrap();
+    assert_eq!(
+        l043(&lint_grant(&hardened.knobs, &spec, now)),
+        ["approvals"]
+    );
+    let mut at = spec;
+    at.approvals.truncate(16);
+    assert!(l043(&lint_grant(&hardened.knobs, &at, now)).is_empty());
+}
+
+#[test]
+fn l043_a_ceiling_list_past_its_bound_is_refused_before_any_lookup() {
+    let ceiling = |audiences: usize, endpoints: usize, hosts: usize, tools: usize, approvals| {
+        ExposureCeilingSpec {
+            audiences: (0..audiences)
+                .map(|i| CeilingAudience {
+                    name: format!("a{i}"),
+                    access: Access::Read,
+                    max_ttl_seconds: 300,
+                    endpoints: (0..endpoints).map(|j| format!("h{j}.foo.io:443")).collect(),
+                    data_scope: None,
+                    traps: Default::default(),
+                })
+                .collect(),
+            egress_hosts: (0..hosts).map(|i| format!("e{i}.foo.io:443")).collect(),
+            tools: (0..tools).map(|i| format!("t{i}")).collect(),
+            max_lease_seconds: 3600,
+            approvals: (0..approvals)
+                .map(|_| sandboxpolicy_api::Approval {
+                    role: Role::Security,
+                    reference: "https://example.com/pr/2".into(),
+                })
+                .collect(),
+        }
+    };
+    let exposure = MaxExposure::default();
+    let at = ceiling(160, 16, 320, 320, 16);
+    assert!(l043(&lint_exposure(&exposure, Some(&at), DataScope::Internal)).is_empty());
+    for (c, path) in [
+        (ceiling(161, 0, 0, 0, 1), "audiences"),
+        (ceiling(1, 17, 0, 0, 1), "audiences[a0].endpoints"),
+        (ceiling(0, 0, 321, 0, 1), "egressHosts"),
+        (ceiling(0, 0, 0, 321, 1), "tools"),
+        (ceiling(0, 0, 0, 0, 17), "approvals"),
+    ] {
+        let f = lint_exposure(&exposure, Some(&c), DataScope::Internal);
+        assert_eq!(l043(&f), [path]);
+        assert_eq!(f.len(), 1, "nothing else is looked at: {f:?}");
+    }
+}
+
+#[test]
+fn l043_is_in_the_rule_table() {
+    assert!(RULES.iter().any(|(c, _)| *c == "L043"));
 }

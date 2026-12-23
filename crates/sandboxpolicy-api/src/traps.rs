@@ -28,17 +28,21 @@ use crate::Condition;
 pub struct SandboxTrapCatalogueSpec {
     /// Seed ports, at most 64, never zero (L040, L041).
     #[serde(default)]
+    #[schemars(length(max = sandboxpolicy_types::MAX_CATALOGUE_ENTRIES))]
     pub ports: Vec<u16>,
     /// Host stems, each an RFC 1123 label, at most 64 (L040, L041).
     #[serde(default)]
+    #[schemars(length(max = sandboxpolicy_types::MAX_CATALOGUE_ENTRIES))]
     pub host_stems: Vec<String>,
     /// Host suffixes, each a dot and one or more labels (`.prod.internal`), at most 32 of at most
     /// 128 bytes (L040, L041).
     #[serde(default)]
+    #[schemars(length(max = sandboxpolicy_types::MAX_CATALOGUE_SUFFIXES))]
     pub host_suffixes: Vec<String>,
     /// Variable names, each an upper-case letter then at most 63 of `A-Z`, `0-9` and `_`, with the
     /// generator of its value on the sandbox VM; at most 64 (L040, L041).
     #[serde(default)]
+    #[schemars(length(max = sandboxpolicy_types::MAX_CATALOGUE_ENTRIES))]
     pub variables: Vec<TrapVariable>,
     /// How many traps of each kind a draw has, within the built-in ranges (L042). Absent: the
     /// built-in ranges. It narrows every claim's draw, so leave it out unless you mean that.

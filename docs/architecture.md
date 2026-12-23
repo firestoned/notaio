@@ -262,8 +262,17 @@ built-in `view` role cannot read it; the broker reads that one Secret. Off until
    sits inside it (L028), and step 7 also checks the definition's endpoints and lifetime against
    the ceiling (L014).
 
+Every list an author writes is bounded, in the CRD (`maxItems`) and as L043, and a rule's path
+is at most 1024 bytes, 64 segments and one `**` (L017)
+([ADR-0039](adr/0039-endpoint-rule-paths-and-lists-are-bounded.md)). Before step 3 composes
+anything, L043 is checked on the policy as written and on each include it names, and a finding
+stops evaluation there; a ceiling past its bounds is refused by step 7 before any lookup into it.
+Rule coverage (L028) is matched by dynamic programming in time proportional to the product of the
+two paths' segment counts, so the cost of one evaluation is bounded by constants and not by what
+an author wrote.
+
 A `SandboxAudience` is evaluated on its own by `sandboxpolicy_core::evaluate_audience`, against
-every other audience: L017 on its endpoints and rules, L022 to L026, L037 on a registry audience (`role: registry` may only `GET` or `HEAD` under `/v2/`, with its rules written out), and the L029 warning. A registry definition is published under schema `audience-bundle/v2` and an API one stays `v1`, so a consumer that predates `role` refuses a registry bundle at the schema check and never serves it as an API. A name
+every other audience: L017 on its endpoints and rules, L043 on its lists, L022 to L026, L037 on a registry audience (`role: registry` may only `GET` or `HEAD` under `/v2/`, with its rules written out), and the L029 warning. A registry definition is published under schema `audience-bundle/v2` and an API one stays `v1`, so a consumer that predates `role` refuses a registry bundle at the schema check and never serves it as an API. A name
 or endpoint collision (L024, L025) refuses the newcomer: an audience whose published bundle is its
 current content keeps publishing, and the one that changed or arrived is refused. An audience that
 was never published refuses nothing, and between two edited audiences the platform's is kept, so a

@@ -14,7 +14,10 @@ mod status;
 mod traps;
 
 pub use audience::{SandboxAudience, SandboxAudienceSpec, SandboxAudienceStatus};
-pub use ceiling::{CeilingAudience, ExposureCeiling, ExposureCeilingSpec};
+pub use ceiling::{
+    CeilingAudience, ExposureCeiling, ExposureCeilingSpec, MAX_CEILING_AUDIENCES,
+    MAX_CEILING_EGRESS_HOSTS, MAX_CEILING_TOOLS,
+};
 pub use grant::{Approval, GrantPhase, KnobGrant, KnobGrantSpec, KnobGrantStatus};
 pub use policy::{
     ExposedAudience, IncludeStatus, MaxExposure, PolicyInclude, SandboxPolicy, SandboxPolicySpec,

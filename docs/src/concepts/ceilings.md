@@ -41,6 +41,7 @@ included, and compares it with the ceiling:
 | The ceiling has no `Security` approval | `L016` | `CeilingNotApproved` |
 | An audience, an audience endpoint, a host or a tool the ceiling does not list, more access or a longer token than it allows, or a longer lease | `L014` | `ExposureAboveCeiling` |
 | A policy on a `LabOnly` profile exposes an audience the ceiling does not classify `LabOnly` | `L020` | `ExposureAboveCeiling` |
+| A ceiling list past its bound: more than 160 audiences, 16 endpoints on one audience, 320 egress hosts, 320 tools or 16 approvals (five times a policy's lists, so a composite fits). Nothing else is checked against it | `L043` | `ExposureAboveCeiling` |
 
 In each case nothing new is published, and `maxExposure` is still reported so the approvers can see
 exactly what they are being asked to approve. The same check runs in `notaio lint` on the policy

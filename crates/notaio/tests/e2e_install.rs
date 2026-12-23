@@ -11,8 +11,9 @@
 mod common;
 
 use k8s_openapi::api::apps::v1::Deployment;
+use kube::api::PostParams;
 use kube::Api;
-use sandboxpolicy_api::SandboxProfile;
+use sandboxpolicy_api::{SandboxPolicy, SandboxProfile};
 use serde_json::Value;
 
 use common::{client, condition_true, controller_get, controller_namespace, wait_for};
@@ -125,4 +126,46 @@ async fn controller_serves_health_and_metrics_and_nothing_failed_open() {
         Some(0.0),
         "{metrics}"
     );
+}
+
+/// A policy whose one audience grant holds `rules` rules, the last with path `last_path`.
+fn policy_with_rules(rules: usize, last_path: &str) -> SandboxPolicy {
+    let mut list: Vec<Value> = (1..rules)
+        .map(|i| serde_json::json!({ "method": "GET", "path": format!("/repos/{i}") }))
+        .collect();
+    list.push(serde_json::json!({ "method": "GET", "path": last_path }));
+    let mut v =
+        common::hardened_policy(&common::unique_name("bounds"), &common::policy_namespace());
+    v["spec"]["audiences"][0]["rules"] = Value::Array(list);
+    serde_json::from_value(v).expect("the probe parses as a SandboxPolicy")
+}
+
+/// The CRD's bounds (ADR-0039) are the API server's: a list at its `maxItems` and a rule path at its
+/// `maxLength` are admitted, one past either is refused with 422. Server-side dry run, so nothing
+/// is stored.
+#[tokio::test]
+#[ignore = "needs a kind cluster: make kind-e2e-install"]
+async fn the_api_server_refuses_a_rule_list_or_path_past_its_bound() {
+    let policies: Api<SandboxPolicy> = Api::namespaced(client().await, &common::policy_namespace());
+    let dry_run = PostParams {
+        dry_run: true,
+        ..PostParams::default()
+    };
+    let at_path = format!("/{}", "a".repeat(1023));
+    let past_path = format!("/{}", "a".repeat(1024));
+    for (probe, admitted) in [
+        (policy_with_rules(32, &at_path), true),
+        (policy_with_rules(33, "/repos/x"), false),
+        (policy_with_rules(1, &past_path), false),
+    ] {
+        let rules = probe.spec.audiences[0].rules.len();
+        match policies.create(&dry_run, &probe).await {
+            Ok(_) => assert!(admitted, "{rules} rules admitted past the bound"),
+            Err(kube::Error::Api(ae)) => {
+                assert!(!admitted, "{rules} rules refused within the bound: {ae:?}");
+                assert_eq!(ae.code, 422, "{ae:?}");
+            }
+            Err(e) => panic!("the API server could not be asked: {e}"),
+        }
+    }
 }

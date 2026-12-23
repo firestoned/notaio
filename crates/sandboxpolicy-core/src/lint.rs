@@ -20,7 +20,7 @@
 //! | L014 | The policy's exposure is not covered by its approved ceiling |
 //! | L015 | The policy has no approved ceiling |
 //! | L016 | The ceiling lacks an approval from the `Security` role |
-//! | L017 | An audience endpoint or rule is malformed |
+//! | L017 | An audience endpoint or rule is malformed, a rule path past its bounds included (more than one `**`, 64 segments or 1024 bytes) |
 //! | L018 | An endpoint is reachable two ways: in two audiences, or in an audience and direct egress |
 //! | L019 | A direct egress entry the gateway cannot enforce: method and path rules, or a wildcard host |
 //! | L020 | A policy on a `LabOnly` profile exposes an audience its ceiling does not classify `LabOnly` |
@@ -43,6 +43,7 @@
 //! | L032 | An include that has includes of its own, more than four includes, one named twice, or includes on a policy with `publish: false` |
 //! | L033 | The including policy's groups are not all in an included policy's groups |
 //! | L034 | A subject group that is empty, has leading or trailing whitespace, holds a pattern character (`*?[]{}`), or repeats another |
+//! | L043 | A policy, audience, grant or ceiling list longer than its bound: 32 audiences or rules, 16 endpoints, headers or approvals, 32 scopes, 64 groups, egress entries or tools; a ceiling's audiences, egress hosts and tools five times the policy's |
 //!
 //! L022 to L029 and the definition half of L014 are ADR-0020's, and apply only once the platform
 //! audience namespace is configured (`crate::audience`). L031 to L033 are ADR-0023's and are found
@@ -50,15 +51,21 @@
 //! (ADR-0019), L035 and L036 (ADR-0025). L037 is ADR-0022's, L038 is ADR-0027's
 //! and L039 is ADR-0029's; all three apply with the audience rules. ADR-0029 also adds the tripwire
 //! mark to the definition half of L014. L040 to L042 are ADR-0033's, on a `SandboxTrapCatalogue`
-//! (`crate::traps`). The next free code is L043.
+//! (`crate::traps`). L043 is ADR-0039's, which also bounds a rule's path under L017 (one `**`,
+//! 64 segments, 1024 bytes). The next free code is L044.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::{SignedDuration, Timestamp};
 use sandboxpolicy_api::{
     CeilingAudience, ExposureCeilingSpec, KnobGrantSpec, MaxExposure, SandboxPolicySpec,
+    MAX_CEILING_AUDIENCES, MAX_CEILING_EGRESS_HOSTS, MAX_CEILING_TOOLS,
 };
-use sandboxpolicy_types::{Access, DataScope, EndpointRule, KnobId, Role, Step};
+use sandboxpolicy_types::{
+    Access, DataScope, EndpointRule, KnobId, Role, Step, MAX_APPROVALS, MAX_AUDIENCES, MAX_EGRESS,
+    MAX_ENDPOINTS, MAX_GROUPS, MAX_RULES, MAX_RULE_DOUBLE_STARS, MAX_RULE_PATH_BYTES,
+    MAX_RULE_PATH_SEGMENTS, MAX_SCOPES, MAX_TOOLS,
+};
 
 use crate::ceilings::Ceilings;
 use crate::registry::{self, LAB_ONLY_KNOBS};
@@ -113,7 +120,10 @@ pub const RULES: &[(&str, &str)] = &[
         "L016",
         "The ceiling lacks an approval from the `Security` role",
     ),
-    ("L017", "An audience endpoint or rule is malformed"),
+    (
+        "L017",
+        "An audience endpoint or rule is malformed, a rule path past its bounds included (more than one `**`, 64 segments or 1024 bytes)",
+    ),
     (
         "L018",
         "An endpoint is reachable two ways: in two audiences, or in an audience and direct egress",
@@ -198,6 +208,10 @@ pub const RULES: &[(&str, &str)] = &[
     (
         "L034",
         "A subject group that is empty, has leading or trailing whitespace, holds a pattern character (`*?[]{}`), or repeats another",
+    ),
+    (
+        "L043",
+        "A policy, audience, grant or ceiling list longer than its bound: 32 audiences or rules, 16 endpoints, headers or approvals, 32 scopes, 64 groups, egress entries or tools; a ceiling's audiences, egress hosts and tools five times the policy's",
     ),
 ];
 
@@ -382,29 +396,52 @@ pub(crate) fn endpoint_problem(e: &str) -> Option<&'static str> {
 /// segment, no empty segment but a trailing slash's, no backslash or control character, and no
 /// escape a consumer refuses. A path a consumer would refuse as a request can never match, yet a
 /// coverage check (L028) would read `/v2/../admin/**` as inside `/v2/**`.
-pub(crate) fn rule_problem(r: &EndpointRule) -> Option<&'static str> {
+///
+/// The path is also bounded (ADR-0039): at most [`MAX_RULE_PATH_BYTES`] bytes,
+/// [`MAX_RULE_PATH_SEGMENTS`] segments and [`MAX_RULE_DOUBLE_STARS`] `**` segment, as mediatore's
+/// `EndpointRule::validate`, so what one rule costs the coverage check is a small constant.
+pub(crate) fn rule_problem(r: &EndpointRule) -> Option<String> {
     let method_ok = r.method == "*"
         || (!r.method.is_empty() && r.method.bytes().all(|b| b.is_ascii_alphabetic()));
     if !method_ok {
-        return Some("a rule's method is an HTTP method or *");
+        return Some("a rule's method is an HTTP method or *".into());
     }
     let Some(rest) = r.path.strip_prefix('/') else {
-        return Some("a rule's path starts with /");
+        return Some("a rule's path starts with /".into());
     };
+    if r.path.len() > MAX_RULE_PATH_BYTES {
+        return Some(format!(
+            "a rule's path is at most {MAX_RULE_PATH_BYTES} bytes"
+        ));
+    }
     if r.path.chars().any(|c| c == '\\' || c.is_control()) {
-        return Some("a rule's path has no backslash or control character");
+        return Some("a rule's path has no backslash or control character".into());
     }
     if !escapes_are_plain(r.path.as_bytes()) {
         return Some(
-            "a rule's path has only well-formed % escapes, none decoding to a dot, a slash, a backslash or a control character",
+            "a rule's path has only well-formed % escapes, none decoding to a dot, a slash, a backslash or a control character".into(),
         );
     }
+    let mut count = 0;
+    let mut double_stars = 0;
     let mut segments = rest.split('/').peekable();
     while let Some(segment) = segments.next() {
         let last = segments.peek().is_none();
         if segment == "." || segment == ".." || (segment.is_empty() && !last) {
-            return Some("a rule's path has no . or .. segment and no empty segment");
+            return Some("a rule's path has no . or .. segment and no empty segment".into());
         }
+        count += usize::from(!segment.is_empty());
+        double_stars += usize::from(segment == "**");
+    }
+    if count > MAX_RULE_PATH_SEGMENTS {
+        return Some(format!(
+            "a rule's path has at most {MAX_RULE_PATH_SEGMENTS} segments"
+        ));
+    }
+    if double_stars > MAX_RULE_DOUBLE_STARS {
+        return Some(format!(
+            "a rule's path has at most {MAX_RULE_DOUBLE_STARS} `**` segment: a second says nothing the first does not"
+        ));
     }
     None
 }
@@ -486,6 +523,79 @@ fn group_problem(g: &str, earlier: Option<usize>) -> Option<String> {
         ));
     }
     earlier.map(|first| format!("{g:?} repeats subjects.groups[{first}]"))
+}
+
+/// L043 (ADR-0039): the list at `path` holds `len` items, more than its bound `max`. The bound is
+/// the CRD's `maxItems`, checked again here so `notaio lint` refuses first and so nothing that
+/// compares two lists ever runs on a longer one.
+pub(crate) fn list_bound(path: impl Into<String>, len: usize, max: usize) -> Option<Finding> {
+    (len > max).then(|| Finding::err("L043", path, format!("at most {max} entries, found {len}")))
+}
+
+/// L043 (ADR-0039) on a policy's own lists: subject groups, audience grants and each grant's
+/// scopes, endpoints and rules, direct egress entries and each entry's rules, and tools. Checked
+/// on each policy as written, never on a composite's effective spec, which merges up to
+/// `1 + MAX_INCLUDES` policies' lists.
+pub fn lint_policy_bounds(spec: &SandboxPolicySpec) -> Vec<Finding> {
+    let mut out: Vec<Finding> = [
+        list_bound("subjects.groups", spec.subjects.groups.len(), MAX_GROUPS),
+        list_bound("audiences", spec.audiences.len(), MAX_AUDIENCES),
+        list_bound("egress", spec.egress.len(), MAX_EGRESS),
+        list_bound("tools", spec.tools.len(), MAX_TOOLS),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    for a in &spec.audiences {
+        let path = format!("audiences[{}]", a.name);
+        out.extend(
+            [
+                list_bound(format!("{path}.scopes"), a.scopes.len(), MAX_SCOPES),
+                list_bound(
+                    format!("{path}.endpoints"),
+                    a.endpoints.len(),
+                    MAX_ENDPOINTS,
+                ),
+                list_bound(format!("{path}.rules"), a.rules.len(), MAX_RULES),
+            ]
+            .into_iter()
+            .flatten(),
+        );
+    }
+    for (i, e) in spec.egress.iter().enumerate() {
+        out.extend(list_bound(
+            format!("egress[{i}].rules"),
+            e.rules.len(),
+            MAX_RULES,
+        ));
+    }
+    out
+}
+
+/// L043 (ADR-0039) on a ceiling's lists. Its audiences, egress hosts and tools may each hold what a
+/// composite exposes, its own and each include's.
+fn ceiling_bounds(c: &ExposureCeilingSpec) -> Vec<Finding> {
+    let mut out: Vec<Finding> = [
+        list_bound("audiences", c.audiences.len(), MAX_CEILING_AUDIENCES),
+        list_bound(
+            "egressHosts",
+            c.egress_hosts.len(),
+            MAX_CEILING_EGRESS_HOSTS,
+        ),
+        list_bound("tools", c.tools.len(), MAX_CEILING_TOOLS),
+        list_bound("approvals", c.approvals.len(), MAX_APPROVALS),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    for a in &c.audiences {
+        out.extend(list_bound(
+            format!("audiences[{}].endpoints", a.name),
+            a.endpoints.len(),
+            MAX_ENDPOINTS,
+        ));
+    }
+    out
 }
 
 /// Policy level rules against the effective knobs: L005 to L010, and L034 on the subjects.
@@ -798,6 +908,7 @@ pub fn lint_grant(
             ));
         }
     }
+    out.extend(list_bound("approvals", spec.approvals.len(), MAX_APPROVALS));
     let have: BTreeSet<Role> = spec
         .approvals
         .iter()
@@ -853,6 +964,11 @@ pub fn lint_exposure(
         ));
         return out;
     };
+    // A ceiling past a bound is refused before any lookup into it.
+    let bounds = ceiling_bounds(c);
+    if !bounds.is_empty() {
+        return bounds;
+    }
     if !c.approvals.iter().any(|a| a.role == Role::Security) {
         out.push(Finding::err(
             "L016",

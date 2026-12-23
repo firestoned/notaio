@@ -26,7 +26,7 @@ Checked by the controller and by `notaio lint`, from `crates/sandboxpolicy-core/
 | `L014` | The policy's exposure is not covered by its approved ceiling |
 | `L015` | The policy has no approved ceiling |
 | `L016` | The ceiling lacks an approval from the `Security` role |
-| `L017` | An audience endpoint or rule is malformed |
+| `L017` | An audience endpoint or rule is malformed, a rule path past its bounds included (more than one `**`, 64 segments or 1024 bytes) |
 | `L018` | An endpoint is reachable two ways: in two audiences, or in an audience and direct egress |
 | `L019` | A direct egress entry the gateway cannot enforce: method and path rules, or a wildcard host |
 | `L020` | A policy on a LabOnly profile exposes an audience its ceiling does not classify LabOnly |
@@ -49,6 +49,7 @@ Checked by the controller and by `notaio lint`, from `crates/sandboxpolicy-core/
 | `L032` | An include that has includes of its own, more than four includes, one named twice, or includes on a policy with `publish: false` |
 | `L033` | The including policy's groups are not all in an included policy's groups |
 | `L034` | A subject group that is empty, has leading or trailing whitespace, holds a pattern character (`*?[]{}`), or repeats another |
+| `L043` | A policy, audience, grant or ceiling list longer than its bound: 32 audiences or rules, 16 endpoints, headers or approvals, 32 scopes, 64 groups, egress entries or tools; a ceiling's audiences, egress hosts and tools five times the policy's |
 
 ## Input rules
 

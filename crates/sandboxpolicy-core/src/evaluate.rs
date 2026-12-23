@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use jiff::{SignedDuration, Timestamp};
 use sandboxpolicy_api::{
     Condition, ExposedAudience, ExposureCeiling, GrantPhase, KnobGrant, MaxExposure, SandboxPolicy,
-    SandboxPolicyStatus, SandboxProfile, SandboxProfileSpec,
+    SandboxPolicyStatus, SandboxProfile, SandboxProfileSpec, MAX_INCLUDES,
 };
 use sandboxpolicy_bundle::jcs::MAX_SAFE_INTEGER;
 use sandboxpolicy_bundle::{
@@ -409,6 +409,44 @@ pub fn evaluate(input: &EvalInput<'_>) -> EvalOutput {
 
     // 3. Includes (ADR-0023): the composite's own spec with its includes' audiences, egress
     // entries and tools added. Everything after this runs on the effective spec.
+    //
+    // First, every list of the policy and of each include it names within its bound (L043,
+    // ADR-0039), before anything compares one list with another. Each policy is checked as
+    // written: the effective spec merges up to five policies' lists.
+    let mut bound_findings = lint::lint_policy_bounds(&input.policy.spec);
+    // More includes than allowed are L032's, found by `compose`; the first ones are checked here.
+    for inc in input.policy.spec.includes.iter().take(MAX_INCLUDES) {
+        let Some(p) = input.includes.iter().find(|p| {
+            p.metadata.name.as_deref() == Some(inc.name.as_str())
+                && p.metadata.namespace.as_deref().unwrap_or_default() == policy_ns
+        }) else {
+            continue;
+        };
+        bound_findings.extend(lint::lint_policy_bounds(&p.spec).into_iter().map(|mut f| {
+            f.path = format!("includes[{}].{}", inc.name, f.path);
+            f
+        }));
+    }
+    if has_errors(&bound_findings) {
+        let msg = summarize(&bound_findings);
+        status.conditions = vec![
+            cond("ProfileResolved", true, "Resolved", "profile is valid"),
+            cond("Valid", false, "InvalidPolicy", &msg),
+            cond(
+                "Ready",
+                false,
+                "InvalidPolicy",
+                "no bundle compiled for this generation",
+            ),
+        ];
+        return EvalOutput {
+            status,
+            grants,
+            bundle: None,
+            findings: bound_findings,
+            requeue_after: requeue,
+        };
+    }
     let candidates: Vec<Included<'_>> = input
         .includes
         .iter()

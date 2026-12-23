@@ -31,7 +31,8 @@ pub enum Access {
 pub struct EndpointRule {
     /// An HTTP method, or `*`.
     pub method: String,
-    /// A path glob starting with `/`.
+    /// A path glob starting with `/`, at most one `**`, 64 segments and 1024 bytes (L017).
+    #[cfg_attr(feature = "schema", schemars(length(max = crate::MAX_RULE_PATH_BYTES)))]
     pub path: String,
 }
 
@@ -46,17 +47,22 @@ pub struct AudienceGrant {
     #[serde(default)]
     pub access: Access,
     #[serde(default)]
-    /// Scopes requested for the token.
+    /// Scopes requested for the token, at most 32 (L043).
+    #[cfg_attr(feature = "schema", schemars(length(max = crate::MAX_SCOPES)))]
     pub scopes: Vec<String>,
     /// Requested token lifetime. Defaults to the K5.1 ceiling when omitted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ttl_seconds: Option<u32>,
     /// Where the audience is reached, `host:port`, through the broker's proxy, which injects the
-    /// token: brokered calls, allowed at any K4.1 step. Exact names only (lint L017).
+    /// token: brokered calls, allowed at any K4.1 step. Exact names only (lint L017), at most 16
+    /// (L043).
     #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(length(max = crate::MAX_ENDPOINTS)))]
     pub endpoints: Vec<String>,
-    /// What may be called at those endpoints. None means every method and path.
+    /// What may be called at those endpoints, at most 32 rules (L043). None means every method
+    /// and path.
     #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(length(max = crate::MAX_RULES)))]
     pub rules: Vec<EndpointRule>,
 }
 
@@ -68,8 +74,10 @@ pub struct AudienceGrant {
 pub struct EgressRule {
     /// `host:port`, a DNS name. IP literals are refused; a wildcard host needs K4.1 R3 (lint L007).
     pub endpoint: String,
-    /// What may be called there. Only accepted at K4.1 R2 and above. None means anything.
+    /// What may be called there, at most 32 rules (L043). Only accepted at K4.1 R2 and above.
+    /// None means anything.
     #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(length(max = crate::MAX_RULES)))]
     pub rules: Vec<EndpointRule>,
     /// The key exchange the consumer offers this endpoint: `hybrid-first` (the default, left out
     /// when signed) or `hybrid-only`. A bundle with a `hybrid-only` entry is schema v5 (ADR-0034).

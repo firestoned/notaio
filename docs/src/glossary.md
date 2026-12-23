@@ -42,6 +42,7 @@ by `notaio lint` alike, with a stable code that is never renumbered. They come i
 | `L011` to `L013` | a grant: one step, a lifetime within its cap, every required approval |
 | `L014` to `L016` | the exposure ceiling: the policy within it, a ceiling present, Security's approval |
 | `L017` to `L019` | endpoints: well-formed and exact, reachable one way only; direct egress the gateway cannot enforce (a warning) |
+| `L043` | lists: no policy, audience, grant or ceiling list longer than its bound |
 
 The full, current list: [Lint Rules](reference/lint-rules.md).
 
@@ -107,7 +108,8 @@ gateway.
 signatures over both.
 
 **Endpoint, rule.** An endpoint is an exact `host:port`. A rule is `{ method, path }`, a method or
-`*` and a path glob in which `*` is one segment and `**` any number. No rules means anything.
+`*` and a path glob in which `*` is one segment and `**` any number. A path has at most one `**`,
+64 segments and 1024 bytes. No rules means anything.
 
 **Exposure, maximum exposure.** What a fully compromised sandbox under a policy could reach:
 audiences and their endpoints, hosts, tools, write capability, lease. Computed into

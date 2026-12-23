@@ -228,8 +228,9 @@ pub struct AudienceCredential {
     /// The header the credential is placed in, a lowercase token. Unset means `authorization`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub header: Option<String>,
-    /// Further headers set with fixed values.
+    /// Further headers set with fixed values, at most 16 (L043).
     #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(length(max = crate::MAX_EXTRA_HEADERS)))]
     pub extra_headers: Vec<HeaderPair>,
     /// Refresh settings for the `delegated` backend.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -249,10 +250,13 @@ pub struct AudienceDefinition {
     /// The credential.
     pub credential: AudienceCredential,
     /// Where the audience is reached, `host:port`, exact names only (L017). Every one must be in
-    /// the ceiling of each policy that grants the audience (L014).
+    /// the ceiling of each policy that grants the audience (L014). At most 16 (L043).
+    #[cfg_attr(feature = "schema", schemars(length(max = crate::MAX_ENDPOINTS)))]
     pub endpoints: Vec<String>,
-    /// The widest any grant may be (L028). None means every method and path.
+    /// The widest any grant may be (L028), at most 32 rules (L043). None means every method and
+    /// path.
     #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(length(max = crate::MAX_RULES)))]
     pub rules: Vec<EndpointRule>,
     /// The longest token lifetime any grant may have (L028), and no more than the ceiling's (L014).
     pub max_ttl_seconds: u32,

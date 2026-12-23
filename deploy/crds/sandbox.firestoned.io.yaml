@@ -158,7 +158,7 @@ spec:
             properties:
               audiences:
                 default: []
-                description: Downstream services the sandbox may obtain tokens for.
+                description: Downstream services the sandbox may obtain tokens for, at most 32 (L043).
                 items:
                   description: One downstream audience the sandbox may obtain tokens for.
                   properties:
@@ -173,16 +173,20 @@ spec:
                       default: []
                       description: |-
                         Where the audience is reached, `host:port`, through the broker's proxy, which injects the
-                        token: brokered calls, allowed at any K4.1 step. Exact names only (lint L017).
+                        token: brokered calls, allowed at any K4.1 step. Exact names only (lint L017), at most 16
+                        (L043).
                       items:
                         type: string
+                      maxItems: 16
                       type: array
                     name:
                       description: "The audience: the downstream service."
                       type: string
                     rules:
                       default: []
-                      description: What may be called at those endpoints. None means every method and path.
+                      description: |-
+                        What may be called at those endpoints, at most 32 rules (L043). None means every method
+                        and path.
                       items:
                         description: |-
                           One HTTP rule for an endpoint (ADR-0013): a method, or `*` for any, and a path glob in which `*`
@@ -193,18 +197,23 @@ spec:
                             description: An HTTP method, or `*`.
                             type: string
                           path:
-                            description: A path glob starting with `/`.
+                            description: >-
+                              A path glob starting with `/`, at most one `**`, 64 segments and 1024 bytes
+                              (L017).
+                            maxLength: 1024
                             type: string
                         required:
                         - method
                         - path
                         type: object
+                      maxItems: 32
                       type: array
                     scopes:
                       default: []
-                      description: Scopes requested for the token.
+                      description: Scopes requested for the token, at most 32 (L043).
                       items:
                         type: string
+                      maxItems: 32
                       type: array
                     ttlSeconds:
                       description: Requested token lifetime. Defaults to the K5.1 ceiling when omitted.
@@ -215,6 +224,7 @@ spec:
                   required:
                   - name
                   type: object
+                maxItems: 32
                 type: array
               budgets:
                 description: Budgets. Defaults to the ceilings for the profile when omitted.
@@ -242,7 +252,7 @@ spec:
                 type: object
               egress:
                 default: []
-                description: The egress allowlist.
+                description: The egress allowlist, at most 64 entries (L043).
                 items:
                   description: |-
                     One direct egress entry: reached without the broker's proxy and without a token, enforced at
@@ -261,9 +271,9 @@ spec:
                       type: string
                     rules:
                       default: []
-                      description: >-
-                        What may be called there. Only accepted at K4.1 R2 and above. None means
-                        anything.
+                      description: |-
+                        What may be called there, at most 32 rules (L043). Only accepted at K4.1 R2 and above.
+                        None means anything.
                       items:
                         description: |-
                           One HTTP rule for an endpoint (ADR-0013): a method, or `*` for any, and a path glob in which `*`
@@ -274,16 +284,21 @@ spec:
                             description: An HTTP method, or `*`.
                             type: string
                           path:
-                            description: A path glob starting with `/`.
+                            description: >-
+                              A path glob starting with `/`, at most one `**`, 64 segments and 1024 bytes
+                              (L017).
+                            maxLength: 1024
                             type: string
                         required:
                         - method
                         - path
                         type: object
+                      maxItems: 32
                       type: array
                   required:
                   - endpoint
                   type: object
+                maxItems: 64
                 type: array
               includes:
                 description: |-
@@ -343,14 +358,17 @@ spec:
                 properties:
                   groups:
                     default: []
-                    description: Identity provider group ids allowed to claim a sandbox under this policy.
+                    description: |-
+                      Identity provider group ids allowed to claim a sandbox under this policy, at most 64
+                      (L043).
                     items:
                       type: string
+                    maxItems: 64
                     type: array
                 type: object
               tools:
                 default: []
-                description: Tools and MCP servers the agent may use.
+                description: Tools and MCP servers the agent may use, at most 64 (L043).
                 items:
                   description: A tool or MCP server the agent may use, pinned by manifest digest.
                   properties:
@@ -364,6 +382,7 @@ spec:
                   - manifestDigest
                   - name
                   type: object
+                maxItems: 64
                 type: array
             required:
             - profileRef
@@ -595,7 +614,9 @@ spec:
             properties:
               approvals:
                 default: []
-                description: One approval from every role the knob register names for this knob (lint L013).
+                description: |-
+                  One approval from every role the knob register names for this knob (lint L013), at most
+                  16 (L043).
                 items:
                   description: |-
                     A recorded approval by a role named in the knob register. `reference` points at the reviewed
@@ -618,6 +639,7 @@ spec:
                   - reference
                   - role
                   type: object
+                maxItems: 16
                 type: array
               expiresAt:
                 description: When it ends. At most 90, 30 or 7 days away for R1, R2 or R3 (lint L012).
@@ -751,7 +773,7 @@ spec:
               the other kinds; the controller reads it and never writes it.
             properties:
               approvals:
-                description: Must include one from the `Security` role (lint L016).
+                description: Must include one from the `Security` role (lint L016), at most 16 (L043).
                 items:
                   description: |-
                     A recorded approval by a role named in the knob register. `reference` points at the reviewed
@@ -774,10 +796,11 @@ spec:
                   - reference
                   - role
                   type: object
+                maxItems: 16
                 type: array
               audiences:
                 default: []
-                description: The audiences the policy may expose.
+                description: The audiences the policy may expose, at most 160 (L043).
                 items:
                   description: >-
                     One audience a policy may expose, with the most access and the longest token it
@@ -802,9 +825,12 @@ spec:
                       type: string
                     endpoints:
                       default: []
-                      description: The endpoints, `host:port`, at which the audience may be reached (ADR-0013).
+                      description: |-
+                        The endpoints, `host:port`, at which the audience may be reached (ADR-0013), at most 16
+                        (L043).
                       items:
                         type: string
+                      maxItems: 16
                       type: array
                     maxTtlSeconds:
                       description: The longest token lifetime, in seconds.
@@ -833,12 +859,14 @@ spec:
                   - maxTtlSeconds
                   - name
                   type: object
+                maxItems: 160
                 type: array
               egressHosts:
                 default: []
-                description: "`host:port`, as in `status.maxExposure.egressHosts`."
+                description: "`host:port`, as in `status.maxExposure.egressHosts`, at most 320 (L043)."
                 items:
                   type: string
+                maxItems: 320
                 type: array
               maxLeaseSeconds:
                 description: The longest lease, in seconds.
@@ -847,9 +875,10 @@ spec:
                 type: integer
               tools:
                 default: []
-                description: Tool names.
+                description: Tool names, at most 320 (L043).
                 items:
                   type: string
+                maxItems: 320
                 type: array
             required:
             - approvals
@@ -944,7 +973,7 @@ spec:
                     type: string
                   extraHeaders:
                     default: []
-                    description: Further headers set with fixed values.
+                    description: Further headers set with fixed values, at most 16 (L043).
                     items:
                       description: One header set on the upstream request with a fixed value.
                       properties:
@@ -960,6 +989,7 @@ spec:
                       - name
                       - value
                       type: object
+                    maxItems: 16
                     type: array
                   format:
                     default: bearer
@@ -1049,9 +1079,10 @@ spec:
               endpoints:
                 description: |-
                   Where the audience is reached, `host:port`, exact names only (L017). Every one must be in
-                  the ceiling of each policy that grants the audience (L014).
+                  the ceiling of each policy that grants the audience (L014). At most 16 (L043).
                 items:
                   type: string
+                maxItems: 16
                 type: array
               keyExchange:
                 description: |-
@@ -1079,7 +1110,9 @@ spec:
                 type: string
               rules:
                 default: []
-                description: The widest any grant may be (L028). None means every method and path.
+                description: |-
+                  The widest any grant may be (L028), at most 32 rules (L043). None means every method and
+                  path.
                 items:
                   description: |-
                     One HTTP rule for an endpoint (ADR-0013): a method, or `*` for any, and a path glob in which `*`
@@ -1090,12 +1123,16 @@ spec:
                       description: An HTTP method, or `*`.
                       type: string
                     path:
-                      description: A path glob starting with `/`.
+                      description: >-
+                        A path glob starting with `/`, at most one `**`, 64 segments and 1024 bytes
+                        (L017).
+                      maxLength: 1024
                       type: string
                   required:
                   - method
                   - path
                   type: object
+                maxItems: 32
                 type: array
               traps:
                 description: |-
@@ -1315,6 +1352,7 @@ spec:
                 description: Host stems, each an RFC 1123 label, at most 64 (L040, L041).
                 items:
                   type: string
+                maxItems: 64
                 type: array
               host_suffixes:
                 default: []
@@ -1323,6 +1361,7 @@ spec:
                   128 bytes (L040, L041).
                 items:
                   type: string
+                maxItems: 32
                 type: array
               ports:
                 default: []
@@ -1332,6 +1371,7 @@ spec:
                   maximum: 65535.0
                   minimum: 0.0
                   type: integer
+                maxItems: 64
                 type: array
               variables:
                 default: []
@@ -1370,6 +1410,7 @@ spec:
                   - generator
                   - name
                   type: object
+                maxItems: 64
                 type: array
             type: object
           status:

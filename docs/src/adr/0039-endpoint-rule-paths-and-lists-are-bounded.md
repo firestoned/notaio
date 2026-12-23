@@ -1,0 +1,1 @@
+--8<-- "adr/0039-endpoint-rule-paths-and-lists-are-bounded.md"

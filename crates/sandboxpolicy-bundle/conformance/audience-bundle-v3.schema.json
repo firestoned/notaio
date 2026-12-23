@@ -61,12 +61,13 @@
           "$ref": "#/$defs/Backend"
         },
         "extraHeaders": {
-          "description": "Further headers set with fixed values.",
+          "description": "Further headers set with fixed values, at most 16 (L043).",
           "type": "array",
           "default": [],
           "items": {
             "$ref": "#/$defs/HeaderPair"
-          }
+          },
+          "maxItems": 16
         },
         "format": {
           "description": "What it is. Defaults to `bearer`.",
@@ -132,11 +133,12 @@
           "$ref": "#/$defs/AudienceCredential"
         },
         "endpoints": {
-          "description": "Where the audience is reached, `host:port`, exact names only (L017). Every one must be in\nthe ceiling of each policy that grants the audience (L014).",
+          "description": "Where the audience is reached, `host:port`, exact names only (L017). Every one must be in\nthe ceiling of each policy that grants the audience (L014). At most 16 (L043).",
           "type": "array",
           "items": {
             "type": "string"
-          }
+          },
+          "maxItems": 16
         },
         "keyExchange": {
           "description": "The key exchange the consumer offers the audience's endpoints: `hybrid-first` (the\ndefault, left out when signed) or `hybrid-only`. A `hybrid-only` definition is published\nunder `audience-bundle/v3` (ADR-0034).",
@@ -153,12 +155,13 @@
           "$ref": "#/$defs/AudienceRole"
         },
         "rules": {
-          "description": "The widest any grant may be (L028). None means every method and path.",
+          "description": "The widest any grant may be (L028), at most 32 rules (L043). None means every method and\npath.",
           "type": "array",
           "default": [],
           "items": {
             "$ref": "#/$defs/EndpointRule"
-          }
+          },
+          "maxItems": 32
         }
       },
       "required": [
@@ -367,8 +370,9 @@
           "type": "string"
         },
         "path": {
-          "description": "A path glob starting with `/`.",
-          "type": "string"
+          "description": "A path glob starting with `/`, at most one `**`, 64 segments and 1024 bytes (L017).",
+          "type": "string",
+          "maxLength": 1024
         }
       },
       "required": [

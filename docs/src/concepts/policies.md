@@ -35,11 +35,15 @@ This is `examples/sandboxpolicy-hardened.yaml`.
 | `profileRef` | A cluster-scoped SandboxProfile. | missing: `Ready=False, ProfileNotFound` |
 | `subjects.groups` | Identity provider group ids allowed to claim a sandbox. Empty means nobody can. | `L010` (a warning) |
 | `audiences[]` | Each downstream service the sandbox may get a token for: `name`, `access` (`Read` or `Write`), `scopes`, and an optional `ttlSeconds` that defaults to the K5.1 ceiling. | `L005` (fits K5.3, no wildcard), `L006` (write needs K5.2, TTL within K5.1) |
-| `audiences[].endpoints`, `.rules` | Where the audience is reached, exact `host:port` names, through mediatore's proxy, which injects the token. These are brokered calls, so any K4.1 step allows them. `rules` are `{ method, path }`: a method or `*`, a path glob starting with `/` in which `*` is one segment and `**` any; none means everything. | `L017` (exact names, no wildcard or IP literal, well-formed rules), `L018` (an endpoint in one place only) |
+| `audiences[].endpoints`, `.rules` | Where the audience is reached, exact `host:port` names, through mediatore's proxy, which injects the token. These are brokered calls, so any K4.1 step allows them. `rules` are `{ method, path }`: a method or `*`, a path glob starting with `/` in which `*` is one segment and `**` any, with at most one `**`, 64 segments and 1024 bytes; none means everything. At most 16 endpoints and 32 rules per audience. | `L017` (exact names, no wildcard or IP literal, well-formed rules), `L018` (an endpoint in one place only), `L043` (list bounds) |
 | `egress[]` | Direct egress, without the proxy or a token: `{ endpoint: "host:port", rules, keyExchange }`. None at K4.1 `R0`, rules from `R2`, wildcard hosts at `R3`, never an IP literal. The gateway admits an exact `host:port` only, so an entry with rules or a wildcard host is not served: a warning. `keyExchange: hybrid-only` makes the consumer offer the endpoint the post-quantum `X25519MLKEM768` alone and refuse a classical handshake; absent, it is `hybrid-first`. A bundle with a `hybrid-only` entry is schema v5, which an older consumer refuses. | `L007`, `L018`, `L019` |
 | `tools[]` | A tool or MCP server by `name`, pinned by `manifestDigest` (`sha256:<hex>`). | `L008` (fits K1.3, pinned) |
 | `lease` | `maxDurationSeconds` and `maxConcurrent`. Defaults to the K7.3 ceiling. | `L009` |
 | `budgets` | `maxToolCalls`, `maxWallClockSeconds`, `maxEgressBytes`. Defaults from K7.3 and K4.3. | `L009` |
+
+Every list has a bound, and a list past it is refused (`L043`) before anything else is checked:
+at most 64 subject groups, 32 audiences, 32 scopes per audience, 64 egress entries with at most 32
+rules each, and 64 tools. An included policy is held to the same bounds on its own lists.
 
 "Effective" knobs below means the profile's steps with every active [grant](grants.md) applied.
 
