@@ -79,7 +79,7 @@ jobs:
 
       - name: Verify commits (PR)
         if: github.event_name == 'pull_request'
-        uses: firestoned/github-actions/security/verify-signed-commits@f52366c4f57f0110012035ac1bcd0bee4075b3e9 # v1.4.0
+        uses: firestoned/github-actions/security/verify-signed-commits@a85380cadeed1b645728d93e539ad15f4e1f7b47 # v1.4.1
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           base-ref: origin/${{ github.base_ref }}
@@ -87,14 +87,14 @@ jobs:
 
       - name: Verify commits (push to main)
         if: github.event_name == 'push'
-        uses: firestoned/github-actions/security/verify-signed-commits@f52366c4f57f0110012035ac1bcd0bee4075b3e9 # v1.4.0
+        uses: firestoned/github-actions/security/verify-signed-commits@a85380cadeed1b645728d93e539ad15f4e1f7b47 # v1.4.1
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           verify-mode: push
 
       - name: Verify commits (release)
         if: github.event_name == 'release'
-        uses: firestoned/github-actions/security/verify-signed-commits@f52366c4f57f0110012035ac1bcd0bee4075b3e9 # v1.4.0
+        uses: firestoned/github-actions/security/verify-signed-commits@a85380cadeed1b645728d93e539ad15f4e1f7b47 # v1.4.1
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           verify-mode: release
@@ -114,7 +114,7 @@ jobs:
           components: clippy, rustfmt
 
       - name: Cache cargo dependencies
-        uses: firestoned/github-actions/rust/cache-cargo@f52366c4f57f0110012035ac1bcd0bee4075b3e9 # v1.4.0
+        uses: firestoned/github-actions/rust/cache-cargo@a85380cadeed1b645728d93e539ad15f4e1f7b47 # v1.4.1
 
       - name: Check formatting
         run: make fmt-check
@@ -135,7 +135,7 @@ jobs:
         uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable (moving ref, re-pin quarterly)
 
       - name: Cache cargo dependencies
-        uses: firestoned/github-actions/rust/cache-cargo@f52366c4f57f0110012035ac1bcd0bee4075b3e9 # v1.4.0
+        uses: firestoned/github-actions/rust/cache-cargo@a85380cadeed1b645728d93e539ad15f4e1f7b47 # v1.4.1
 
       - name: Run tests
         run: make test
@@ -209,7 +209,7 @@ jobs:
         uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable (moving ref, re-pin quarterly)
 
       - name: Run security scan
-        uses: firestoned/github-actions/rust/security-scan@f52366c4f57f0110012035ac1bcd0bee4075b3e9 # v1.4.0
+        uses: firestoned/github-actions/rust/security-scan@a85380cadeed1b645728d93e539ad15f4e1f7b47 # v1.4.1
         with:
           cargo-audit-version: "0.22.0"
 
@@ -286,7 +286,7 @@ jobs:
         run: make release-version VERSION="$VERSION"
 
       - name: Cache cargo dependencies
-        uses: firestoned/github-actions/rust/cache-cargo@f52366c4f57f0110012035ac1bcd0bee4075b3e9 # v1.4.0
+        uses: firestoned/github-actions/rust/cache-cargo@a85380cadeed1b645728d93e539ad15f4e1f7b47 # v1.4.1
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
@@ -328,7 +328,7 @@ jobs:
         uses: ./.github/actions/prepare-docker-binaries
 
       - name: Set up Docker (login + buildx)
-        uses: firestoned/github-actions/docker/setup-docker@f52366c4f57f0110012035ac1bcd0bee4075b3e9 # v1.4.0
+        uses: firestoned/github-actions/docker/setup-docker@a85380cadeed1b645728d93e539ad15f4e1f7b47 # v1.4.1
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
 
@@ -466,7 +466,7 @@ jobs:
 
       - name: Upload findings to Code Scanning
         if: always()
-        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: grype.sarif
           category: grype-image
@@ -580,6 +580,6 @@ jobs:
           ls -lh release
 
       - name: Upload release assets
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           files: release/*
