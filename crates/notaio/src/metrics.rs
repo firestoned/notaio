@@ -50,6 +50,7 @@ pub struct Counters {
     pub leader: Gauge,
     fail_open: Family<Labels, Counter>,
     undecodable: Family<Labels, Counter>,
+    version_annotation_ignored: Family<Labels, Counter>,
 }
 
 impl Counters {
@@ -63,6 +64,14 @@ impl Counters {
     /// Count one object of `kind` that a watch skipped because it does not decode (ADR-0037).
     pub fn undecodable(&self, kind: &str) {
         self.undecodable
+            .get_or_create(&vec![("kind".to_string(), kind.to_string())])
+            .inc();
+    }
+
+    /// Count one version annotation ignored on a published object of `kind`, one of
+    /// [`crate::published::KINDS`] (ADR-0038, decision 6).
+    pub fn version_annotation_ignored(&self, kind: &str) {
+        self.version_annotation_ignored
             .get_or_create(&vec![("kind".to_string(), kind.to_string())])
             .inc();
     }
@@ -301,6 +310,17 @@ pub fn render(counters: &Counters, snap: &Snapshot<'_>) -> String {
         "notaio_undecodable_objects",
         "Objects a watch skipped because they do not decode into their kind; each watch and each relist counts again, so alert on an increase",
         counters.undecodable.clone(),
+    );
+    // Every kind is present from the start, so an alert can compare against a series.
+    for kind in crate::published::KINDS {
+        let _ = counters
+            .version_annotation_ignored
+            .get_or_create(&label(&[("kind", kind)]));
+    }
+    registry.register(
+        "notaio_version_annotation_ignored",
+        "Version annotations above status that no signed envelope backed, so the version followed status (ADR-0038)",
+        counters.version_annotation_ignored.clone(),
     );
 
     let mut out = String::new();

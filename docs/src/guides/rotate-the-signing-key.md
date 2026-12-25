@@ -86,3 +86,40 @@ A forger needs both keys: a consumer on the default `Hybrid` refuses a bundle un
 signatures verify. Rotate the compromised key all the same. If the ML-DSA-65 key is lost or cannot
 be used at all, rotating does not help; see
 [Move to hybrid, and back](consume-a-bundle.md#move-to-hybrid-and-back).
+
+## Reset a consumer's version floor
+
+Every consumer keeps, per policy, the highest bundle version it has accepted, and refuses anything
+lower. notaio continues each policy's version series from the policy's status, or from the
+bundle already published for it when that bundle is one notaio signed itself, checked against
+its own public keys. A raised `bundle-version` annotation on the ConfigMap is never taken on its
+own: notaio records a `VersionAnnotationIgnored` Warning Event on the policy and counts it in
+`notaio_version_annotation_ignored_total`.
+
+Two situations leave a consumer's floor above what notaio publishes next:
+
+- a policy's status was lost and the published bundle no longer verifies (its key version was
+  removed from OpenBao, or the controller cannot read its public keys), so the series starts
+  again at version 1;
+- a consumer accepted a version above 9007199254740991 (2^53 - 1) before it was upgraded to a
+  verifier that refuses one.
+
+The consumer then refuses every new bundle for that policy as `Downgrade`. The floor is never
+lowered by notaio; reset it in one of two ways:
+
+1. **Recreate the policy** through your GitOps repository: remove it, let the GitOps controller
+   prune it (its bundle ConfigMap goes with it), then add it back. The new object has a new `uid`,
+   and consumers accept a new incarnation's first bundle whatever the old floor held. This needs
+   no access to any consumer. Check the new `uid` before relying on it:
+
+    ```sh
+    kubectl -n team-docs get sandboxpolicy docs-agent -o jsonpath='{.metadata.uid}'
+    ```
+
+2. **Delete the consumer's floor entry** for that policy, keyed by its namespace and name. How
+   depends on the consumer: a consumer built on `FileFloor` keeps it in its floor file; mediatore
+   keeps it as a `PolicyFloor` record (see its operator documentation). Do it on every consumer
+   that holds the entry, and only for the policy concerned: a missing entry accepts the next
+   valid bundle, which is exactly what a replay would need too, so the window should be short.
+
+Recreating is the safer choice: it resets every consumer at once and leaves no floor missing.

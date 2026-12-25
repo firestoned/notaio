@@ -330,3 +330,65 @@ fn a_pinned_ml_dsa_version_is_enforced_and_named() {
         "{e}"
     );
 }
+
+/// A `transit/keys/<key>` read as OpenBao answers it: metadata and each version's public key.
+fn key_read(key_type: &str, keys: serde_json::Value) -> Vec<u8> {
+    serde_json::to_vec(&serde_json::json!({
+        "data": {
+            "name": "notaio",
+            "type": key_type,
+            "exportable": false,
+            "latest_version": 2,
+            "keys": keys,
+        }
+    }))
+    .unwrap()
+}
+
+#[test]
+fn public_keys_are_read_per_version_as_key_ids() {
+    let k1 = STANDARD.encode([1u8; 32]);
+    let k2 = STANDARD.encode([2u8; 32]);
+    let body = key_read(
+        ED25519_KEY_TYPE,
+        serde_json::json!({
+            "1": { "name": "ed25519", "public_key": k1, "creation_time": "2026-01-01T00:00:00Z" },
+            "2": { "name": "ed25519", "public_key": k2, "creation_time": "2026-06-01T00:00:00Z" },
+        }),
+    );
+    let keys = parse_public_keys("notaio", ED25519_KEY_TYPE, &body).unwrap();
+    assert_eq!(
+        keys,
+        vec![
+            ("notaio:v1".to_string(), vec![1u8; 32]),
+            ("notaio:v2".to_string(), vec![2u8; 32]),
+        ]
+    );
+}
+
+#[test]
+fn a_key_of_another_type_is_refused() {
+    // The ML-DSA key read where the Ed25519 one was expected, or the reverse, never becomes trust.
+    let body = key_read(
+        ML_DSA_65_KEY_TYPE,
+        serde_json::json!({ "1": { "public_key": STANDARD.encode([1u8; 32]) } }),
+    );
+    let err = parse_public_keys("notaio", ED25519_KEY_TYPE, &body).unwrap_err();
+    assert!(matches!(err, SignError::Response(_)), "{err}");
+}
+
+#[test]
+fn a_version_without_a_public_key_or_with_a_bad_one_is_refused() {
+    for keys in [
+        serde_json::json!({ "1": {} }),
+        serde_json::json!({ "1": { "public_key": "not base64!" } }),
+        serde_json::json!({ "one": { "public_key": STANDARD.encode([1u8; 32]) } }),
+    ] {
+        let body = key_read(ED25519_KEY_TYPE, keys.clone());
+        assert!(
+            parse_public_keys("notaio", ED25519_KEY_TYPE, &body).is_err(),
+            "{keys}"
+        );
+    }
+    assert!(parse_public_keys("notaio", ED25519_KEY_TYPE, b"{}").is_err());
+}

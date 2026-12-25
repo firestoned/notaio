@@ -154,3 +154,24 @@ fn the_description_names_both_keys() {
     assert!(d.contains("hybrid with"), "{d}");
     assert!(d.contains("\"dev-mldsa\""), "{d}");
 }
+
+/// The keys the controller checks a published envelope against are exactly its own two: what it
+/// signs verifies under them with both halves required, and nothing else is in them (ADR-0038).
+#[tokio::test]
+async fn the_development_signer_trusts_exactly_its_own_two_keys() {
+    let s = BundleSigner::Development {
+        ed25519: ed(),
+        ml_dsa: Box::new(ml()),
+    };
+    let keys = s.trusted_keys().await.unwrap();
+    assert_eq!(keys.ids().collect::<Vec<_>>(), vec!["dev", "dev-mldsa"]);
+    let env = s.sign(&policy_payload()).await.unwrap();
+    verify_bundle(&env, &keys, &default_opts()).unwrap();
+    // Another seed's bundle does not verify under them.
+    let other = BundleSigner::Development {
+        ed25519: Ed25519Signer::from_seed("dev", [5u8; 32]),
+        ml_dsa: Box::new(MlDsa65Signer::from_seed("dev-mldsa", [6u8; 32])),
+    };
+    let foreign = other.sign(&policy_payload()).await.unwrap();
+    assert!(verify_bundle(&foreign, &keys, &default_opts()).is_err());
+}

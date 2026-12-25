@@ -20,7 +20,7 @@ use sandboxpolicy_types::{
     EndpointRule, Placement, MAX_ENDPOINTS, MAX_EXTRA_HEADERS, MAX_RULES,
 };
 
-use crate::evaluate::{condition, next_version, REASON_VERSION_EXHAUSTED, VERSION_EXHAUSTED};
+use crate::evaluate::{condition, version_for, REASON_VERSION_EXHAUSTED, VERSION_EXHAUSTED};
 use crate::lint::{
     endpoint_problem, has_errors, list_bound, rule_problem, summarize, valid_message, Finding,
 };
@@ -725,24 +725,19 @@ pub fn evaluate_audience(input: &AudienceEvalInput<'_>) -> AudienceEvalOutput {
     let same_ca = input.prev_ca_sha256 == ca_sha256.as_deref();
     let traps = input.audience.spec.traps;
     let same_traps = input.prev_traps == traps;
-    let version = match (input.prev_digest, input.prev_version) {
-        (Some(d), Some(v)) if d == digest && same_ca && same_traps => v,
-        (_, v) => match next_version(v) {
-            Some(next) => next,
-            None => {
-                // Fail closed, keeping the last version and digest in status.
-                status.conditions = vec![
-                    cond("Valid", true, "Valid", &valid_msg),
-                    cond("Ready", false, REASON_VERSION_EXHAUSTED, VERSION_EXHAUSTED),
-                ];
-                return AudienceEvalOutput {
-                    status,
-                    bundle: None,
-                    findings,
-                    requeue_after: requeue,
-                };
-            }
-        },
+    let unchanged = input.prev_digest == Some(digest.as_str()) && same_ca && same_traps;
+    let Some(version) = version_for(input.prev_version, unchanged) else {
+        // Fail closed, keeping the last version and digest in status.
+        status.conditions = vec![
+            cond("Valid", true, "Valid", &valid_msg),
+            cond("Ready", false, REASON_VERSION_EXHAUSTED, VERSION_EXHAUSTED),
+        ];
+        return AudienceEvalOutput {
+            status,
+            bundle: None,
+            findings,
+            requeue_after: requeue,
+        };
     };
     let not_after = now + input.bundle_lifetime;
     let bundle = match AudienceBundlePayload::new(

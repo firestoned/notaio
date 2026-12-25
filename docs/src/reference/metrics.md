@@ -21,3 +21,4 @@ Served on `GET /metrics`, port 8080, in the OpenMetrics text format ([ADR-0010](
 | `notaio_reconcile_errors_total` | counter |  | Reconciles that returned an error and were retried. |
 | `notaio_fail_open_total` | counter | `check` | Publications refused because the bundle failed a check the evaluator should have made. Must be 0. |
 | `notaio_undecodable_objects_total` | counter | `kind` | Objects a watch skipped because they do not decode into their kind; each watch and each relist counts again, so alert on an increase. |
+| `notaio_version_annotation_ignored_total` | counter | `kind` | Version annotations above status that no signed envelope backed, so the version followed status (ADR-0038). |

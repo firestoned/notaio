@@ -43,6 +43,7 @@ code that implements it, and every implemented ADR ends with a full pass over th
 | [ADR-0035](0035-small-dependency-use-is-brought-into-the-repository.md) | A dependency notaio uses less than 500 lines of is written or copied into the repository instead |
 | [ADR-0036](0036-a-signed-confinement-for-the-command-jail-its-ceiling-on-the-profile.md) | A signed confinement for the command jail, its ceiling on the profile (Proposed) |
 | [ADR-0037](0037-one-undecodable-object-never-stops-a-watch.md) | One undecodable object never stops a watch; CRD integer and timestamp bounds |
+| [ADR-0038](0038-a-bundle-version-is-taken-only-from-a-published-envelope-that-verifies.md) | A bundle version is taken only from a published envelope that verifies |
 | [ADR-0039](0039-endpoint-rule-paths-and-lists-are-bounded.md) | Endpoint rule paths and lists are bounded; coverage is matched in polynomial time |
 
 ADRs live in [`docs/adr/`](https://github.com/firestoned/notaio/tree/main/docs/adr) in the

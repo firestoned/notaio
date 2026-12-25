@@ -13,7 +13,7 @@ mod common;
 
 use jiff::Timestamp;
 use k8s_openapi::api::core::v1::ConfigMap;
-use kube::api::{DeleteParams, PostParams};
+use kube::api::{DeleteParams, Patch, PatchParams, PostParams};
 use kube::{Api, ResourceExt};
 use sandboxpolicy_api::{ExposureCeiling, GrantPhase, KnobGrant, SandboxPolicy};
 use sandboxpolicy_bundle::floor::{accept, FileFloor};
@@ -349,4 +349,130 @@ async fn a_bundle_name_held_by_another_configmap_is_left_alone() {
     assert!(cms.get_opt(&cm_name).await.expect("get").is_some());
     let _ = cms.delete(&cm_name, &DeleteParams::default()).await;
     let _ = ceilings.delete(&name, &DeleteParams::default()).await;
+}
+
+/// A raised version annotation on the published ConfigMap, with the digest copied from status, is
+/// ignored and reported (ADR-0038): a Warning Event names it, the counter moves, status keeps its
+/// version, and the next content change is published at the version after it. The Event's note
+/// says the signed envelope disagrees, which shows the deployed controller read its own public
+/// keys from OpenBao and verified the envelope, rather than finding no keys.
+#[tokio::test]
+#[ignore = "needs a kind cluster: make kind-e2e-bundle"]
+async fn a_forged_version_annotation_is_ignored_and_reported() {
+    let client = client().await;
+    let ns = policy_namespace();
+    let policies: Api<SandboxPolicy> = Api::namespaced(client.clone(), &ns);
+    let ceilings: Api<ExposureCeiling> = Api::namespaced(client.clone(), &ns);
+    let cms: Api<ConfigMap> = Api::namespaced(client.clone(), &ns);
+    let name = unique_name("forged");
+    let cm_name = bundle_object_name(&name);
+
+    ceilings
+        .create(
+            &PostParams::default(),
+            &serde_json::from_value(hardened_ceiling(&name, &ns)).expect("fixture"),
+        )
+        .await
+        .expect("create ExposureCeiling");
+    policies
+        .create(
+            &PostParams::default(),
+            &serde_json::from_value(hardened_policy(&name, &ns)).expect("fixture"),
+        )
+        .await
+        .expect("create SandboxPolicy");
+    let p1 = wait_published(&policies, &name, 0).await;
+    let s1 = p1.status.clone().expect("status");
+    let v1 = s1.bundle_version.expect("bundle version");
+    let _ = published_envelope(&cms, &name, v1).await;
+
+    // A ConfigMap writer raises the version to the largest exact JSON integer and copies the
+    // digest from status, which any reader of the policy can see.
+    let forged = sandboxpolicy_bundle::jcs::MAX_SAFE_INTEGER;
+    cms.patch(
+        &cm_name,
+        &PatchParams::default(),
+        &Patch::Merge(serde_json::json!({
+            "metadata": { "annotations": {
+                (ANN_VERSION): forged.to_string(),
+                (ANN_DIGEST): s1.bundle_digest.clone().expect("digest"),
+            } }
+        })),
+    )
+    .await
+    .expect("raise the version annotation");
+    // The controller does not watch ConfigMaps; a metadata change on the policy wakes it.
+    policies
+        .patch(
+            &name,
+            &PatchParams::default(),
+            &Patch::Merge(serde_json::json!({
+                "metadata": { "annotations": { "e2e.notaio/nudge": unique_name("n") } }
+            })),
+        )
+        .await
+        .expect("nudge the policy");
+
+    let ev = wait_event(&client, &ns, &name, "VersionAnnotationIgnored").await;
+    assert_eq!(ev.type_.as_deref(), Some("Warning"));
+    let note = ev.note.clone().unwrap_or_default();
+    assert!(
+        note.contains(&forged.to_string()) && note.contains("signed envelope version"),
+        "the Event does not say the signed envelope disagrees: {note}"
+    );
+    let now = policies.get(&name).await.expect("get policy");
+    assert_eq!(
+        now.status.as_ref().and_then(|s| s.bundle_version),
+        Some(v1),
+        "status moved to the forged version"
+    );
+
+    // Counted on the replica that reconciled it, the leader.
+    let counted = wait_for("notaio_version_annotation_ignored_total above 0", || {
+        let client = client.clone();
+        async move {
+            for pod in running_controller_pods(&client).await {
+                let (_, metrics) = controller_get_from(&client, &pod, "/metrics").await;
+                let line = metrics.lines().find(|l| {
+                    l.starts_with("notaio_version_annotation_ignored_total{kind=\"SandboxPolicy\"}")
+                })?;
+                let n: f64 = line.rsplit(' ').next()?.parse().ok()?;
+                if n >= 1.0 {
+                    return Some(n);
+                }
+            }
+            None
+        }
+    })
+    .await;
+    assert!(counted >= 1.0);
+
+    // The next content change is published at the version after status's, not refused as
+    // exhausted, and the annotation follows it.
+    policies
+        .patch(
+            &name,
+            &PatchParams::default(),
+            &Patch::Merge(serde_json::json!({
+                "spec": { "subjects": { "groups": ["00000000-0000-0000-0000-000000000001"] } }
+            })),
+        )
+        .await
+        .expect("tighten the policy");
+    let p2 = wait_published(&policies, &name, v1).await;
+    let v2 = p2.status.and_then(|s| s.bundle_version).expect("version");
+    assert_eq!(v2, v1 + 1);
+    let env2 = published_envelope(&cms, &name, v2).await;
+    let payload2 = verify_bundle(&env2, &trusted_keys(), &VerifyOptions::at(Timestamp::now()))
+        .expect("bundle verifies");
+    assert_eq!(payload2.meta.version, v2);
+
+    policies
+        .delete(&name, &DeleteParams::default())
+        .await
+        .expect("delete SandboxPolicy");
+    ceilings
+        .delete(&name, &DeleteParams::default())
+        .await
+        .expect("delete ExposureCeiling");
 }

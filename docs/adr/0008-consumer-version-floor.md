@@ -5,7 +5,7 @@
 - **Deciders:** Erick Bourgeois
 - **Amended:** 2026-11-01 (decision 5, `next_floor`); 2026-11-22 (decision 5, the temporary file;
   decision 6, the example's arguments; decision 7, new); 2026-12-05 (decision 4, the signature
-  requirement, by ADR-0030)
+  requirement, by ADR-0030); 2026-12-21 (Consequences: resetting a floor, by ADR-0038)
 - **Related:** [ADR-0002](0002-bundle-contract.md) decision 5 (verification refuses a version below
   the highest accepted); threat model T5.4 (bundle downgrade); ROADMAP M1 ("example verifier for
   mediatore and mediatore-guest, with persisted highest version accepted")
@@ -93,4 +93,11 @@ would bypass the floor.
   and never shared (platform ADR-0081).
 - Deleting a policy leaves its floor entry behind. Entries are small; pruning them is left to the
   consumer.
+- *Amended 2026-12-21 by [ADR-0038](0038-a-bundle-version-is-taken-only-from-a-published-envelope-that-verifies.md):*
+  a floor can stand above what notaio publishes next: after a lost status whose published envelope
+  no longer verifies, or a version above 2^53 - 1 accepted before the verifier refused one. The
+  floor is never lowered by notaio. An operator resets it by recreating the object (a new
+  incarnation, accepted on its first bundle) or by deleting the consumer's entry for it; the
+  signing key rotation guide has the procedure. `floor::accept` cannot reach that state any more,
+  since `verify_bundle` refuses such a version before the floor is read.
 - **CALM step deferred:** notaio has no CALM model yet. `docs/architecture.md` records the change.
