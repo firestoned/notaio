@@ -347,8 +347,17 @@ API to resolve includes and to write `status.includedBy`.
 - **Fails closed.** No profile, an invalid profile or an invalid policy means no new bundle. With no
   signing key configured it validates and reports `Ready=False, NoSigner` and publishes nothing.
   Unsigned bundles are never published.
-- **Monotonic version.** The previous version is the higher of the status and the published
-  ConfigMap annotation, so losing status cannot reset it.
+- **Monotonic version.** The previous version is status's, which only notaio writes. The published
+  object (ConfigMap, or the trap catalogue's Secret) raises it only when its version annotation is
+  above status and the envelope there verifies under notaio's own public keys (both halves), names
+  the object by namespace, name and `uid`, and carries exactly the annotated version and digest; it
+  is verified as of its own `issuedAt`, so an expired one still counts. The keys come from the
+  signer: the development seeds, or a `read` of the two OpenBao transit keys (public halves only,
+  kept five minutes). An annotation that no envelope backs is ignored, with a Warning Event
+  `VersionAnnotationIgnored` and `notaio_version_annotation_ignored_total{kind}`. No version above
+  2^53 - 1 is signed, kept or (by the verifier) accepted
+  ([ADR-0038](adr/0038-a-bundle-version-is-taken-only-from-a-published-envelope-that-verifies.md)).
+  CALM step deferred: this section is the record.
 - **Writes only its own ConfigMaps.** A ConfigMap that already holds a bundle's name without the
   `app.kubernetes.io/managed-by: notaio` label is left untouched: nothing is published and the
   policy or audience reports `Ready=False, BundleNameTaken`

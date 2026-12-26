@@ -75,8 +75,8 @@ The production signer is an OpenBao transit key. `dev/openbao/` stands one up on
 test cluster: a single OpenBao 2.7 with PostgreSQL 18 as its storage backend, TLS 1.3 from a
 namespaced cert-manager CA, the audit device on, and exactly what the production signer needs. That's a
 non-exportable ed25519 key `notaio` and a non-exportable mldsa-65 key `notaio-mldsa`, a
-policy that allows `update` on `transit/sign/notaio` and `transit/sign/notaio-mldsa` and nothing
-else, and a Kubernetes auth role for `notaio-system/notaio` (audience `openbao`, 15 minute
+policy that allows `update` on `transit/sign/notaio` and `transit/sign/notaio-mldsa`, `read` on
+the two keys for their public halves, and nothing else, and a Kubernetes auth role for `notaio-system/notaio` (audience `openbao`, 15 minute
 tokens). Only `notaio-system` can reach it.
 
 ```sh

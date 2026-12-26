@@ -18,16 +18,17 @@ use kube::{Resource, ResourceExt};
 use notaio::adopt;
 use notaio::events;
 use notaio::guard::{self, Evaluated};
+use notaio::published::{backed_audience_version, needs_check, Annotated, Subject, KIND_AUDIENCE};
 use notaio::refresh;
 use sandboxpolicy_api::{SandboxAudience, SandboxAudienceStatus};
 use sandboxpolicy_core::evaluate::condition;
 use sandboxpolicy_core::{evaluate_audience, AudienceCatalog, AudienceEvalInput};
-use sandboxpolicy_types::{AudienceTraps, TrapsBody};
 use serde_json::json;
 
 use crate::error::Error;
 use crate::reconcile::{
-    record, std_dur, Ctx, ANN_DIGEST, ANN_VERSION, FIELD_MANAGER, NAME_TAKEN_REQUEUE,
+    own_keys, record, report_ignored, std_dur, Ctx, ANN_DIGEST, ANN_VERSION, FIELD_MANAGER,
+    NAME_TAKEN_REQUEUE,
 };
 
 /// The key of the envelope in the audience's ConfigMap (ADR-0020, decision 10).
@@ -99,7 +100,7 @@ pub async fn reconcile_audience(
     let now = Timestamp::now();
 
     // The version never goes backwards, even if status was lost: the published object is a
-    // second source of truth, as for a policy.
+    // second source, as for a policy, when its envelope verifies (ADR-0038).
     let cms: Api<ConfigMap> = Api::namespaced(ctx.client.clone(), &ns);
     let cm_name = audience_object_name(&name);
     let published = cms.get_opt(&cm_name).await?;
@@ -116,27 +117,52 @@ pub async fn reconcile_audience(
     let cm_version: Option<u64> = ann(ANN_VERSION).and_then(|v| v.parse().ok());
     let prev = audience.status.clone().unwrap_or_default();
     // The CA digest and the tripwire mark last signed travel with the version and the content
-    // digest, from whichever source holds the higher version (ADR-0027 and ADR-0029, decision 6).
-    // An annotation that is not a mark reads as `match`, which at worst re-signs once.
-    let ann_traps = || AudienceTraps {
-        body: ann(ANN_TRAPS_BODY)
-            .and_then(|b| TrapsBody::parse(&b))
-            .unwrap_or_default(),
-    };
-    let (prev_version, prev_digest, prev_ca_sha256, prev_traps) =
-        match (prev.bundle_version, cm_version) {
-            (Some(s), Some(c)) if c > s => {
-                (Some(c), ann(ANN_DIGEST), ann(ANN_CA_SHA256), ann_traps())
-            }
-            (Some(s), _) => (
-                Some(s),
-                prev.bundle_digest.clone(),
-                prev.bundle_ca_sha256.clone(),
-                prev.bundle_traps,
-            ),
-            (None, Some(c)) => (Some(c), ann(ANN_DIGEST), ann(ANN_CA_SHA256), ann_traps()),
-            (None, None) => (None, None, None, AudienceTraps::default()),
+    // digest (ADR-0027 and ADR-0029, decision 6): from status, which only notaio writes, unless
+    // the published envelope verifies under notaio's own keys and backs a higher version, and
+    // then from that signed payload, never from the annotations (ADR-0038, decisions 1 and 9).
+    let mut prev_version = prev.bundle_version;
+    let mut prev_digest = prev.bundle_digest.clone();
+    let mut prev_ca_sha256 = prev.bundle_ca_sha256.clone();
+    let mut prev_traps = prev.bundle_traps;
+    if let Some(annotated) = cm_version.filter(|a| needs_check(prev.bundle_version, Some(*a))) {
+        let envelope = published
+            .as_ref()
+            .and_then(|c| c.data.as_ref())
+            .and_then(|d| d.get(AUDIENCE_BUNDLE_KEY).cloned());
+        let uid = audience.uid().unwrap_or_default();
+        let subject = Subject {
+            namespace: &ns,
+            name: &name,
+            uid: &uid,
         };
+        let digest = ann(ANN_DIGEST);
+        let claim = Annotated {
+            version: annotated,
+            digest: digest.as_deref(),
+        };
+        let checked = match own_keys(ctx).await {
+            Ok(keys) => backed_audience_version(envelope.as_deref(), &keys, subject, claim),
+            Err(why) => Err(why),
+        };
+        match checked {
+            Ok(p) => {
+                prev_version = Some(p.meta.version);
+                prev_digest = Some(p.content_digest);
+                prev_ca_sha256 = p.ca_sha256;
+                prev_traps = p.traps;
+            }
+            Err(why) => {
+                report_ignored(
+                    ctx,
+                    &audience.object_ref(&()),
+                    KIND_AUDIENCE,
+                    annotated,
+                    &why,
+                )
+                .await;
+            }
+        }
+    }
 
     let all = snapshot(&actx.audiences, Some(&audience));
     let catalog = AudienceCatalog::new(&actx.platform_namespace, &all);

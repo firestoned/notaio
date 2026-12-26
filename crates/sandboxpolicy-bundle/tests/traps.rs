@@ -510,3 +510,26 @@ fn accept_with_takes_a_hybrid_catalogue_under_hybrid_and_any() {
         assert!(floor.get("notaio-system", "traps/deployment").is_some());
     }
 }
+
+#[test]
+fn a_catalogue_above_max_safe_or_with_an_inverted_window_is_refused() {
+    // The same bounds on `meta` as a policy bundle's (ADR-0038, decision 7).
+    let s = signer();
+    let max = sandboxpolicy_bundle::jcs::MAX_SAFE_INTEGER;
+    let high =
+        TrapCatalogueBundlePayload::new(meta(max + 1, now()), content_with("uid-t1")).unwrap();
+    let err = verify_trap_catalogue_bundle(&sign(&high, &s), &trusted(&s), &opts()).unwrap_err();
+    assert!(
+        matches!(err, BundleError::VersionOutOfRange { .. }),
+        "{err}"
+    );
+
+    let inverted = BundleMeta {
+        version: 1,
+        issued_at: now() + SignedDuration::from_secs(50),
+        not_after: now() + SignedDuration::from_secs(10),
+    };
+    let p = TrapCatalogueBundlePayload::new(inverted, content_with("uid-t1")).unwrap();
+    let err = verify_trap_catalogue_bundle(&sign(&p, &s), &trusted(&s), &opts()).unwrap_err();
+    assert!(matches!(err, BundleError::InvertedWindow { .. }), "{err}");
+}

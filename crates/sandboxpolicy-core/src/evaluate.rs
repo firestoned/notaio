@@ -78,17 +78,34 @@ pub const REASON_NOT_PUBLISHED: &str = "NotPublished";
 
 /// The `Ready` reason when no further bundle version can be issued.
 pub const REASON_VERSION_EXHAUSTED: &str = "VersionExhausted";
-pub(crate) const VERSION_EXHAUSTED: &str = "the previous bundle version is at the largest a consumer can read exactly;      check the bundle-version annotation on the published ConfigMap";
+pub(crate) const VERSION_EXHAUSTED: &str =
+    "the previous bundle version is at the largest a consumer can read exactly; \
+     recreate the object to start a new version series";
 
 /// The version after `prev`, or `None` when it would pass [`MAX_SAFE_INTEGER`]: beyond it a JSON
 /// consumer no longer reads the number exactly, and at `u64::MAX` the next one would wrap to 0,
-/// which every consumer's floor refuses as a downgrade. The previous version comes in part from an
-/// annotation on the published ConfigMap, which anyone who can write ConfigMaps in the namespace
-/// can set, so it is never trusted to be small.
+/// which every consumer's floor refuses as a downgrade. The previous version is never trusted to
+/// be small, whoever supplied it.
 pub(crate) fn next_version(prev: Option<u64>) -> Option<u64> {
     prev.unwrap_or(0)
         .checked_add(1)
         .filter(|v| *v <= MAX_SAFE_INTEGER)
+}
+
+/// `prev`, when it may be signed again for unchanged content: at most [`MAX_SAFE_INTEGER`], the
+/// bound every signed version keeps, not only a bumped one (ADR-0038, decision 7). `None` is
+/// refused as `VersionExhausted`, like a next version past the bound.
+pub(crate) fn keepable_version(prev: u64) -> Option<u64> {
+    (prev <= MAX_SAFE_INTEGER).then_some(prev)
+}
+
+/// The version to sign at: `prev` again when the content is `unchanged` and `prev` is keepable,
+/// the next one when it changed. `None` when neither may be signed: `VersionExhausted`.
+pub(crate) fn version_for(prev: Option<u64>, unchanged: bool) -> Option<u64> {
+    match prev {
+        Some(v) if unchanged => keepable_version(v),
+        _ => next_version(prev),
+    }
 }
 
 /// `sha256:<hex>` of a profile spec. Maps are ordered, so the bytes are stable.
@@ -651,28 +668,26 @@ pub fn evaluate(input: &EvalInput<'_>) -> EvalOutput {
         Ok(d) => d,
         Err(e) => return not_canonical(status, grants, findings, requeue, refused(&e)),
     };
-    let version = match (input.prev_digest, input.prev_version) {
-        (Some(d), Some(v)) if d == digest => v,
-        (_, v) => match next_version(v) {
-            Some(next) => next,
-            None => {
-                // Fail closed: nothing is published, and status keeps the last version and
-                // digest, which are what consumers hold.
-                status.max_exposure = Some(exposed);
-                status.conditions = vec![
-                    cond("ProfileResolved", true, "Resolved", "profile is valid"),
-                    cond("Valid", true, "Valid", &valid_msg),
-                    cond("Ready", false, REASON_VERSION_EXHAUSTED, VERSION_EXHAUSTED),
-                ];
-                return EvalOutput {
-                    status,
-                    grants,
-                    bundle: None,
-                    findings,
-                    requeue_after: requeue,
-                };
-            }
-        },
+    let unchanged = input.prev_digest == Some(digest.as_str());
+    let version = match version_for(input.prev_version, unchanged) {
+        Some(v) => v,
+        None => {
+            // Fail closed: nothing is published, and status keeps the last version and
+            // digest, which are what consumers hold.
+            status.max_exposure = Some(exposed);
+            status.conditions = vec![
+                cond("ProfileResolved", true, "Resolved", "profile is valid"),
+                cond("Valid", true, "Valid", &valid_msg),
+                cond("Ready", false, REASON_VERSION_EXHAUSTED, VERSION_EXHAUSTED),
+            ];
+            return EvalOutput {
+                status,
+                grants,
+                bundle: None,
+                findings,
+                requeue_after: requeue,
+            };
+        }
     };
     let mut not_after = now + input.bundle_lifetime;
     if let Some(e) = earliest {
@@ -732,3 +747,7 @@ fn not_canonical(
         requeue_after: requeue,
     }
 }
+
+#[cfg(test)]
+#[path = "evaluate_tests.rs"]
+mod evaluate_tests;

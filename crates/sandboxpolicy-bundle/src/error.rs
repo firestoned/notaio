@@ -45,4 +45,16 @@ pub enum BundleError {
         lifetime_seconds: i64,
         max_seconds: i64,
     },
+    /// `meta.version` is above 2^53 - 1, which a JSON consumer cannot read exactly and a floor
+    /// could never pass again (ADR-0005 decision 2 and ADR-0002 decision 5, as amended by
+    /// ADR-0038).
+    #[error("bundle version {version} is above the largest exact JSON integer {max}")]
+    VersionOutOfRange { version: u64, max: u64 },
+    /// `notAfter` is not after `issuedAt`: a window no bundle notaio signs has (ADR-0002 decision
+    /// 5, as amended by ADR-0038).
+    #[error("bundle notAfter {not_after} is not after its issuedAt {issued_at}")]
+    InvertedWindow {
+        issued_at: String,
+        not_after: String,
+    },
 }

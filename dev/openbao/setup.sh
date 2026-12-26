@@ -16,7 +16,8 @@
 #   5. transit: a non-exportable ed25519 key `notaio`, and a non-exportable mldsa-65 key
 #      `notaio-mldsa` for the second half of a hybrid (ADR-0030; OpenBao 2.7 or later)
 #   6. Kubernetes auth: policy notaio-sign (update on transit/sign/notaio and
-#      transit/sign/notaio-mldsa, nothing else) and a role for notaio-system/notaio, audience
+#      transit/sign/notaio-mldsa, read on transit/keys/notaio and transit/keys/notaio-mldsa for
+#      their public keys, nothing else) and a role for notaio-system/notaio, audience
 #      openbao, 15 minute tokens
 #   7. print the public keys consumers trust (key ids notaio:v<N> and notaio-mldsa:v<N>)
 #
@@ -124,9 +125,14 @@ bao_root auth list -format=json | jq -e '."kubernetes/"' >/dev/null 2>&1 \
 # In-cluster: OpenBao reviews tokens with its own ServiceAccount (system:auth-delegator).
 bao_root write auth/kubernetes/config kubernetes_host=https://kubernetes.default.svc:443 >/dev/null
 bao_root_stdin policy write notaio-sign - >/dev/null <<'HCL'
-# notaio may request signatures from its key and do nothing else (ADR-0004, decision 2).
+# notaio may request signatures from its keys and read their public halves, nothing else
+# (ADR-0004, decision 2, as amended by ADR-0038).
 path "transit/sign/notaio" { capabilities = ["update"] }
 path "transit/sign/notaio-mldsa" { capabilities = ["update"] }
+# The keys' public halves, so notaio can tell an envelope it signed (ADR-0038). A read returns
+# public keys only, never the private part.
+path "transit/keys/notaio" { capabilities = ["read"] }
+path "transit/keys/notaio-mldsa" { capabilities = ["read"] }
 HCL
 bao_root write auth/kubernetes/role/notaio \
   bound_service_account_names=notaio \

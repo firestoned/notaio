@@ -8,7 +8,7 @@ use sandboxpolicy_bundle::{
     audience_envelope, audience_signing_input, envelope, sign_audience_bundle_with,
     sign_bundle_with, sign_trap_catalogue_bundle_with, signing_input, trap_catalogue_envelope,
     trap_catalogue_signing_input, AudienceBundlePayload, BundlePayload, Ed25519Signer, Envelope,
-    MlDsa65Signer, Signer, TrapCatalogueBundlePayload,
+    MlDsa65Signer, Signer, TrapCatalogueBundlePayload, TrustedKeys,
 };
 
 use crate::error::Error;
@@ -107,6 +107,26 @@ impl BundleSigner {
                 )
                 .await,
             ),
+        }
+    }
+
+    /// The public halves of the keys this signer signs with, as a verifier trusts them, so the
+    /// controller can tell an envelope it signed from one it did not (ADR-0038, decision 5). The
+    /// development signer derives them from its seeds; the OpenBao signer reads them from transit
+    /// (public keys only) and keeps them for five minutes.
+    ///
+    /// # Errors
+    /// `Error::Bundle` for a development key that does not load, `Error::Signing` when OpenBao
+    /// does not answer or its policy does not allow the read.
+    pub async fn trusted_keys(&self) -> Result<Arc<TrustedKeys>, Error> {
+        match self {
+            BundleSigner::Development { ed25519, ml_dsa } => {
+                let mut keys = TrustedKeys::new();
+                keys.insert(ed25519.key_id(), ed25519.verifying_key_bytes())?;
+                keys.insert_ml_dsa_65(ml_dsa.key_id(), &ml_dsa.verifying_key_bytes())?;
+                Ok(Arc::new(keys))
+            }
+            BundleSigner::OpenBao(t) => Ok(t.trusted_keys().await?),
         }
     }
 

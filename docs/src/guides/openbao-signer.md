@@ -16,7 +16,7 @@ guide sets that up in an OpenBao you run.
 | Item | Value |
 | --- | --- |
 | Transit keys | `notaio`, type `ed25519`, and `notaio-mldsa`, type `mldsa-65` (OpenBao 2.7 or later), both `exportable=false` |
-| Policy | `update` on `transit/sign/notaio` and `transit/sign/notaio-mldsa`, nothing else |
+| Policy | `update` on `transit/sign/notaio` and `transit/sign/notaio-mldsa`, `read` on `transit/keys/notaio` and `transit/keys/notaio-mldsa` (public keys only), nothing else |
 | Kubernetes auth role | `notaio`, bound to ServiceAccount `notaio` in `notaio-system`, audience `openbao` |
 | Token lifetime | short; the test setup uses 15 minutes |
 | Audit | a device on, so every signature request is recorded outside notaio |
@@ -46,12 +46,21 @@ they require a valid signature from each.
 
 ```sh
 bao policy write notaio-sign - <<'HCL'
-# notaio may request signatures from its key and do nothing else.
+# notaio may request signatures from its keys and read their public halves, nothing else.
 path "transit/sign/notaio" { capabilities = ["update"] }
 # The ML-DSA-65 half of the hybrid.
 path "transit/sign/notaio-mldsa" { capabilities = ["update"] }
+# Public keys only: a read of a transit key never returns its private part.
+path "transit/keys/notaio" { capabilities = ["read"] }
+path "transit/keys/notaio-mldsa" { capabilities = ["read"] }
 HCL
 ```
+
+The `read` lets the controller check that the envelope already published for a policy is one it
+signed itself before it continues that policy's version series from it. Without it the controller
+still signs and publishes; it then continues each series from the policy's status alone, and a
+policy whose status was lost starts again at version 1 (see
+[Reset a consumer's version floor](rotate-the-signing-key.md#reset-a-consumers-version-floor)).
 
 ## 3. Kubernetes auth
 

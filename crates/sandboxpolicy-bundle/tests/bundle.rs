@@ -410,3 +410,77 @@ fn fractional_second_timestamps_as_an_earlier_release_wrote_them_verify() {
     );
     assert_eq!(out.content.digest().unwrap(), out.content_digest);
 }
+
+/// A signed bundle with `meta` as given, for the bounds `check_window` applies to `meta` itself.
+fn signed_with(meta: BundleMeta) -> Envelope {
+    let p = BundlePayload::new(meta, content()).unwrap();
+    sign_bundle_with(&p, &[&signer()]).unwrap()
+}
+
+#[test]
+fn a_version_above_max_safe_is_refused() {
+    // A JSON consumer reads a number above 2^53 - 1 inexactly, and a floor pinned there can never
+    // be passed: refused however validly signed (ADR-0038, decision 7).
+    let max = sandboxpolicy_bundle::jcs::MAX_SAFE_INTEGER;
+    for version in [max + 1, u64::MAX] {
+        let env = signed_with(BundleMeta {
+            version,
+            issued_at: now(),
+            not_after: now() + SignedDuration::from_hours(1),
+        });
+        assert_eq!(
+            verify_bundle(&env, &trusted(&signer()), &any_at(now())).unwrap_err(),
+            BundleError::VersionOutOfRange { version, max },
+        );
+    }
+}
+
+#[test]
+fn the_largest_safe_version_is_accepted() {
+    let max = sandboxpolicy_bundle::jcs::MAX_SAFE_INTEGER;
+    let env = signed_with(BundleMeta {
+        version: max,
+        issued_at: now(),
+        not_after: now() + SignedDuration::from_hours(1),
+    });
+    let out = verify_bundle(&env, &trusted(&signer()), &any_at(now())).unwrap();
+    assert_eq!(out.meta.version, max);
+}
+
+#[test]
+fn not_after_before_issued_at_is_refused() {
+    // issuedAt inside the skew and notAfter still ahead of the clock: only the inverted window is
+    // wrong, and a negative lifetime is never above the maximum, so it needs its own check.
+    let issued_at = now() + SignedDuration::from_secs(50);
+    let not_after = now() + SignedDuration::from_secs(10);
+    let env = signed_with(BundleMeta {
+        version: 3,
+        issued_at,
+        not_after,
+    });
+    assert_eq!(
+        verify_bundle(&env, &trusted(&signer()), &any_at(now())).unwrap_err(),
+        BundleError::InvertedWindow {
+            issued_at: issued_at.to_string(),
+            not_after: not_after.to_string(),
+        },
+    );
+}
+
+#[test]
+fn not_after_equal_to_issued_at_is_refused() {
+    let env = signed_with(BundleMeta {
+        version: 3,
+        issued_at: now(),
+        not_after: now(),
+    });
+    assert!(matches!(
+        verify_bundle(
+            &env,
+            &trusted(&signer()),
+            &any_at(now() - SignedDuration::from_secs(1))
+        )
+        .unwrap_err(),
+        BundleError::InvertedWindow { .. }
+    ));
+}

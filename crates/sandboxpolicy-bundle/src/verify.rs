@@ -361,8 +361,22 @@ pub(crate) fn check_signature(
     }
 }
 
-/// The lifetime, the validity window and the minimum version, shared by every bundle kind.
+/// The bounds on `meta` itself, then the lifetime, the validity window and the minimum version,
+/// shared by every bundle kind. The bounds come first, so a bundle that breaks one is refused for
+/// it whatever the consumer's clock says (ADR-0038, decision 7).
 pub(crate) fn check_window(meta: &BundleMeta, opts: &VerifyOptions) -> Result<(), BundleError> {
+    if meta.version > jcs::MAX_SAFE_INTEGER {
+        return Err(BundleError::VersionOutOfRange {
+            version: meta.version,
+            max: jcs::MAX_SAFE_INTEGER,
+        });
+    }
+    if meta.not_after <= meta.issued_at {
+        return Err(BundleError::InvertedWindow {
+            issued_at: meta.issued_at.to_string(),
+            not_after: meta.not_after.to_string(),
+        });
+    }
     let lifetime = meta.not_after.duration_since(meta.issued_at);
     if lifetime > opts.max_lifetime {
         return Err(BundleError::LifetimeTooLong {

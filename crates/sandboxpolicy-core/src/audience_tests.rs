@@ -953,9 +953,9 @@ fn valid(o: &AudienceEvalOutput) -> &sandboxpolicy_api::Condition {
         .unwrap()
 }
 
-/// The previous version comes in part from a ConfigMap annotation anyone in the namespace can
-/// write: at the largest safe integer nothing more is issued, rather than a version consumers
-/// misread, or one that wraps to 0 and is refused as a downgrade.
+/// The previous version is never trusted to be small: at the largest safe integer nothing more is
+/// issued, rather than a version consumers misread, or one that wraps to 0 and is refused as a
+/// downgrade.
 #[test]
 fn a_version_at_the_safe_integer_limit_issues_nothing_and_keeps_status() {
     let a = team("af", "af.example.com:443");
@@ -1544,4 +1544,24 @@ fn l028_never_compares_a_rule_past_the_path_bounds() {
     );
     assert_eq!(codes(&f), ["L028"], "{f:?}");
     assert_eq!(f[0].path, "audiences[af].rules[1]");
+}
+
+/// Unchanged content keeps its version only up to the largest safe integer (ADR-0038, decision 7).
+#[test]
+fn a_matching_digest_never_keeps_a_version_above_max_safe() {
+    let a = team("af", "af.example.com:443");
+    let first = eval(&a, std::slice::from_ref(&a), None, None);
+    let digest = first.status.bundle_digest.clone().unwrap();
+    for prev in [1u64 << 53, u64::MAX] {
+        let o = eval(&a, std::slice::from_ref(&a), Some(prev), Some(&digest));
+        assert!(o.bundle.is_none(), "{prev}");
+        assert_eq!(ready(&o).reason, "VersionExhausted");
+    }
+    let o = eval(
+        &a,
+        std::slice::from_ref(&a),
+        Some((1 << 53) - 1),
+        Some(&digest),
+    );
+    assert_eq!(o.bundle.unwrap().meta.version, (1 << 53) - 1);
 }

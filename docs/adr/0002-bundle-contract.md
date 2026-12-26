@@ -9,6 +9,7 @@
 - Amended: 2026-11-30 (decisions 1 and 2: schema v4 the only schema, v3 removed, by ADR-0026 decision 9)
 - Amended: 2026-12-05 (decision 1: signed with Ed25519 and ML-DSA-65, both required by default, by ADR-0030)
 - Amended: 2026-12-06 (decisions 1, 2 and 5: schema v5 beside v4, for a `keyExchange` on an egress entry, by ADR-0034)
+- Amended: 2026-12-21 (decisions 3 and 5: where the previous version comes from, and the bounds on `meta`, by ADR-0038)
 
 ## Context
 
@@ -31,6 +32,12 @@ loosen a running sandbox.
    pins a golden digest computed outside this crate, so such a change cannot land unnoticed.
 3. **Version.** Monotonic, and it bumps only when the content digest changes. `issuedAt` and
    `notAfter` refresh without a version bump.
+
+   *Amended 2026-12-21 by [ADR-0038](0038-a-bundle-version-is-taken-only-from-a-published-envelope-that-verifies.md):*
+   the previous version is the object's status, written by notaio alone. The published object's
+   annotations never set it: the published envelope raises it only when it verifies under the
+   controller's own keys, both halves, names the object, and carries the annotated version and
+   digest. No version above 2^53 - 1 is signed, a kept one included.
 4. **Validity.** `notAfter` is at most one bundle lifetime away and never later than the earliest
    active grant expiry. A relaxation therefore ends on its own.
 5. **Verification.** A consumer checks the payload type, a signature from a trusted key, the schema,
@@ -47,6 +54,12 @@ loosen a running sandbox.
    `sandboxpolicy-bundle`, so every bundle notaio can sign passes. `VerifyOptions::max_lifetime`
    lets a consumer demand less. No schema change: the fields are the same, only the rule is new.
    The conformance vectors gain `refused-lifetime-too-long` for both bundle kinds.
+
+   *Amended 2026-12-21 by [ADR-0038](0038-a-bundle-version-is-taken-only-from-a-published-envelope-that-verifies.md):*
+   a consumer also refuses `meta.version` above 2^53 - 1 (`VersionOutOfRange`) and a `notAfter`
+   that is not after `issuedAt` (`InvertedWindow`), before the clock checks, for every bundle kind.
+   No schema change. The conformance vectors gain `refused-version-above-max-safe` and
+   `refused-not-after-before-issued-at` for policy and audience bundles.
 
 ## Open decisions
 

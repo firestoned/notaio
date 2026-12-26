@@ -209,3 +209,27 @@ fn every_watched_kind_has_an_undecodable_series_from_the_start() {
         "notaio_undecodable_objects_total{kind=\"KnobGrant\"} 0",
     );
 }
+
+#[test]
+fn ignored_version_annotations_are_counted_by_kind_from_zero() {
+    // ADR-0038, decision 6: every kind is a series from the start, and counts what it is told.
+    let c = Counters::default();
+    let out = scrape(&[], &[], &c);
+    for kind in crate::published::KINDS {
+        has(
+            &out,
+            &format!("notaio_version_annotation_ignored_total{{kind=\"{kind}\"}} 0"),
+        );
+    }
+    c.version_annotation_ignored(crate::published::KIND_POLICY);
+    c.version_annotation_ignored(crate::published::KIND_POLICY);
+    let out = scrape(&[], &[], &c);
+    has(
+        &out,
+        "notaio_version_annotation_ignored_total{kind=\"SandboxPolicy\"} 2",
+    );
+    has(
+        &out,
+        "notaio_version_annotation_ignored_total{kind=\"SandboxAudience\"} 0",
+    );
+}

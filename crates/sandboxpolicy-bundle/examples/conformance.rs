@@ -193,6 +193,34 @@ fn overlong() -> Result<BundlePayload, String> {
     .map_err(|e| e.to_string())
 }
 
+/// Seconds by which a vector's `issuedAt` runs ahead of the consumer's clock, inside the skew.
+const INVERTED_ISSUED_AHEAD_SECONDS: i64 = 50;
+/// Seconds by which its `notAfter` runs ahead of the clock: before `issuedAt`, yet not passed.
+const INVERTED_NOT_AFTER_AHEAD_SECONDS: i64 = 10;
+
+/// The first version a JSON consumer cannot read exactly (ADR-0038, decision 7).
+const VERSION_ABOVE_MAX_SAFE: u64 = sandboxpolicy_bundle::jcs::MAX_SAFE_INTEGER + 1;
+
+/// `meta` at `version`, issued an hour before the vectors' clock: the window of every vector.
+fn meta_at(version: u64) -> BundleMeta {
+    BundleMeta {
+        version,
+        issued_at: at(11, 0),
+        not_after: at(11, 0) + SignedDuration::from_hours(2),
+    }
+}
+
+/// `meta` whose `notAfter` is before its `issuedAt`, with `issuedAt` inside the skew and
+/// `notAfter` not yet passed at the vectors' clock: only the inverted window is wrong.
+fn inverted_meta() -> BundleMeta {
+    let now = at(12, 0);
+    BundleMeta {
+        version: 3,
+        issued_at: now + SignedDuration::from_secs(INVERTED_ISSUED_AHEAD_SECONDS),
+        not_after: now + SignedDuration::from_secs(INVERTED_NOT_AFTER_AHEAD_SECONDS),
+    }
+}
+
 /// The ML-DSA-65 seed signed beside Ed25519 `seed`: the trusted one beside the trusted one, an
 /// untrusted one beside any other, so an untrusted envelope has no trusted half.
 fn ml_seed_for(seed: [u8; 32]) -> [u8; 32] {
@@ -542,6 +570,10 @@ fn suite() -> Result<Suite, String> {
             at(12, 0), None, sign(&other_policy()?, TRUSTED_SEED)?, "WrongSubject"),
         refused("refused-lifetime-too-long", "Validly signed and inside its window, but notAfter is 25 hours after issuedAt, past the one-day maximum: refused (ADR-0002, decision 5).",
             at(12, 0), None, sign(&overlong()?, TRUSTED_SEED)?, "LifetimeTooLong"),
+        refused("refused-version-above-max-safe", "Validly signed and inside its window, but meta.version is 2^53, above the largest integer a JSON consumer reads exactly: refused (ADR-0038, decision 7).",
+            at(12, 0), None, sign(&BundlePayload::new(meta_at(VERSION_ABOVE_MAX_SAFE), content(UID)).map_err(|e| e.to_string())?, TRUSTED_SEED)?, "VersionOutOfRange"),
+        refused("refused-not-after-before-issued-at", "Validly signed, issuedAt inside the skew and notAfter not yet passed, but notAfter is before issuedAt: refused (ADR-0038, decision 7).",
+            at(12, 0), None, sign(&BundlePayload::new(inverted_meta(), content(UID)).map_err(|e| e.to_string())?, TRUSTED_SEED)?, "InvertedWindow"),
     ];
     vectors.extend(v4_vectors(&good)?);
     vectors.extend(key_exchange_vectors()?);
@@ -835,6 +867,10 @@ fn audience_suite() -> Result<AudienceSuite, String> {
             at(12, 0), None, sign_audience(&other_audience, TRUSTED_SEED)?, "WrongSubject"),
         refused("refused-lifetime-too-long", "Validly signed and inside its window, but notAfter is 25 hours after issuedAt, past the one-day maximum: refused (ADR-0002, decision 5).",
             at(12, 0), None, sign_audience(&overlong_audience, TRUSTED_SEED)?, "LifetimeTooLong"),
+        refused("refused-version-above-max-safe", "Validly signed and inside its window, but meta.version is 2^53, above the largest integer a JSON consumer reads exactly: refused (ADR-0038, decision 7).",
+            at(12, 0), None, sign_audience(&AudienceBundlePayload::new(meta_at(VERSION_ABOVE_MAX_SAFE), audience_content(uid)).map_err(|e| e.to_string())?, TRUSTED_SEED)?, "VersionOutOfRange"),
+        refused("refused-not-after-before-issued-at", "Validly signed, issuedAt inside the skew and notAfter not yet passed, but notAfter is before issuedAt: refused (ADR-0038, decision 7).",
+            at(12, 0), None, sign_audience(&AudienceBundlePayload::new(inverted_meta(), audience_content(uid)).map_err(|e| e.to_string())?, TRUSTED_SEED)?, "InvertedWindow"),
     ];
     Ok(AudienceSuite {
         schema: "sandbox.firestoned.io/conformance/v1".into(),

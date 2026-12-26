@@ -14,7 +14,7 @@ use sandboxpolicy_bundle::{
 };
 use sandboxpolicy_types::{TrapCatalogue, TrapFaultKind};
 
-use crate::evaluate::{condition, next_version, REASON_VERSION_EXHAUSTED, VERSION_EXHAUSTED};
+use crate::evaluate::{condition, version_for, REASON_VERSION_EXHAUSTED, VERSION_EXHAUSTED};
 use crate::lint::{has_errors, summarize, valid_message, Finding};
 
 /// The shortest requeue, whatever the lifetime.
@@ -127,18 +127,13 @@ pub fn evaluate_trap_catalogue(input: &TrapCatalogueEvalInput<'_>) -> TrapCatalo
         Ok(d) => d,
         Err(e) => return out(not_canonical(status, &e.to_string()), None, findings),
     };
-    let version = match (input.prev_digest, input.prev_version) {
-        (Some(d), Some(v)) if d == digest => v,
-        (_, v) => {
-            let Some(next) = next_version(v) else {
-                status.conditions = vec![
-                    cond("Valid", true, "Valid", &valid_msg),
-                    cond("Ready", false, REASON_VERSION_EXHAUSTED, VERSION_EXHAUSTED),
-                ];
-                return out(status, None, findings);
-            };
-            next
-        }
+    let unchanged = input.prev_digest == Some(digest.as_str());
+    let Some(version) = version_for(input.prev_version, unchanged) else {
+        status.conditions = vec![
+            cond("Valid", true, "Valid", &valid_msg),
+            cond("Ready", false, REASON_VERSION_EXHAUSTED, VERSION_EXHAUSTED),
+        ];
+        return out(status, None, findings);
     };
     let not_after = now + input.bundle_lifetime;
     let bundle = match TrapCatalogueBundlePayload::new(

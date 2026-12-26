@@ -641,3 +641,27 @@ fn an_unknown_mark_is_refused_as_malformed() {
     let err = verify_audience_bundle(&env, &trusted(&s), &any_at(now())).unwrap_err();
     assert!(matches!(err, BundleError::Malformed(_)), "{err}");
 }
+
+#[test]
+fn an_audience_bundle_above_max_safe_or_with_an_inverted_window_is_rejected() {
+    // The same bounds on `meta` as a policy bundle's (ADR-0038, decision 7).
+    let s = signer();
+    let max = sandboxpolicy_bundle::jcs::MAX_SAFE_INTEGER;
+    let high = AudienceBundlePayload::new(meta(max + 1, now()), content()).unwrap();
+    let env = sign_audience_bundle_with(&high, &[&s]).unwrap();
+    let err = verify_audience_bundle(&env, &trusted(&s), &any_at(now())).unwrap_err();
+    assert!(
+        matches!(err, BundleError::VersionOutOfRange { .. }),
+        "{err}"
+    );
+
+    let inverted = BundleMeta {
+        version: 1,
+        issued_at: now() + SignedDuration::from_secs(50),
+        not_after: now() + SignedDuration::from_secs(10),
+    };
+    let p = AudienceBundlePayload::new(inverted, content()).unwrap();
+    let env = sign_audience_bundle_with(&p, &[&s]).unwrap();
+    let err = verify_audience_bundle(&env, &trusted(&s), &any_at(now())).unwrap_err();
+    assert!(matches!(err, BundleError::InvertedWindow { .. }), "{err}");
+}

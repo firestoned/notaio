@@ -2,6 +2,85 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-21 16:00] - A bundle version is taken only from a published envelope that verifies (ADR-0038)
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `crates/notaio/src/reconcile.rs`, `audience.rs`, `traps.rs`: the previous bundle version is
+  status's, which only notaio writes. The published ConfigMap (the trap catalogue's Secret) raises
+  it only when its version annotation is above status and its envelope verifies under the
+  controller's own public keys, both halves, names the object by namespace, name and `uid`, and
+  carries exactly the annotated version and digest. The values (for an audience also `caSha256`
+  and the tripwire mark) come from the signed payload, never the annotations. An annotation no
+  envelope backs is ignored: status stands, a Warning Event `VersionAnnotationIgnored` names why,
+  and it is counted. The trap catalogue's Secret data is read only when that check runs.
+- `crates/sandboxpolicy-core` (`evaluate.rs`, `audience.rs`, `traps.rs`): `version_for` and
+  `keepable_version`. Unchanged content keeps its previous version only up to 2^53 - 1; above it
+  the object is `Ready=False, VersionExhausted`, as for a next version past the bound. The
+  `VersionExhausted` message now says to recreate the object.
+- `crates/sandboxpolicy-bundle/src/verify.rs`, `check_window`: refuses `meta.version` above 2^53 - 1
+  (`BundleError::VersionOutOfRange`) and a `notAfter` not after `issuedAt`
+  (`BundleError::InvertedWindow`), for policy, audience and trap catalogue bundles, before the
+  clock checks. `conformance::error_name` maps both.
+- **BREAKING for consumers matching `BundleError` exhaustively:** two new variants; the enum is not
+  `#[non_exhaustive]`. mediatore must add the two arms (and its conformance runner the two names).
+- `BundleSigner` (`signer.rs`): `trusted_keys()`, the signer's own public keys (development: from
+  the seeds; OpenBao: `TransitSigner::trusted_keys`, a `read` of `transit/keys/<key>` for both keys,
+  public keys only, cached five minutes, `parse_public_keys`).
+- OpenBao policy (`dev/openbao/setup.sh`, the OpenBao signer guide, `deploy/controller/20-deployment.yaml`
+  comment, developer guide): `read` on `transit/keys/notaio` and `transit/keys/notaio-mldsa`.
+  `dev/openbao/check.sh` expects both reads allowed and a read of another key refused.
+  A deployment without the `read` keeps signing; it continues each series from status alone.
+- ADR-0002 (decisions 3 and 5), ADR-0004 (decision 2), ADR-0005 (decision 2) and ADR-0008
+  (Consequences) amended 2026-12-21. `docs/architecture.md` "Monotonic version" rewritten (CALM
+  step deferred).
+- `docs/threat-model-mapping.md`: full pass, stamp bumped with ADR-0038. Rows changed: "notaio's
+  own record, read back as input" (the annotation no longer sets a version; what remains), T5.4
+  (the two verifier bounds), T8.2 (the OpenBao policy's `read`), the audience CA digest and
+  tripwire rows (no annotation source), and "Downgrade protection at each consumer" (floor reset).
+  No other row changed.
+- `docs/src/guides/rotate-the-signing-key.md`: "Reset a consumer's version floor" (recreate the
+  object through GitOps, or delete the consumer's floor entry).
+
+### Added
+- `docs/adr/0038-a-bundle-version-is-taken-only-from-a-published-envelope-that-verifies.md`, with
+  its site stub, index row and nav entry.
+- `crates/notaio/src/published.rs`: `needs_check`, `backed_policy_version`,
+  `backed_audience_version`, `backed_trap_catalogue_version`, `Ignored`, `ignored_note`.
+- Metric `notaio_version_annotation_ignored_total{kind}`, every kind present from zero.
+- Conformance vectors `refused-version-above-max-safe` and `refused-not-after-before-issued-at` in
+  the policy and audience suites (`make conformance`; the schemas are unchanged).
+
+### Why
+The version annotations on a published bundle object can be written by anyone who may write that
+object, and the controller took a version from them whenever it was above status's. A raised
+version with the digest copied from status was kept for the unchanged content, signed, and became
+every consumer's floor, and near 2^53 - 1 no further version could be issued, so a tightening was
+never delivered until the object was recreated. The signed envelope is the part of the published
+object only notaio can make, so it is what the controller now trusts, and the verifier bounds
+`meta` so a signer can no longer pin a floor out of reach.
+
+### Tests
+- Unit: `published_tests` (raised annotation with copied digest, other keys, one half only, another
+  incarnation, expired envelope still counts, version above the bound, audience and catalogue),
+  `evaluate_tests::a_matching_digest_never_keeps_a_version_above_max_safe`, the audience and trap
+  catalogue equivalents, `openbao_tests` (key read parsing), `signer_tests`
+  (`the_development_signer_trusts_exactly_its_own_two_keys`), `metrics_tests`.
+- Integration: `crates/notaio/tests/version_annotation.rs`
+  (`a_raised_annotation_with_a_matching_digest_does_not_move_the_version`, lost status recovers
+  from a verifying envelope), `crates/sandboxpolicy-core/tests/version.rs`,
+  `tests/bundle.rs::a_version_above_max_safe_is_refused`, `not_after_before_issued_at_is_refused`,
+  and the audience and trap catalogue equivalents; the conformance suites.
+- e2e: `e2e_bundle::a_forged_version_annotation_is_ignored_and_reported`.
+
+### Impact
+- [x] Breaking change (CRD schema, bundle schema, public API): two `BundleError` variants.
+- [x] Requires cluster rollout (CRDs, profiles or controller): the controller, and the OpenBao
+  policy gains `read` on the two keys.
+- [ ] Config or examples change only
+- [ ] Documentation only
+
 ## [2026-12-21 16:00] - One undecodable object never stops a watch; CRD integer and timestamp bounds (ADR-0037)
 
 **Author:** Erick Bourgeois

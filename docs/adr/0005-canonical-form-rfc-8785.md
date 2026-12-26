@@ -4,6 +4,7 @@
 - **Date:** 2026-10-16
 - **Deciders:** Erick Bourgeois
 - **Resolves:** [ADR-0002](0002-bundle-contract.md) open decision 4 (canonicalisation)
+- **Amended:** 2026-12-21 (decision 2: the integer bound covers `meta.version`, by ADR-0038)
 - **Related:** ADR-0002 decision 2 (content) and decision 5 (verification)
 
 Implemented 2026-10-20: `crates/sandboxpolicy-bundle/src/jcs.rs`, with the RFC's sorting and
@@ -34,6 +35,12 @@ and numbers in the ECMAScript form of an IEEE-754 double. Libraries exist in mos
    exceed the range is `budgets.maxEgressBytes` (`u64`). Compilation fails closed for a value above
    2^53 - 1, rather than publishing a digest that another implementation would compute
    differently. The ceilings make such a value unreachable in practice.
+
+   *Amended 2026-12-21 by [ADR-0038](0038-a-bundle-version-is-taken-only-from-a-published-envelope-that-verifies.md):*
+   the bound covers `meta.version` too, though `meta` is still not canonicalised (decision 5): the
+   controller never signs a version above 2^53 - 1, a kept one included, and the verifier refuses
+   one (`VersionOutOfRange`), since a consumer reading it as a double could not compare it exactly
+   and a floor pinned there could never be passed.
 3. **The canonical form is implemented in `sandboxpolicy-bundle`,** with the RFC's test vectors as
    tests. The crate keeps its rule of no Kubernetes dependency. A third-party JCS crate is used only
    if it passes `deny.toml` and is maintained; otherwise the small no-float subset is implemented
