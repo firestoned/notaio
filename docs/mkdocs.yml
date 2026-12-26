@@ -215,6 +215,7 @@ nav:
       - "ADR-0037: One undecodable object never stops a watch": adr/0037-one-undecodable-object-never-stops-a-watch.md
       - "ADR-0038: A bundle version is taken only from a verified envelope": adr/0038-a-bundle-version-is-taken-only-from-a-published-envelope-that-verifies.md
       - "ADR-0039: Endpoint rule paths and lists are bounded": adr/0039-endpoint-rule-paths-and-lists-are-bounded.md
+      - "ADR-0040: Admission policies ship with every release; every publish is logged": adr/0040-admission-policies-ship-with-every-release-and-every-publish-is-logged.md
   - Reference:
       - Glossary: glossary.md
       - CRD API: reference/crds.md

@@ -99,11 +99,12 @@ fn every_metric_is_documented_with_its_labels() {
         "| `notaio_policies` | gauge | `reason` |",
         "| `notaio_undecodable_objects_total` | counter | `kind` |",
         "| `notaio_version_annotation_ignored_total` | counter | `kind` |",
+        "| `notaio_admission_installed` | gauge | `policy` |",
     ] {
         assert!(p.contains(row), "{row} missing from:\n{p}");
     }
     // Every family the renderer serves has a row.
-    assert_eq!(metric_rows().len(), 16, "{p}");
+    assert_eq!(metric_rows().len(), 17, "{p}");
     assert!(
         p.contains("| `notaio_bundle_lifetime_seconds` | gauge |  |"),
         "{p}"

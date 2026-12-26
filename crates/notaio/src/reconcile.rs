@@ -21,6 +21,7 @@ use notaio::published::{
     backed_policy_version, ignored_note, needs_check, Annotated, Ignored, Subject, KIND_POLICY,
 };
 use notaio::refresh;
+use notaio::signing_log;
 use sandboxpolicy_api::{
     ExposureCeiling, GrantPhase, KnobGrant, KnobGrantStatus, SandboxAudience, SandboxPolicy,
     SandboxPolicyStatus, SandboxProfile, SandboxProfileStatus,
@@ -79,7 +80,7 @@ pub(crate) async fn record(ctx: &Ctx, regarding: &ObjectReference, note: Option<
         secondary: None,
     };
     if let Err(e) = ctx.recorder.publish(&ev, regarding).await {
-        tracing::warn!(error = %e, object = ?regarding.name, "could not record an Event");
+        tracing::warn!(error = %e, namespace = ?regarding.namespace, object = ?regarding.name, "could not record an Event");
     }
 }
 
@@ -277,7 +278,7 @@ pub async fn reconcile_policy(policy: Arc<SandboxPolicy>, ctx: Arc<Ctx>) -> Resu
         includes: &namespace_policies,
     });
     for f in &out.findings {
-        tracing::debug!(policy = %name, code = f.code, path = %f.path, "{}", f.message);
+        tracing::debug!(policy = %name, namespace = %ns, code = f.code, path = %f.path, "{}", f.message);
     }
 
     // Grant statuses: one writer, and only when something changed.
@@ -370,7 +371,7 @@ pub async fn reconcile_policy(policy: Arc<SandboxPolicy>, ctx: Arc<Ctx>) -> Resu
 
     if let (Some(bundle), Some(signer)) = (&out.bundle, &ctx.signer) {
         if name_taken {
-            tracing::warn!(policy = %name, configmap = %cm_name, "bundle name taken by a ConfigMap that is not notaio's");
+            tracing::warn!(policy = %name, namespace = %ns, configmap = %cm_name, "bundle name taken by a ConfigMap that is not notaio's");
             refuse(
                 &ctx,
                 &policy,
@@ -415,7 +416,7 @@ pub async fn reconcile_policy(policy: Arc<SandboxPolicy>, ctx: Arc<Ctx>) -> Resu
                 "refused to publish: the bundle failed the fail-open checks {}",
                 failed_checks.join(", ")
             );
-            tracing::error!(policy = %name, checks = ?failed_checks, "{msg}");
+            tracing::error!(policy = %name, namespace = %ns, checks = ?failed_checks, "{msg}");
             return refuse(&ctx, &policy, &prev, &status, "FailOpenRefused", &msg, now)
                 .await
                 .map(|()| Action::requeue(StdDuration::from_secs(300)));
@@ -424,7 +425,13 @@ pub async fn reconcile_policy(policy: Arc<SandboxPolicy>, ctx: Arc<Ctx>) -> Resu
         if !ctx.leading() {
             return Ok(Action::await_change());
         }
-        let envelope = match signer.sign(bundle).await {
+        let subject = signing_log::Subject {
+            kind: KIND_POLICY,
+            namespace: &ns,
+            name: &name,
+            uid: policy.metadata.uid.as_deref().unwrap_or_default(),
+        };
+        let envelope = match signer.sign(&subject, bundle).await {
             Ok(e) => e,
             Err(e) => {
                 // Fail closed: nothing new is published. Say why on the policy, and keep the
@@ -584,8 +591,17 @@ pub async fn reconcile_profile(
     Ok(Action::await_change())
 }
 
-pub fn error_policy<K>(_obj: Arc<K>, err: &Error, ctx: Arc<Ctx>) -> Action {
+/// Count a failed reconcile and retry it, logging the object it failed on (ADR-0040).
+pub fn error_policy<K>(obj: Arc<K>, err: &Error, ctx: Arc<Ctx>) -> Action
+where
+    K: Resource<DynamicType = ()>,
+{
     ctx.counters.reconcile_errors.inc();
-    tracing::warn!(error = %err, "reconcile failed, retrying");
+    signing_log::log_reconcile_failed(
+        &K::kind(&()),
+        obj.namespace().as_deref(),
+        &obj.name_any(),
+        err,
+    );
     Action::requeue(StdDuration::from_secs(30))
 }

@@ -4,9 +4,10 @@ metadata:
   name: notaio
   namespace: notaio-system
 ---
-# Cluster scope is read-only for the policy kinds, plus status writes and Events. Nothing here can
-# create, update or delete a SandboxProfile, SandboxPolicy, KnobGrant, ExposureCeiling or
-# SandboxAudience: those arrive through review and GitOps only (threat model T8.2).
+# Cluster scope is read-only for the policy kinds, plus status writes and Events, and a `get` of the
+# two admission policies by name. Nothing here can create, update or delete a SandboxProfile,
+# SandboxPolicy, KnobGrant, ExposureCeiling or SandboxAudience: those arrive through review and
+# GitOps only (threat model T8.2).
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -39,6 +40,13 @@ rules:
   - apiGroups: ["events.k8s.io"]
     resources: ["events"]
     verbs: ["create", "patch"]
+  # Whether the admission policies of deploy/admission/gitops-only.yaml are installed (ADR-0040):
+  # `get` of those two names only, for the startup check and its gauge. No list or watch, no other
+  # admission object, and no write.
+  - apiGroups: ["admissionregistration.k8s.io"]
+    resources: ["validatingadmissionpolicies", "validatingadmissionpolicybindings"]
+    resourceNames: ["sandbox-policy-gitops-only", "sandbox-status-notaio-only"]
+    verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

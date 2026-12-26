@@ -20,6 +20,7 @@ use notaio::events;
 use notaio::guard::{self, Evaluated};
 use notaio::published::{backed_audience_version, needs_check, Annotated, Subject, KIND_AUDIENCE};
 use notaio::refresh;
+use notaio::signing_log;
 use sandboxpolicy_api::{SandboxAudience, SandboxAudienceStatus};
 use sandboxpolicy_core::evaluate::condition;
 use sandboxpolicy_core::{evaluate_audience, AudienceCatalog, AudienceEvalInput};
@@ -223,7 +224,7 @@ pub async fn reconcile_audience(
 
     if let (Some(bundle), Some(signer)) = (&out.bundle, &ctx.signer) {
         if name_taken {
-            tracing::warn!(audience = %name, configmap = %cm_name, "bundle name taken by a ConfigMap that is not notaio's");
+            tracing::warn!(audience = %name, namespace = %ns, configmap = %cm_name, "bundle name taken by a ConfigMap that is not notaio's");
             refuse(
                 ctx,
                 &audience,
@@ -266,7 +267,13 @@ pub async fn reconcile_audience(
         if !ctx.leading() {
             return Ok(Action::await_change());
         }
-        let envelope = match signer.sign_audience(bundle).await {
+        let subject = signing_log::Subject {
+            kind: KIND_AUDIENCE,
+            namespace: &ns,
+            name: &name,
+            uid: audience.metadata.uid.as_deref().unwrap_or_default(),
+        };
+        let envelope = match signer.sign_audience(&subject, bundle).await {
             Ok(e) => e,
             Err(e) => {
                 // Fail closed: the previous bundle is still what consumers hold.

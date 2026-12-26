@@ -3,6 +3,8 @@
 - **Status:** Accepted
 - **Date:** 2026-11-22
 - **Deciders:** Erick Bourgeois
+- **Amended:** 2026-12-21 (Decision 3: the manifest is a signed release asset, notaio reports
+  whether it is installed, and every kind e2e suite runs under it, ADR-0040)
 - **Related:** Extends ADR-0007 decision 6 (ceilings change only through GitOps); ADR-0003 (the
   published ConfigMap as a second source of the version); ADR-0020 decision 6 (collisions decided
   by what is published); threat model T8.2, scenario S6
@@ -45,6 +47,13 @@ two sources is lost (ADR-0003), and the collision rule needs to know what is pub
    reviewed; a status is what notaio concluded from it.
 3. **One manifest, applied and removed together.** Installing the GitOps-only rule installs this
    one; the install guide, `make kind-e2e-admission` and `cluster-undeploy` need no new step.
+   *Amended 2026-12-21 ([ADR-0040](0040-admission-policies-ship-with-every-release-and-every-publish-is-logged.md)):*
+   the manifest ships with every release as `notaio-<version>-admission.yaml`, signed. notaio reads
+   both policies and their bindings by name and reports `notaio_admission_installed{policy}`, with
+   a warning while one is missing; it keeps signing. `make kind-deploy` installs the manifest
+   for every suite, admitting the identity the suites run as besides the GitOps one, and
+   `make kind-e2e-admission` no longer removes it. Since ADR-0033 both rules also match the
+   trap catalogue kind, `sandboxtrapcatalogues/status` included.
 4. **An installation that runs notaio under another namespace or ServiceAccount edits the
    username,** as it edits the GitOps identity today.
 5. **Break glass is the same as for the spec rule:** a cluster administrator can delete the

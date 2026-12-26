@@ -3,7 +3,8 @@
 - **Status:** Accepted
 - **Date:** 2026-10-23
 - **Deciders:** Erick Bourgeois
-- **Amended:** 2026-12-21 (Decision 6: a patch release does not bump `Cargo.toml`)
+- **Amended:** 2026-12-21 (Decision 6: a patch release does not bump `Cargo.toml`); 2026-12-21
+  (Decision 5: the admission policies are a signed release asset, ADR-0040)
 - **Related:** banlieue ADR-0006 (release and supply-chain pipeline), whose core this ports; ROADMAP
   M2 ("image build, signing and provenance; pin the deployment by digest")
 
@@ -65,6 +66,12 @@ does not need yet.
    logs the version each needs. A static musl build would remove that limit and is not done here.
 5. **The admission policy is not in the install manifest.** `deploy/admission/gitops-only.yaml`
    names the site's GitOps identity, so each installation adapts and applies it itself.
+   *Amended 2026-12-21 ([ADR-0040](0040-admission-policies-ship-with-every-release-and-every-publish-is-logged.md)):*
+   still not in the install manifest, but a release asset of its own,
+   `notaio-<version>-admission.yaml`, signed and checksummed like the other two. It admits the
+   default GitOps identity, and its header says how to name another. A release without it, or with
+   policies that do not match every kind in the CRDs, fails `make release-manifest-test` and
+   `make release-assets-check`.
 6. **The logic lives in the Makefile** (`release-binary`, `release-manifest`, `set-version`) and
    is tested there, per the workflow rules. The workflow installs tools, and calls Make targets and
    the actions that can only run in CI (buildx, Cosign, attestation, release upload).

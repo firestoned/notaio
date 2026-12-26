@@ -51,6 +51,8 @@ pub struct Counters {
     fail_open: Family<Labels, Counter>,
     undecodable: Family<Labels, Counter>,
     version_annotation_ignored: Family<Labels, Counter>,
+    /// 1 for each shipped admission policy found installed and enforcing, 0 otherwise (ADR-0040).
+    admission: Family<Labels, Gauge>,
 }
 
 impl Counters {
@@ -74,6 +76,14 @@ impl Counters {
         self.version_annotation_ignored
             .get_or_create(&vec![("kind".to_string(), kind.to_string())])
             .inc();
+    }
+
+    /// Record whether the admission policy `policy` (one of `crate::admission::EXPECTED`) is
+    /// installed and enforcing (ADR-0040).
+    pub fn set_admission_installed(&self, policy: &str, installed: bool) {
+        self.admission
+            .get_or_create(&vec![("policy".to_string(), policy.to_string())])
+            .set(i64::from(installed));
     }
 }
 
@@ -321,6 +331,19 @@ pub fn render(counters: &Counters, snap: &Snapshot<'_>) -> String {
         "notaio_version_annotation_ignored",
         "Version annotations above status that no signed envelope backed, so the version followed status (ADR-0038)",
         counters.version_annotation_ignored.clone(),
+    );
+    // Both policies are present from the start, at 0 until a check finds them, so "must be 1" is a
+    // series, not an absence (ADR-0040).
+    for expected in &crate::admission::EXPECTED {
+        let _ = counters
+            .admission
+            .get_or_create(&label(&[("policy", expected.policy)]));
+    }
+    registry.register(
+        "notaio_admission_installed",
+        "1 when the admission policy is installed and enforcing, 0 when it is missing, not bound to Deny, \
+         does not match every policy kind, or cannot be read. Must be 1",
+        counters.admission.clone(),
     );
 
     let mut out = String::new();
