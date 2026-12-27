@@ -333,11 +333,9 @@ ConfigMap's annotation.
     then notaio.
 
 !!! warning "Upgrading to v0.17.0"
-    v0.16.0 was tagged but its build published no image or assets, so v0.17.0 is the first
-    release to carry v0.16.0's changes. Coming from v0.15.x or earlier, do every step of
-    "Upgrading to v0.16.0" below, with v0.17.0's manifests and `notaio lint`; this note adds what
-    changed since. No signed byte changes: the bundle schemas, payload types and canonical form
-    are v0.16.0's.
+    Coming from v0.16.0, the steps below are what changed. Coming from v0.15.x or earlier, do
+    every step of "Upgrading to v0.16.0" below first, with v0.17.0's manifests and `notaio lint`.
+    No signed byte changes: the bundle schemas, payload types and canonical form are v0.16.0's.
 
     1. **Approval references.** Run `notaio lint` from v0.17.0 over the policy repository before
        the controller moves. A grant or ceiling whose approval reference is not an `https://`
