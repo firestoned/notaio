@@ -167,6 +167,15 @@ Where they do not hold, a cluster administrator can take the keys, not only requ
 The test instance (`dev/openbao`) keeps no root token, but its `static` seal key is a Secret beside
 its storage, so it meets only the third.
 
+Requesting signatures is a separate question: whoever can log in as notaio's ServiceAccount can
+ask for a signature over any payload. The release's admission manifest keeps that to notaio's own
+Pods: a Pod runs as `notaio` only from its Deployment, and a token for `notaio` is issued only to
+the kubelet, bound to one of those Pods, never to `kubectl create token`, and never as a token
+Secret. What still reaches it is changing Deployment `notaio`, impersonating a node, a node's own
+credential, or reading a running replica's token on its node. Keep each as narrow as
+cluster-admin. `dev/openbao/check.sh` gets its probe's token the node's way, bound to a running
+notaio Pod, so it needs a deployed notaio and permission to impersonate a node.
+
 ## What happens when OpenBao is down
 
 Nothing new is published. Each affected policy reports `Ready=False, SigningFailed` with the

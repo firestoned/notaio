@@ -1,0 +1,82 @@
+# A GitOps applier that the reconciler impersonates is acted as only by impersonation (ADR-0059).
+# Under signed delivery (ADR-0015, ADR-0041) the ceilings are applied by a ServiceAccount of their
+# own, which Flux's kustomize-controller impersonates through a Kustomization's
+# spec.serviceAccountName: it requests no token for it and runs no Pod as it. Anything else that
+# could act as that ServiceAccount could write ExposureCeilings no one signed. For each
+# ServiceAccount in the list below, this policy refuses, from every requester:
+#
+#   - a Pod that runs as it (a Deployment, Job or anything else that makes one is refused when its
+#     controller creates the Pod);
+#   - a token for it (serviceaccounts/token), whatever its audience;
+#   - a Secret of type kubernetes.io/service-account-token for it, which the controller manager
+#     would fill with a token that never expires, or an update that makes a token Secret one.
+#
+# Flux needs none of these for an applier. A ServiceAccount Flux uses for workload identity (SOPS
+# decryption, a kubeconfig provider, a source's cloud provider) is another one, never an applier.
+#
+# The list is rendered by
+#   make admission-manifest ADMISSION_GITOPS_USERS="<username> ..." ADMISSION_CEILINGS_USERS="<username> ..."
+# from every ServiceAccount username in those two lists, less ADMISSION_GITOPS_CONTROLLERS: the
+# identities that are a reconciler's own and run as its Pod (by default Flux's kustomize-controller
+# and Argo CD's application controller). With one identity for both rules, as shipped, the list is
+# empty and the policy guards nothing. A reconciler that acts as itself and is not in the defaults
+# goes into ADMISSION_GITOPS_CONTROLLERS, or its own Pods are refused.
+#
+# Admission sees an impersonated request as the impersonated user, so this does not stop whoever
+# can impersonate an applier: keep `impersonate` on these ServiceAccounts the reconciler's alone.
+# The edit and admin ClusterRoles grant it in the namespace they are bound in. A token Secret for
+# an applier made before this policy is not removed by it: delete any.
+#
+# Ships with every release in notaio-<version>-admission.yaml, after notaio-service-account.yaml.
+# Tested by the `e2e_admission` suite.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: sandbox-gitops-appliers-only-impersonated
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods", "serviceaccounts/token"]
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["secrets"]
+  # The appliers' usernames, one line, so `make admission-manifest` can name them.
+  variables:
+    - { name: appliers, expression: "[]" }
+    - name: tokenAnnotation
+      expression: "'kubernetes.io/service-account.name'"
+    # The ServiceAccount the request would act as, or '' when it acts as none. A request with no
+    # subresource carries no subResource field at all, so it is tested with has().
+    - name: account
+      expression: >-
+        has(request.subResource) && request.subResource == 'token' ? request.name :
+        request.resource.resource == 'pods' ?
+        (has(object.spec.serviceAccountName) ? object.spec.serviceAccountName : '') :
+        (has(object.type) && object.type == 'kubernetes.io/service-account-token' &&
+        has(object.metadata.annotations) && variables.tokenAnnotation in object.metadata.annotations ?
+        object.metadata.annotations[variables.tokenAnnotation] : '')
+    # A token Secret already for that ServiceAccount, before this update: the update is not refused.
+    - name: unchanged
+      expression: >-
+        request.operation == 'UPDATE' && has(oldObject.metadata.annotations) &&
+        variables.tokenAnnotation in oldObject.metadata.annotations &&
+        oldObject.metadata.annotations[variables.tokenAnnotation] == variables.account
+  validations:
+    - expression: >-
+        variables.account == '' || variables.unchanged ||
+        !(('system:serviceaccount:' + request.namespace + ':' + variables.account) in variables.appliers)
+      message: "a GitOps applier's ServiceAccount is acted as only by its reconciler's impersonation: no Pod runs as it and no token is issued for it."
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: sandbox-gitops-appliers-only-impersonated
+spec:
+  policyName: sandbox-gitops-appliers-only-impersonated
+  validationActions: ["Deny"]

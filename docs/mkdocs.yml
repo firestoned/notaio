@@ -229,6 +229,7 @@ nav:
       - "ADR-0051: Published objects are checked every minute, and the alert rules ship": adr/0051-published-objects-are-checked-every-minute-and-the-alert-rules-ship.md
       - "ADR-0052: OpenBao custody keeps no standing root token": adr/0052-openbao-custody-keeps-no-standing-root-token.md
       - "ADR-0053: The audience verifier checks content as signed": adr/0053-the-audience-verifier-checks-content-as-signed.md
+      - "ADR-0059: A token for notaio is issued only to its Pods, and none for an impersonated applier": adr/0059-a-token-for-notaio-only-to-its-pods-and-none-for-an-impersonated-applier.md
   - Reference:
       - Glossary: glossary.md
       - CRD API: reference/crds.md

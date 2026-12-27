@@ -1,0 +1,1 @@
+--8<-- "adr/0059-a-token-for-notaio-only-to-its-pods-and-none-for-an-impersonated-applier.md"

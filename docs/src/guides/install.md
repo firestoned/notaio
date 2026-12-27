@@ -158,11 +158,34 @@ It also holds two policies for notaio's own identity. notaio's ServiceAccount is
 OpenBao, so any Pod running as it could have a bundle signed: `notaio-pods-only-from-its-deployment`
 and `notaio-replicasets-only-from-its-deployment` admit a Pod or ReplicaSet as `notaio` only when
 Deployment `notaio` created it through the cluster's Deployment and ReplicaSet controllers, and
-refuse changing a running notaio Pod's image or adding a debug container to it. Rollouts and
-restarts are unaffected; Pods already running when you apply it keep running.
+refuse changing a running notaio Pod's image or adding a debug container to it. A third,
+`notaio-tokens-only-for-its-pods`, issues a token for `notaio` only to the kubelet, bound to one of
+those Pods, so `kubectl create token notaio` is refused even for cluster-admin, and refuses a
+Secret of type `kubernetes.io/service-account-token` for it. Rollouts and restarts are unaffected;
+Pods already running when you apply it keep running. A token Secret for `notaio` made before is
+not removed: look for one and delete it.
+
+```sh
+kubectl -n notaio-system get secrets --field-selector type=kubernetes.io/service-account-token \
+  -o jsonpath='{range .items[*]}{.metadata.name} {.metadata.annotations.kubernetes\.io/service-account\.name}{"\n"}{end}'
+```
+
+The kubelet must authenticate as `system:node:<node>` in group `system:nodes`, as kind, kubeadm and
+k0s do. Where it does not, notaio's Pods wait in `ContainerCreating` with a `FailedMount` event
+naming the policy.
 
 If you installed notaio in a namespace other than `notaio-system`, render the file with
-`ADMISSION_NOTAIO_NAMESPACE=<namespace>`, which changes the status rule and both of these.
+`ADMISSION_NOTAIO_NAMESPACE=<namespace>`, which changes the status rule and these three.
+
+The last policy, `sandbox-gitops-appliers-only-impersonated`, is for an applier your reconciler
+impersonates, such as the two of
+[Deliver policies as signed OCI artifacts](deliver-signed-policies.md): it refuses a Pod running
+as one, a token for one and a token Secret for one. Its list is empty as shipped. `make
+admission-manifest` fills it with every ServiceAccount in `ADMISSION_GITOPS_USERS` and
+`ADMISSION_CEILINGS_USERS` except the reconcilers that act as themselves and run as their own Pods,
+`ADMISSION_GITOPS_CONTROLLERS`, which defaults to Flux's `kustomize-controller` and Argo CD's
+`argocd-application-controller`. If your applier is another reconciler's own identity, add it
+there, or its Pods are refused.
 
 notaio checks that the first two policies are installed and enforcing, at startup and every five minutes,
 and reports it as `notaio_admission_installed{policy}` (1 when installed) with a warning in its log

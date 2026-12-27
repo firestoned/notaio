@@ -5,8 +5,10 @@ and in the other the image pinned by digest exactly once, no tag reference survi
 the install needs, and nothing scoped to a namespace the operator has to choose. The admission
 policies ship in a third file (ADR-0040): the four policies and their bindings, the bindings
 denying, the GitOps-only policy matching every kind in the CRDs with ExposureCeiling under its own
-rule (ADR-0041), the status policy every status subresource, and the two service account policies
-the Pods and ReplicaSets of notaio's namespace. A release without that file fails here.
+rule (ADR-0041), the status policy every status subresource, the three service account policies
+the Pods, ReplicaSets, TokenRequests and token Secrets of notaio's namespace, and the appliers
+policy the Pods, TokenRequests and token Secrets of an impersonated applier (ADR-0059). A release
+without that file fails here.
 
     check_release_manifest.py <manifest> <crds manifest> <pinned image reference> <admission manifest>
 """
@@ -39,17 +41,26 @@ FORBIDDEN = {
 # notaio-<version>-crds.yaml: the six CRDs (SandboxTrapCatalogue since ADR-0033) and nothing else.
 EXPECTED_CRDS = {"CustomResourceDefinition": 6}
 CONTROLLER_NAMESPACE = "notaio-system"
-# notaio-<version>-admission.yaml: deploy/admission/gitops-only.yaml and
-# deploy/admission/notaio-service-account.yaml (ADR-0021, ADR-0040, ADR-0041).
-EXPECTED_ADMISSION = {"ValidatingAdmissionPolicy": 4, "ValidatingAdmissionPolicyBinding": 4}
+# notaio-<version>-admission.yaml: deploy/admission/gitops-only.yaml,
+# deploy/admission/notaio-service-account.yaml and deploy/admission/gitops-appliers.yaml
+# (ADR-0021, ADR-0040, ADR-0041, ADR-0059).
+EXPECTED_ADMISSION = {"ValidatingAdmissionPolicy": 6, "ValidatingAdmissionPolicyBinding": 6}
 GITOPS_ONLY = "sandbox-policy-gitops-only"
 STATUS_NOTAIO_ONLY = "sandbox-status-notaio-only"
 PODS_ONLY = "notaio-pods-only-from-its-deployment"
 REPLICASETS_ONLY = "notaio-replicasets-only-from-its-deployment"
+TOKENS_ONLY = "notaio-tokens-only-for-its-pods"
+APPLIERS_ONLY = "sandbox-gitops-appliers-only-impersonated"
 # The service account policies: (group, resource) to the operations each must match.
 SERVICE_ACCOUNT_RULES = {
     PODS_ONLY: {("", "pods"): {"CREATE", "UPDATE"}, ("", "pods/ephemeralcontainers"): {"UPDATE"}},
     REPLICASETS_ONLY: {("apps", "replicasets"): {"CREATE", "UPDATE"}},
+    TOKENS_ONLY: {("", "serviceaccounts/token"): {"CREATE"}, ("", "secrets"): {"CREATE", "UPDATE"}},
+    APPLIERS_ONLY: {
+        ("", "pods"): {"CREATE"},
+        ("", "serviceaccounts/token"): {"CREATE"},
+        ("", "secrets"): {"CREATE", "UPDATE"},
+    },
 }
 # gitops-only.yaml's two rules, ceilings first (ADR-0041): each names its own identities.
 CEILINGS_RULE = "request.resource.resource != 'exposureceilings' || request.userInfo.username in ["
@@ -124,7 +135,7 @@ def check_admission(path: str, crd_docs: list[dict]) -> None:
         fail(f"the admission manifest must hold exactly {EXPECTED_ADMISSION}, found {kinds}")
     policies = {d["metadata"]["name"]: d for d in docs if d["kind"] == "ValidatingAdmissionPolicy"}
     bindings = {d["metadata"]["name"]: d for d in docs if d["kind"] == "ValidatingAdmissionPolicyBinding"}
-    for name in (GITOPS_ONLY, STATUS_NOTAIO_ONLY, PODS_ONLY, REPLICASETS_ONLY):
+    for name in (GITOPS_ONLY, STATUS_NOTAIO_ONLY, PODS_ONLY, REPLICASETS_ONLY, TOKENS_ONLY, APPLIERS_ONLY):
         if name not in policies or name not in bindings:
             fail(f"the admission manifest must hold the policy and the binding {name}")
         spec = bindings[name]["spec"]

@@ -2,6 +2,79 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-27 14:00] - Tokens for notaio only to its Pods; impersonated appliers guarded (ADR-0059)
+
+**Author:** Erick Bourgeois
+
+### Added
+- `docs/adr/0059-a-token-for-notaio-only-to-its-pods-and-none-for-an-impersonated-applier.md`
+  (Accepted), with its stub, index row and nav entry. Amends ADR-0041 decisions 5 and 7.
+- `deploy/admission/notaio-service-account.yaml`: a third policy, `notaio-tokens-only-for-its-pods`.
+  `create` on `serviceaccounts/token` for ServiceAccount `notaio` is admitted only from a node
+  (`system:node:*` in group `system:nodes`) with the token bound to a Pod named `notaio-*`; the
+  Node authorizer and NodeRestriction make that a Pod of the Deployment on that node. A Secret of
+  type `kubernetes.io/service-account-token` for `notaio` is refused.
+- `deploy/admission/gitops-appliers.yaml`: `sandbox-gitops-appliers-only-impersonated`,
+  cluster-wide, refuses a Pod running as an applier ServiceAccount, a TokenRequest for one and a
+  token Secret for one, from every requester. Flux's kustomize-controller acts as an applier by
+  impersonation only (fluxcd/pkg `runtime/client/impersonator.go`), so it needs none of these.
+- `make admission-manifest` renders the appliers list from `ADMISSION_GITOPS_USERS` and
+  `ADMISSION_CEILINGS_USERS`: every ServiceAccount username, less `ADMISSION_GITOPS_CONTROLLERS`
+  (new; default Flux's `kustomize-controller` and Argo CD's `argocd-application-controller`, the
+  reconcilers that act as themselves). The shipped file and the release asset hold an empty list.
+- `e2e_admission`: `a_token_for_notaio_is_issued_only_to_the_kubelet_for_its_pods` (cluster-admin's
+  TokenRequest, bound or not, and token Secret refused; a node's request bound to a running notaio
+  Pod issued; another ServiceAccount unaffected) and `a_pod_or_a_token_as_an_impersonated_applier_is_denied`;
+  the replaced-Pod test now waits for the replacement to be ready.
+
+### Changed
+- `notaio-<version>-admission.yaml` is three files, six policies and six bindings; its header
+  names the two new policies. `scripts/check_release_manifest.py` requires both and the resources
+  each matches; `make release-manifest-test` refuses an asset without the token policy, without
+  the appliers policy, or matching no token Secrets. `make admission-manifest-test` covers the
+  appliers render, the reconciler exemption and a bad `ADMISSION_GITOPS_CONTROLLERS`.
+- `make kind-deploy` renders two test applier ServiceAccounts (`notaio-e2e-appliers/policies` and
+  `/ceilings`) into the lists.
+- `dev/openbao/check.sh` takes notaio's token as the node of a running notaio Pod, bound to that
+  Pod (the image is distroless, so the projected file cannot be read with `kubectl exec`, and an
+  ephemeral container is refused), pipes it into the probe's Secret instead of passing it as an
+  argument, and where the token policy is installed proves the caller's own TokenRequest for
+  notaio is refused. With no notaio Pod it falls back to the TokenRequest API, and says why when
+  the policy refuses that.
+- Docs: `docs/architecture.md`, `docs/threat-model-mapping.md` (full pass, stamp to ADR-0059; the
+  T8.2 signing key row, the signed-delivery row and "An admission policy that is installed but
+  admits more" changed), the install guide, the OpenBao signer guide (who can request signatures),
+  the signed-delivery guide (the appliers policy and who may impersonate the appliers),
+  `docs/src/security/index.md`, the headers of `deploy/admission/`.
+
+### Why
+A Pod as notaio was admitted only from its Deployment, but a token for its ServiceAccount, of
+audience `openbao`, could still be had from the TokenRequest API by whoever holds `create` on
+`serviceaccounts/token` in its namespace, and a legacy token Secret by whoever can create Secrets
+there. An applier Flux impersonates could be run as a Pod or issued a token the same way. Each is
+now refused at admission; what still acts as notaio is a cluster-admin-level or node-level
+permission, listed in the T8.2 signing key row, and an applier is acted as only by impersonation,
+which RBAC must keep to the reconciler.
+
+### Tests
+On a build host: `make lint test manifests-check docs-reference-check`, `make admission-manifest-test`,
+`make release-manifest-test`; `make kind-e2e-ci` for `admission` (9 passed), `leader` (2),
+`install` (8) and `openbao` (3, then `dev/openbao/check.sh` all as expected, its token requested as
+the node of a running notaio Pod and the caller's own TokenRequest refused). `make docs` (strict),
+gitleaks. A first e2e run found that a request with no subresource carries no `subResource` field;
+both policies now test it with `has()`.
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [x] Requires cluster rollout (apply the new admission asset after the controller)
+- [ ] Config or examples change only
+- [ ] Documentation only
+
+An installation that names an applier as Flux's decryption or workload identity ServiceAccount is
+refused on its next reconcile; one whose GitOps applier is another reconciler's own identity adds
+it to `ADMISSION_GITOPS_CONTROLLERS`. A token Secret for `notaio` or an applier made earlier is not
+removed by the policies.
+
 ## [2026-12-27 11:00] - v0.16.0 docs: #197 in the release entry and the consumer guide
 
 **Author:** Erick Bourgeois
