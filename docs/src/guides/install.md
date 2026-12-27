@@ -226,12 +226,13 @@ something the controller does not produce yet, the controller moves first.
 | v0.13.0 or v0.14.0 | v0.15.0 | none | Nothing: no signed byte changes |
 | v0.13.0 to v0.15.0 | v0.15.1 | none | Nothing: no CRD, signed byte or API change |
 | v0.13.0 to v0.15.1 | v0.16.0 | none | OpenBao policy allows `read` on both transit keys; `notaio lint` from v0.16.0 passes on the policy repository; no grant past its cap from creation; the CRDs from v0.16.0 applied first |
+| v0.13.0 to v0.16.0 | v0.17.0 | none | Everything the v0.16.0 row lists; `notaio lint` from v0.17.0 passes (every approval reference an `https://` link); the admission manifest applied after the controller, on kubelets that authenticate as `system:node:<node>` |
 
 The notes for each release, below, say why each stop exists.
 
 From v0.13.0, an upgrade changes no signature and no bundle schema until an author uses a new
 field. v0.14.0 changes only the bundle crate, so a controller on v0.13.0 can go straight to
-v0.15.0, v0.15.1 or v0.16.0. Consumers keep their pins and verify the new controller's bundles
+v0.15.0, v0.15.1, v0.16.0 or v0.17.0. Consumers keep their pins and verify the new controller's bundles
 unchanged. A consumer moves its pin on its own schedule, with the code changes its release notes
 list.
 
@@ -330,6 +331,41 @@ ConfigMap's annotation.
     (`HybridIncomplete`) and keeps the last one it accepted until that expires. To step back, see
     [Move to hybrid, and back](consume-a-bundle.md#move-to-hybrid-and-back): consumers first,
     then notaio.
+
+!!! warning "Upgrading to v0.17.0"
+    v0.16.0 was tagged but its build published no image or assets, so v0.17.0 is the first
+    release to carry v0.16.0's changes. Coming from v0.15.x or earlier, do every step of
+    "Upgrading to v0.16.0" below, with v0.17.0's manifests and `notaio lint`; this note adds what
+    changed since. No signed byte changes: the bundle schemas, payload types and canonical form
+    are v0.16.0's.
+
+    1. **Approval references.** Run `notaio lint` from v0.17.0 over the policy repository before
+       the controller moves. A grant or ceiling whose approval reference is not an `https://`
+       link with one spelling, or a ceiling whose Security approval has a blank reference, is
+       refused (`L048`): the grant turns `Rejected`, and a policy under such a ceiling publishes
+       nothing new. To hold references to your review location, set
+       `NOTAIO_APPROVAL_REFERENCE_PREFIXES` on the controller and pass the same prefixes to
+       `notaio lint` in the policy repository's CI.
+    2. **Bundle versions follow the clock.** The next time a policy's content changes, its
+       bundle's version moves to at least the current Unix time in seconds, so a version goes
+       from a small number to one like `1798243200` in one step. Versions only move forward, so
+       every consumer accepts the change; a dashboard or alert that compares versions as small
+       counters needs adjusting. An unchanged policy keeps its version.
+    3. **Admission, after the controller.** The admission manifest gains two policies. A token
+       for notaio's ServiceAccount is issued only to the kubelet, bound to one of its Pods, so
+       `kubectl create token notaio` is refused for everyone, and a token Secret for it is
+       refused. Check first that your kubelets authenticate as `system:node:<node>` in group
+       `system:nodes` (kind, kubeadm and k0s do), or notaio's Pods wait in `ContainerCreating`.
+       A token Secret made earlier is not removed: step 5 above shows how to find one. The
+       second policy refuses a Pod, a token or a token Secret for an applier your reconciler
+       impersonates; it guards nothing until `make admission-manifest` renders it with your
+       appliers (`ADMISSION_GITOPS_USERS`, `ADMISSION_CEILINGS_USERS`). If an applier you name
+       is also Flux's decryption or workload-identity ServiceAccount, use another one for that
+       first, or Flux is refused on its next reconcile.
+    4. **Consumers.** Code that links the bundle crate has changes to make when it moves its pin:
+       see
+       [Consume a Bundle](consume-a-bundle.md#floor-content-and-api-changes-in-v0170). A floor
+       file written by an older release still loads.
 
 !!! warning "Upgrading to v0.16.0"
     No signed byte changes: every bundle keeps its schema, its bytes and its version. Do these

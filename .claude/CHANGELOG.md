@@ -2,6 +2,55 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-27 15:00] - Release v0.17.0
+
+**Author:** Erick Bourgeois
+
+### Changed
+- Workspace version 0.17.0 (`Cargo.toml`, `Cargo.lock`); the consume-a-bundle guide pins v0.17.0
+  and gains "Floor content and API changes in v0.17.0".
+- `docs/src/guides/install.md`: an upgrade-table row (v0.13.0 to v0.16.0 go straight to v0.17.0)
+  and an "Upgrading to v0.17.0" warning: v0.16.0 shipped no image or assets, so its steps still
+  apply; approval references are links (L048, #203) and `NOTAIO_APPROVAL_REFERENCE_PREFIXES`;
+  bundle versions follow the clock (#202); the admission manifest's token and applier policies
+  after the controller, with the kubelet identity they need (#205); the consumer changes.
+
+### Why
+A minor release, not v0.16.1: since the v0.16.0 tag, #202 (ADR-0054, ADR-0055) gives `FloorEntry`
+a public field and `BundleError` a variant, and #203 (ADR-0056, L048) refuses approval references
+that v0.16.0 accepted. The v0.16.0 tag exists and the consumer guide pinned it, so a patch could
+break a git pin. v0.16.0's build was cancelled and published nothing, so v0.17.0 is the first
+release to carry ADR-0037 to ADR-0059 (#184 to #207). ADR-0036 is Proposed and has no code. No
+signed byte changes: `SCHEMA`, the payload types and the canonical form are v0.16.0's; the
+conformance schemas gain the verifier's bounds (#204, ADR-0058) and `envelope.schema.json`.
+
+mediatore: its `main` (629182c) pins v0.15.0. Built with `sandboxpolicy-bundle` and
+`sandboxpolicy-types` pointed at this tree, `cargo check --workspace --tests` stops at one site:
+the `FloorEntry` literal in `mediatore-policy/src/lib.rs` needs `content_digest`. Nothing matches
+`BundleError` exhaustively there. That change goes with mediatore adopting the floor digest. No `Derived from` copy exists to check against RustSec
+(ADR-0035).
+
+VEX review (`.claude/rules/vex-review.md`, release prep): the base tag
+`gcr.io/distroless/cc-debian13:nonroot` still resolves to
+`sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd`, the digest on the
+`FROM` line. The Build run on `main` at c9e845b (2026-12-27) reviewed the image it pushed: 5
+statements, 0 stale, 0 covering a finding that has a fix, and the fixable High and Critical gate
+passed. Nothing bumped, removed or added.
+
+### Tests
+On the build host: the full gate (`lint`, `test`, `manifests-check`, `docs-reference-check`,
+`bundle-deps-check`, `conformance-check`, `air-check`, `toolchain-pinned-check`,
+`workflow-gates-check`) and `release-tests`, 42 test runs, none failed. On the workstation:
+`make license-check` (163 files) and the docs build (strict); gitleaks clean.
+
+### Impact
+- [x] Breaking change (CRD schema, bundle schema, public API): the bundle crate's public API and
+  L048, as above; no bundle schema change.
+- [x] Requires cluster rollout (CRDs, profiles or controller): v0.16.0's steps, then the admission
+  manifest after the controller.
+- [ ] Config or examples change only
+- [ ] Documentation only
+
 ## [2026-12-27 14:00] - The image says its release in its version label (ADR-0046)
 
 **Author:** Erick Bourgeois
