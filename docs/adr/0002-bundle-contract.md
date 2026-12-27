@@ -10,6 +10,7 @@
 - Amended: 2026-12-05 (decision 1: signed with Ed25519 and ML-DSA-65, both required by default, by ADR-0030)
 - Amended: 2026-12-06 (decisions 1, 2 and 5: schema v5 beside v4, for a `keyExchange` on an egress entry, by ADR-0034)
 - Amended: 2026-12-21 (decisions 3 and 5: where the previous version comes from, and the bounds on `meta`, by ADR-0038)
+- Amended: 2026-12-26 (decision 5: the envelope's signature count and size are bounded before anything is decoded, by ADR-0044)
 
 ## Context
 
@@ -60,6 +61,15 @@ loosen a running sandbox.
    that is not after `issuedAt` (`InvertedWindow`), before the clock checks, for every bundle kind.
    No schema change. The conformance vectors gain `refused-version-above-max-safe` and
    `refused-not-after-before-issued-at` for policy and audience bundles.
+
+   *Amended 2026-12-26 by [ADR-0044](0044-the-verifier-bounds-an-envelope-before-it-decodes-it.md):*
+   before anything else, a consumer refuses an envelope with more than `MAX_SIGNATURES` (4)
+   signature entries (`TooManySignatures`) or more than `MAX_ENVELOPE_BYTES` (1 MiB) of payload
+   type, payload, key ids and signatures (`EnvelopeTooLarge`), for every bundle kind;
+   `Envelope::from_json` refuses JSON over that size before parsing it. The verifier stops once
+   the signature requirement is met, refuses a small-order Ed25519 trusted key, and checks Ed25519
+   signatures strictly. No schema change: `SCHEMA` does not move. The hybrid conformance suite
+   gains four- and five-entry envelopes for each kind and an oversized one.
 
 ## Open decisions
 

@@ -57,4 +57,14 @@ pub enum BundleError {
         issued_at: String,
         not_after: String,
     },
+    /// The envelope carries more signature entries than [`crate::MAX_SIGNATURES`]: refused
+    /// before any signature is decoded or checked, so the cost of one envelope is bounded
+    /// whatever it holds (ADR-0002 decision 5, as amended by ADR-0044).
+    #[error("the envelope carries {count} signatures, more than {max}")]
+    TooManySignatures { count: usize, max: usize },
+    /// The envelope is larger than [`crate::MAX_ENVELOPE_BYTES`]: refused before it is parsed
+    /// ([`crate::Envelope::from_json`]) or, already parsed, before any of it is decoded or checked
+    /// (ADR-0002 decision 5, as amended by ADR-0044).
+    #[error("the envelope is {bytes} bytes, more than {max}")]
+    EnvelopeTooLarge { bytes: usize, max: usize },
 }

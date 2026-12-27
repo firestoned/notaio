@@ -45,7 +45,8 @@ pub const AUDIENCE_VECTORS_JSON: &str = include_str!("../conformance/audience-ve
 
 /// The hybrid signature vectors (ADR-0030), as generated: the [`HybridSuite`] in JSON. A file of
 /// its own, so the policy and audience suites, and every consumer's runner for them, are unchanged
-/// by it.
+/// by it. It also holds the envelope bound vectors (ADR-0044): four signatures accepted, five
+/// refused (`TooManySignatures`), and one envelope over 1 MiB refused (`EnvelopeTooLarge`).
 pub const HYBRID_VECTORS_JSON: &str = include_str!("../conformance/hybrid-vectors.json");
 /// The JSON Schema of a `hybrid-only` audience bundle payload (`audience-bundle/v3`, ADR-0034):
 /// the only audience schema file that carries `keyExchange`.
@@ -212,6 +213,8 @@ pub fn error_name(e: &BundleError) -> &'static str {
         BundleError::LifetimeTooLong { .. } => "LifetimeTooLong",
         BundleError::VersionOutOfRange { .. } => "VersionOutOfRange",
         BundleError::InvertedWindow { .. } => "InvertedWindow",
+        BundleError::TooManySignatures { .. } => "TooManySignatures",
+        BundleError::EnvelopeTooLarge { .. } => "EnvelopeTooLarge",
     }
 }
 

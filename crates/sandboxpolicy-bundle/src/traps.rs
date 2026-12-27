@@ -10,7 +10,7 @@ use sandboxpolicy_types::TrapCatalogue;
 use serde::{Deserialize, Serialize};
 
 use crate::dsse::{pae, sign_all, signed_envelope};
-use crate::verify::{check_signature, check_window};
+use crate::verify::{check_bounds, check_signature, check_window};
 use crate::{
     content::sha256_digest, jcs, BundleError, BundleMeta, Envelope, Signer, SigningInput,
     TrustedKeys, VerifyOptions,
@@ -166,6 +166,7 @@ pub fn verify_trap_catalogue_bundle(
     keys: &TrustedKeys,
     opts: &VerifyOptions,
 ) -> Result<TrapCatalogueBundlePayload, BundleError> {
+    check_bounds(env)?;
     if env.payload_type != TRAP_CATALOGUE_PAYLOAD_TYPE {
         return Err(BundleError::PayloadType(env.payload_type.clone()));
     }

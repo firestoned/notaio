@@ -551,6 +551,17 @@ impl TransitSigner {
         Ok(keys)
     }
 
+    /// [`TransitSigner::trusted_keys`], read from OpenBao now whatever the cache holds: for an
+    /// envelope that did not verify under the cached keys, which a key rotated since the last read
+    /// explains (ADR-0045).
+    ///
+    /// # Errors
+    /// As [`TransitSigner::trusted_keys`].
+    pub async fn fresh_trusted_keys(&self) -> Result<Arc<TrustedKeys>, SignError> {
+        *self.public_keys.lock().await = None;
+        self.trusted_keys().await
+    }
+
     /// One key's public keys, logging in again once if the token is refused.
     async fn read_public_keys(
         &self,

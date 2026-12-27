@@ -15,15 +15,20 @@
 //! policy is refused (ADR-0008, decision 7). A consumer trusts two keys, the signer's Ed25519 key
 //! and its ML-DSA-65 key, and a bundle must carry a valid signature from each (ADR-0030): that is
 //! the verifier's default, and this example changes nothing about it.
+//!
+//! The envelope is read the way a consumer should read one (ADR-0044): never more than
+//! `MAX_ENVELOPE_BYTES` from the file, and through `Envelope::from_json`, which refuses an envelope
+//! over that size before parsing it and one with more than `MAX_SIGNATURES` signature entries.
 //! Exit codes: 0 accepted, 1 refused, 2 bad arguments or unreadable input.
 
+use std::io::Read as _;
 use std::path::Path;
 use std::process::ExitCode;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use jiff::Timestamp;
 use sandboxpolicy_bundle::floor::{accept, FileFloor};
-use sandboxpolicy_bundle::{Envelope, SignatureAlgorithm, TrustedKeys};
+use sandboxpolicy_bundle::{Envelope, SignatureAlgorithm, TrustedKeys, MAX_ENVELOPE_BYTES};
 
 const EXIT_REFUSED: u8 = 1;
 const EXIT_USAGE: u8 = 2;
@@ -97,8 +102,16 @@ fn run(
     floor: &str,
     (namespace, name): (&str, &str),
 ) -> Result<Result<String, String>, String> {
-    let text = std::fs::read_to_string(envelope).map_err(|e| format!("{envelope}: {e}"))?;
-    let env: Envelope = serde_json::from_str(&text).map_err(|e| format!("{envelope}: {e}"))?;
+    // One byte more than the bound, so an envelope over it is seen as over it, and no more is
+    // ever held in memory however large the file is.
+    let mut raw = Vec::new();
+    std::fs::File::open(envelope)
+        .and_then(|f| f.take(MAX_ENVELOPE_BYTES as u64 + 1).read_to_end(&mut raw))
+        .map_err(|e| format!("{envelope}: {e}"))?;
+    let env = match Envelope::from_json(&raw) {
+        Ok(env) => env,
+        Err(refusal) => return Ok(Err(refusal.to_string())),
+    };
     let keys = trust(keys)?;
     let mut floor = FileFloor::open(Path::new(floor)).map_err(|e| e.to_string())?;
 
