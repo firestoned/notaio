@@ -173,6 +173,22 @@ fn triggers<K: Watched>(
     decode::watch::<K>(api, watcher::Config::default(), None, counters.clone()).touched_objects()
 }
 
+/// Whether the cluster holds any `SandboxAudience`, read with one list of at most one item. A
+/// cluster without the CRD holds none.
+async fn audiences_exist(api: &Api<DynamicObject>) -> anyhow::Result<bool> {
+    match api
+        .list_metadata(&kube::api::ListParams::default().limit(1))
+        .await
+    {
+        Ok(list) => Ok(!list.items.is_empty()),
+        Err(kube::Error::Api(e)) if e.code == HTTP_NOT_FOUND => Ok(false),
+        Err(e) => Err(anyhow::anyhow!("listing SandboxAudience objects: {e}")),
+    }
+}
+
+/// The status of a list for a resource the API server does not serve.
+const HTTP_NOT_FOUND: u16 = 404;
+
 fn run_lint(args: &LintArgs) -> ExitCode {
     let now = args.now.unwrap_or_else(Timestamp::now);
     let report = match notaio::lint::load(&args.paths).and_then(|sources| {
@@ -248,8 +264,9 @@ async fn run_controller() -> anyhow::Result<()> {
     )?;
     match &platform_namespace {
         Some(ns) => tracing::info!(platform_namespace = %ns, "audience definitions on (ADR-0020)"),
-        None => tracing::info!(
-            "{ENV_AUDIENCE_PLATFORM_NAMESPACE} unset: SandboxAudience is not reconciled"
+        None => tracing::warn!(
+            "{ENV_AUDIENCE_PLATFORM_NAMESPACE} unset: SandboxAudience is not reconciled, and no \
+             policy grant is checked against an audience definition (L027, L028, L014)"
         ),
     }
     let trap_catalogue =
@@ -290,6 +307,14 @@ async fn run_controller() -> anyhow::Result<()> {
     // Every audience definition, cached for both controllers, only when audiences are on.
     let counters = Counters::default();
     let audiences_api = decode::api_all::<SandboxAudience>(client.clone());
+    // Unset with audiences in the cluster is a dropped setting, not a choice (ADR-0020 decision 2,
+    // amended): refuse to start rather than check every policy without its definitions.
+    if platform_namespace.is_none() {
+        notaio::cli::audience_catalog_check(None, audiences_exist(&audiences_api).await?)?;
+    }
+    counters
+        .audience_catalog_enabled
+        .set(i64::from(platform_namespace.is_some()));
     let audience_cache = platform_namespace
         .as_ref()
         .map(|_| cache::<SandboxAudience>(audiences_api.clone(), "audience", &counters));

@@ -173,11 +173,12 @@ mitigations:
     note: Knob prerequisites are not proven by control tests. Grants record approvals, not test results.
   mi-6:
     status: partial
-    lint: [L020]
+    lint: [L020, L046]
     other: [DataScope]
     note: >
       Two data scopes, LabOnly and Internal, on profiles and on each audience of an ExposureCeiling;
-      a Lab policy may expose lab audiences only (L020, ADR-0017).
+      a Lab policy may expose lab audiences only (L020, ADR-0017), and runs on a LabOnly profile
+      only under a ceiling that names it (L046, ADR-0048).
     gap: Two levels only; no finer sensitivity classification.
   mi-7:
     status: out_of_scope

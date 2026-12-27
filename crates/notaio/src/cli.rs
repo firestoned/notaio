@@ -99,6 +99,29 @@ pub fn audience_platform_namespace(raw: Option<&str>) -> anyhow::Result<Option<S
     Ok(Some(ns.to_string()))
 }
 
+/// Whether the controller may start with the audience catalog as configured (ADR-0020 decision 2,
+/// amended): `platform` is the parsed [`ENV_AUDIENCE_PLATFORM_NAMESPACE`], `audiences_present`
+/// whether the cluster holds any `SandboxAudience`. Set, or unset with none present, it starts.
+///
+/// # Errors
+/// Unset while audiences exist: a variable dropped in an upgrade or a Deployment patch would
+/// otherwise turn L027, L028 and the definition half of L014 off for every policy, so the
+/// controller refuses to start and says how to proceed.
+pub fn audience_catalog_check(
+    platform: Option<&str>,
+    audiences_present: bool,
+) -> anyhow::Result<()> {
+    if platform.is_some() || !audiences_present {
+        return Ok(());
+    }
+    anyhow::bail!(
+        "{ENV_AUDIENCE_PLATFORM_NAMESPACE} is unset, but the cluster holds SandboxAudience objects: \
+         without it no policy grant is checked against its audience's definition (L027, L028, L014). \
+         Set it to the platform audience namespace, or delete every SandboxAudience to run without \
+         audience definitions (ADR-0020)"
+    )
+}
+
 /// The name of the one `SandboxTrapCatalogue` the controller reconciles, in its own namespace
 /// (ADR-0033, decision 3). Unset, no catalogue is read and none is published.
 pub const ENV_TRAP_CATALOGUE: &str = "NOTAIO_TRAP_CATALOGUE";
