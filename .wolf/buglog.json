@@ -268,6 +268,24 @@
       "related_bugs": [],
       "occurrences": 1,
       "last_seen": "2026-12-05T19:20:00.000Z"
+    },
+    {
+      "id": "bug-018",
+      "timestamp": "2026-12-26T23:25:28",
+      "error_message": "make image-tag: /bin/sh: Syntax error: end of file unexpected (Sign and Tag Image)",
+      "file": "Makefile",
+      "root_cause": "image-tag expanded $(TAGS) into the recipe; docker/metadata-action prints tags one per line, and a newline in a make expansion ends the shell line mid-loop. Only runs with two tags hit it (every main push since #194, every release); nothing tested the tagging command offline.",
+      "fix": "Read TAGS from the recipe environment (image-tag: export TAGS := $(TAGS); for t in $$TAGS). Regression test scripts/test_image_tag.sh / make image-tag-test with a stand-in docker. A release re-run uses the tagged commit's Makefile, so the release is re-cut on the fix.",
+      "tags": [
+        "makefile",
+        "ci",
+        "release",
+        "newline",
+        "metadata-action"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-12-26"
     }
   ]
 }

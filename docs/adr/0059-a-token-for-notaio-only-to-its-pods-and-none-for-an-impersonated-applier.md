@@ -6,7 +6,9 @@
 - **Amends:** [ADR-0041](0041-each-delivery-identity-admitted-for-its-own-kinds-and-notaios-identity-only-from-its-deployment.md)
   decisions 5 and 7 and its Consequences (the release asset holds three files and six policies;
   the custody check no longer mints notaio's token through the TokenRequest API as an
-  administrator; the list of permissions that still act as notaio is shorter)
+  administrator; the list of permissions that still act as notaio is shorter);
+  [ADR-0057](0057-the-signing-and-admission-bars-are-stated-as-the-permissions-that-reach-them.md)
+  decisions 1, 2 and 4 (the token request leaves both lists)
 - **Related:** [ADR-0004](0004-signing-key-custody.md) (notaio's ServiceAccount is its credential
   to OpenBao); [ADR-0015](0015-signed-policy-delivery.md) (signed delivery and its two appliers);
   [ADR-0021](0021-status-written-only-by-notaio.md) (status written only by notaio);
@@ -103,8 +105,10 @@ What a ValidatingAdmissionPolicy sees for each was checked against the API, not 
 ## Consequences
 
 - Acting as notaio now needs one of: changing Deployment `notaio`, impersonating a node
-  (`impersonate` on users `system:node:*` and group `system:nodes`), a node's own credential, or
-  reading a replica's token on its node. Each is a cluster-admin-level or node-level permission;
+  (`impersonate` on users `system:node:*` and group `system:nodes`), a node's own credential,
+  reading a replica's token on its node, or one of the other permissions ADR-0057 lists (the pod
+  guard's controller identities, `nodes/proxy`, `pods/exec`, the admission policies themselves,
+  OpenBao's administration). Each is a cluster-admin-level or node-level permission;
   holding `serviceaccounts/token` or `secrets` in notaio's namespace no longer is enough. The
   threat model mapping's T8.2 signing-key row carries the list.
 - Acting as an applier now needs impersonating it, which is how Flux acts as it. Admission sees

@@ -132,17 +132,17 @@ fn previous(
 
 #[test]
 fn a_raised_annotation_with_a_matching_digest_does_not_move_the_version() {
-    // The honest state: version 1 published and recorded in status.
+    // The honest state: a first version published and recorded in status.
     let p = policy(&["algo-devs"]);
     let first = run(&p, (None, None));
     let bundle = first.bundle.expect("a first bundle");
-    assert_eq!(bundle.meta.version, 1);
+    let v1 = bundle.meta.version;
     let digest = bundle.content_digest.clone();
     let envelope =
         serde_json::to_string(&sign_bundle_with(&bundle, &[&ed(), &ml()]).unwrap()).unwrap();
-    let status = (Some(1), Some(digest.clone()));
+    let status = (Some(v1), Some(digest.clone()));
 
-    for forged in [2, MAX_SAFE_INTEGER, u64::MAX] {
+    for forged in [v1 + 1, MAX_SAFE_INTEGER, u64::MAX] {
         // A ConfigMap writer raises the version annotation and copies the digest from status.
         let (prev, ignored) = previous(status.clone(), Some((forged, digest.clone())), &envelope);
         assert!(
@@ -151,13 +151,13 @@ fn a_raised_annotation_with_a_matching_digest_does_not_move_the_version() {
         );
         assert_eq!(prev, status, "the forged {forged} reached the evaluator");
 
-        // Unchanged content stays at 1, never at the forged version.
+        // Unchanged content stays at the first version, never at the forged one.
         let again = run(&p, prev.clone());
-        assert_eq!(again.bundle.expect("a bundle").meta.version, 1);
+        assert_eq!(again.bundle.expect("a bundle").meta.version, v1);
 
-        // A tightening is delivered at 2, not refused as VersionExhausted.
+        // A tightening is delivered at the next version, not refused as VersionExhausted.
         let tighter = run(&policy(&[]), prev);
-        assert_eq!(tighter.bundle.expect("a bundle").meta.version, 2);
+        assert_eq!(tighter.bundle.expect("a bundle").meta.version, v1 + 1);
     }
 }
 
@@ -175,7 +175,12 @@ fn a_lost_status_recovers_from_the_envelope_that_verifies() {
     assert_eq!(ignored, None);
     assert_eq!(prev, (Some(5), Some(digest)));
     assert_eq!(run(&p, prev.clone()).bundle.unwrap().meta.version, 5);
-    assert_eq!(run(&policy(&[]), prev).bundle.unwrap().meta.version, 6);
+    // A change moves on from 5: to the clock, which is above 6 (ADR-0055).
+    let clock = u64::try_from(now().as_second()).unwrap();
+    assert_eq!(
+        run(&policy(&[]), prev).bundle.unwrap().meta.version,
+        clock.max(6)
+    );
 }
 
 #[test]

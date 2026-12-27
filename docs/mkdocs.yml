@@ -229,6 +229,10 @@ nav:
       - "ADR-0051: Published objects are checked every minute, and the alert rules ship": adr/0051-published-objects-are-checked-every-minute-and-the-alert-rules-ship.md
       - "ADR-0052: OpenBao custody keeps no standing root token": adr/0052-openbao-custody-keeps-no-standing-root-token.md
       - "ADR-0053: The audience verifier checks content as signed": adr/0053-the-audience-verifier-checks-content-as-signed.md
+      - "ADR-0054: The floor records the content it accepted at each version": adr/0054-the-floor-records-the-content-it-accepted-at-each-version.md
+      - "ADR-0055: A changed bundle's version is never below the clock": adr/0055-a-changed-bundles-version-is-never-below-the-clock.md
+      - "ADR-0056: An approval reference is a link to a review": adr/0056-an-approval-reference-is-a-link-to-a-review-under-an-allowed-prefix.md
+      - "ADR-0057: The signing and admission bars, as permissions": adr/0057-the-signing-and-admission-bars-are-stated-as-the-permissions-that-reach-them.md
       - "ADR-0059: A token for notaio is issued only to its Pods, and none for an impersonated applier": adr/0059-a-token-for-notaio-only-to-its-pods-and-none-for-an-impersonated-applier.md
   - Reference:
       - Glossary: glossary.md

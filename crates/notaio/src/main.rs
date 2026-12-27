@@ -208,11 +208,23 @@ const HTTP_NOT_FOUND: u16 = 404;
 
 fn run_lint(args: &LintArgs) -> ExitCode {
     let now = args.now.unwrap_or_else(Timestamp::now);
+    let approval_reference_prefixes =
+        match notaio::cli::approval_reference_prefixes(&args.approval_reference_prefixes) {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("notaio lint: --approval-reference-prefix: {e}");
+                return ExitCode::from(EXIT_INPUT);
+            }
+        };
+    let ceilings = Ceilings {
+        approval_reference_prefixes,
+        ..Ceilings::default()
+    };
     let report = match notaio::lint::load(&args.paths).and_then(|sources| {
         notaio::lint::lint_sources_for(
             &sources,
             now,
-            &sandboxpolicy_core::ceilings::Ceilings::default(),
+            &ceilings,
             args.platform_audience_namespace.as_deref(),
         )
     }) {
@@ -285,6 +297,21 @@ async fn run_controller() -> anyhow::Result<()> {
             "{ENV_AUDIENCE_PLATFORM_NAMESPACE} unset: SandboxAudience is not reconciled, and no \
              policy grant is checked against an audience definition (L027, L028, L014)"
         ),
+    }
+    let approval_reference_prefixes = notaio::cli::approval_reference_prefixes_from_env(
+        std::env::var(notaio::cli::ENV_APPROVAL_REFERENCE_PREFIXES)
+            .ok()
+            .as_deref(),
+    )?;
+    if approval_reference_prefixes.is_empty() {
+        tracing::info!(
+            "approval references checked for their shape only: no allowed prefixes (ADR-0056)"
+        );
+    } else {
+        tracing::info!(
+            prefixes = %approval_reference_prefixes.join(","),
+            "approval references must start with an allowed prefix (ADR-0056)"
+        );
     }
     let trap_catalogue =
         notaio::cli::trap_catalogue_name(std::env::var(ENV_TRAP_CATALOGUE).ok().as_deref())?;
@@ -372,7 +399,10 @@ async fn run_controller() -> anyhow::Result<()> {
         leading: elector.leading(),
         client: client.clone(),
         signer,
-        ceilings: Ceilings::default(),
+        ceilings: Ceilings {
+            approval_reference_prefixes,
+            ..Ceilings::default()
+        },
         bundle_lifetime: SignedDuration::from_secs(lifetime_secs),
         counters: counters.clone(),
         recorder: Recorder::new(client.clone(), reporter),

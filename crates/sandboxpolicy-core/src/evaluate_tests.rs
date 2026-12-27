@@ -61,6 +61,11 @@ fn run(prev: Option<(u64, &str)>) -> EvalOutput {
     run_serial(&policy(), prev, None, None)
 }
 
+/// `now()` in Unix seconds: the least version a changed content is signed at (ADR-0055).
+fn clock() -> u64 {
+    u64::try_from(now().as_second()).unwrap()
+}
+
 /// Evaluate `p` with `recorded` as the highest ceiling serial status holds and `serial` as the
 /// ceiling's annotation, if any (ADR-0043).
 fn run_serial(
@@ -131,6 +136,69 @@ fn keepable_version_is_bounded_by_max_safe() {
     assert_eq!(keepable_version(MAX_SAFE_INTEGER), Some(MAX_SAFE_INTEGER));
     assert_eq!(keepable_version(MAX_SAFE_INTEGER + 1), None);
     assert_eq!(keepable_version(u64::MAX), None);
+}
+
+// ADR-0055: a changed content's version is never below the clock.
+
+#[test]
+fn a_first_version_is_the_clock() {
+    let o = run(None);
+    assert_eq!(o.bundle.expect("a bundle").meta.version, clock());
+    assert_eq!(o.status.bundle_version, Some(clock()));
+}
+
+#[test]
+fn a_changed_content_moves_to_the_clock_or_the_next_version_whichever_is_higher() {
+    assert_eq!(next_version(Some(7), now()), Some(clock()));
+    assert_eq!(next_version(Some(clock()), now()), Some(clock() + 1));
+    assert_eq!(
+        next_version(Some(clock() + 41), now()),
+        Some(clock() + 42),
+        "a clock behind the series never moves it back"
+    );
+    assert_eq!(next_version(None, now()), Some(clock()));
+}
+
+#[test]
+fn a_clock_before_the_epoch_moves_the_series_by_one() {
+    let before: Timestamp = "1969-12-31T23:59:00Z".parse().unwrap();
+    assert_eq!(next_version(None, before), Some(1));
+    assert_eq!(next_version(Some(4), before), Some(5));
+}
+
+#[test]
+fn the_clock_never_takes_a_version_past_max_safe() {
+    assert_eq!(
+        next_version(Some(MAX_SAFE_INTEGER - 1), now()),
+        Some(MAX_SAFE_INTEGER)
+    );
+    assert_eq!(next_version(Some(MAX_SAFE_INTEGER), now()), None);
+    assert_eq!(next_version(Some(u64::MAX), now()), None);
+}
+
+#[test]
+fn a_restored_status_still_yields_a_version_above_the_last_published() {
+    // Before the restore: the content changed at `published_at` and consumers' floors hold that
+    // version. The backup is older: status holds an earlier version and digest.
+    let published_at = now() - SignedDuration::from_hours(2);
+    let last_published = version_for(Some(3), false, published_at).unwrap();
+    let restored = (3, "sha256:before-the-restore");
+
+    // After the restore the content changes again: its version passes every floor.
+    let o = run(Some(restored));
+    let v = o.bundle.expect("a bundle").meta.version;
+    assert!(
+        v > last_published,
+        "version {v} after the restore is not above {last_published}, published before it"
+    );
+}
+
+#[test]
+fn an_unchanged_content_keeps_its_version_whatever_the_clock() {
+    // The clock moves a version only with the content: a refresh re-signs at the same version.
+    let digest = run(None).status.bundle_digest.expect("a digest");
+    let o = run(Some((5, digest.as_str())));
+    assert_eq!(o.bundle.expect("a bundle").meta.version, 5);
 }
 
 // ADR-0043: a ceiling's serial never goes backwards.
@@ -264,7 +332,7 @@ fn long_grant(created: Option<Timestamp>, days: i64) -> sandboxpolicy_api::KnobG
             expires_at: now() + SignedDuration::from_hours(24 * days),
             approvals: vec![Approval {
                 role: Role::PlatformOwner,
-                reference: "x".into(),
+                reference: "https://example.invalid/pr/1".into(),
             }],
         },
     );
@@ -338,4 +406,123 @@ fn a_grant_with_no_creation_time_is_measured_from_now() {
     );
     let r = grant_at(now(), &long_grant(None, 100));
     assert_eq!(r.phase, GrantPhase::Rejected, "{}", r.message);
+}
+
+// ADR-0056: every approval reference is a link to a review, under the operator's prefixes.
+
+/// Evaluate one grant under `c` and `ceilings`, at `now()`.
+fn eval_with(
+    g: &sandboxpolicy_api::KnobGrant,
+    c: &ExposureCeiling,
+    ceilings: &Ceilings,
+) -> EvalOutput {
+    let p = policy();
+    let mut profile = SandboxProfile::new("hardened", builtin::profile("hardened").unwrap());
+    profile.metadata.generation = Some(1);
+    evaluate(&EvalInput {
+        now: now(),
+        policy: &p,
+        profile: Some(&profile),
+        exposure_ceiling: Some(c),
+        grants: std::slice::from_ref(g),
+        prev_version: None,
+        prev_digest: None,
+        prev_conditions: &[],
+        bundle_lifetime: SignedDuration::from_hours(1),
+        ceilings,
+        audiences: None,
+        includes: &[],
+        prev_ceiling_serial: None,
+    })
+}
+
+fn with_reference(reference: &str) -> sandboxpolicy_api::KnobGrant {
+    let mut g = long_grant(Some(now()), 30);
+    g.spec.approvals[0].reference = reference.into();
+    g
+}
+
+#[test]
+fn a_grant_whose_approval_cites_no_link_is_rejected_with_l048() {
+    let o = eval_with(
+        &with_reference("approved in chat"),
+        &ceiling(),
+        &Ceilings::default(),
+    );
+    let g = &o.grants[0];
+    assert_eq!(g.phase, GrantPhase::Rejected, "{g:?}");
+    assert!(g.findings.iter().any(|f| f.code == "L048"), "{g:?}");
+    let ok = eval_with(
+        &with_reference("https://bar.foo.io/org/policy-repo/pull/45"),
+        &ceiling(),
+        &Ceilings::default(),
+    );
+    assert_eq!(ok.grants[0].phase, GrantPhase::Active, "{:?}", ok.grants[0]);
+}
+
+#[test]
+fn a_grant_citing_a_review_outside_the_allowed_prefixes_is_rejected() {
+    let ceilings = Ceilings {
+        approval_reference_prefixes: vec!["https://bar.foo.io/org/policy-repo/pull/".into()],
+        ..Ceilings::default()
+    };
+    let mut c = ceiling();
+    c.spec.approvals[0].reference = "https://bar.foo.io/org/policy-repo/pull/2".into();
+    let inside = eval_with(
+        &with_reference("https://bar.foo.io/org/policy-repo/pull/45"),
+        &c,
+        &ceilings,
+    );
+    assert_eq!(
+        inside.grants[0].phase,
+        GrantPhase::Active,
+        "{:?}",
+        inside.grants[0]
+    );
+    let outside = eval_with(
+        &with_reference("https://bar.foo.io/someone/else/pull/1"),
+        &c,
+        &ceilings,
+    );
+    assert_eq!(outside.grants[0].phase, GrantPhase::Rejected);
+    assert!(outside.grants[0].findings.iter().any(|f| f.code == "L048"));
+}
+
+#[test]
+fn a_ceiling_whose_approval_cites_no_link_publishes_nothing() {
+    let mut c = ceiling();
+    c.spec.approvals[0].reference = "ok".into();
+    let o = eval_with(
+        &with_reference("https://bar.foo.io/org/policy-repo/pull/45"),
+        &c,
+        &Ceilings::default(),
+    );
+    assert!(
+        o.bundle.is_none(),
+        "a bundle under a ceiling with a free-text approval"
+    );
+    assert!(
+        o.findings.iter().any(|f| f.code == "L048"),
+        "{:?}",
+        o.findings
+    );
+    assert_eq!(ready_reason(&o), "CeilingNotApproved");
+}
+
+#[test]
+fn a_ceiling_whose_security_approval_has_no_reference_publishes_nothing() {
+    let mut c = ceiling();
+    c.spec.approvals[0].reference = String::new();
+    let o = eval_with(
+        &with_reference("https://bar.foo.io/org/policy-repo/pull/45"),
+        &c,
+        &Ceilings::default(),
+    );
+    assert!(o.bundle.is_none());
+    assert!(
+        o.findings.iter().any(|f| f.code == "L016"),
+        "{:?}",
+        o.findings
+    );
+    assert_eq!(ready_reason(&o), "CeilingNotApproved");
 }

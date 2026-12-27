@@ -122,6 +122,43 @@ pub fn audience_catalog_check(
     )
 }
 
+/// The prefixes every approval reference must start with (ADR-0056, L048), comma separated, for
+/// example the pull request path of the policy repository. Unset or empty, an approval reference
+/// is checked for its shape alone.
+pub const ENV_APPROVAL_REFERENCE_PREFIXES: &str = "NOTAIO_APPROVAL_REFERENCE_PREFIXES";
+
+/// Validates each allowed approval reference prefix (ADR-0056 decision 2): an `https://` link
+/// ending in `/`, as `sandboxpolicy_core::lint::approval_prefix_problem` judges it.
+///
+/// # Errors
+/// The first prefix that is not one, with the reason, so a typo never widens or empties the list.
+pub fn approval_reference_prefixes(values: &[String]) -> Result<Vec<String>, String> {
+    for p in values {
+        if let Some(problem) = sandboxpolicy_core::lint::approval_prefix_problem(p) {
+            return Err(format!("approval reference prefix {p:?}: {problem}"));
+        }
+    }
+    Ok(values.to_vec())
+}
+
+/// The allowed approval reference prefixes from the raw value of
+/// [`ENV_APPROVAL_REFERENCE_PREFIXES`]: empty when unset or blank.
+///
+/// # Errors
+/// A malformed prefix: the controller refuses to start rather than run with a list other than the
+/// one the operator wrote.
+pub fn approval_reference_prefixes_from_env(raw: Option<&str>) -> anyhow::Result<Vec<String>> {
+    let values: Vec<String> = raw
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_string)
+        .collect();
+    approval_reference_prefixes(&values)
+        .map_err(|e| anyhow::anyhow!("{ENV_APPROVAL_REFERENCE_PREFIXES}: {e}"))
+}
+
 /// The name of the one `SandboxTrapCatalogue` the controller reconciles, in its own namespace
 /// (ADR-0033, decision 3). Unset, no catalogue is read and none is published.
 pub const ENV_TRAP_CATALOGUE: &str = "NOTAIO_TRAP_CATALOGUE";
@@ -222,6 +259,11 @@ pub struct LintArgs {
     /// grants are checked against their definitions; without it, neither is.
     #[arg(long)]
     pub platform_audience_namespace: Option<String>,
+    /// A prefix every approval reference must start with (ADR-0056, L048), as the controller's
+    /// NOTAIO_APPROVAL_REFERENCE_PREFIXES; repeat it for several. Each is an https:// link ending
+    /// in /. Without it, a reference is checked for its shape alone.
+    #[arg(long = "approval-reference-prefix", value_name = "PREFIX")]
+    pub approval_reference_prefixes: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]

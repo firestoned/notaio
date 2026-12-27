@@ -4,7 +4,7 @@
 - **Date:** 2026-10-16
 - **Deciders:** Erick Bourgeois
 - **Amended:** 2026-12-05 (decision 1: a second transit key, type `mldsa-65`, with the same
-  custody, by ADR-0030); 2026-12-21 (decision 2: `read` on the keys' public halves, by ADR-0038); 2026-12-26 (decision 2: that `read` is required, every envelope is verified under the keys before publishing, by ADR-0045); 2026-12-26 (decisions 2, 4 and 6 and the accepted risks: no standing root token, errors bounded, unpinned versions reported, custody stated for what the seal gives, by ADR-0052)
+  custody, by ADR-0030); 2026-12-21 (decision 2: `read` on the keys' public halves, by ADR-0038); 2026-12-26 (decision 2: that `read` is required, every envelope is verified under the keys before publishing, by ADR-0045); 2026-12-26 (decisions 2, 4 and 6 and the accepted risks: no standing root token, errors bounded, unpinned versions reported, custody stated for what the seal gives, by ADR-0052); 2026-12-27 (the first accepted risk names the permissions that reach notaio's ServiceAccount, by ADR-0057); 2026-12-27 (a token request for notaio is no longer one of them, by ADR-0059)
 - **Resolves:** [ADR-0002](0002-bundle-contract.md) open decision 2 (signing key custody)
 - **Related:** threat model T8.2 and scenario S6; mediatore's STS key, which uses the same
   OpenBao transit backend (mediatore threat model, asset A-1)
@@ -113,7 +113,17 @@ Options considered:
   [ADR-0052](0052-openbao-custody-keeps-no-standing-root-token.md):* they cannot take the key away
   with them only where OpenBao's seal key and storage are outside the cluster administrator's reach
   (a `transit` seal against an OpenBao outside the cluster, a KMS or an HSM) and no root token is
-  kept. With the `static` seal below, they can. *Revisit
+  kept. With the `static` seal below, they can. *Amended 2026-12-27 by
+  [ADR-0057](0057-the-signing-and-admission-bars-are-stated-as-the-permissions-that-reach-them.md):* "a cluster administrator" named the bar by role, and running a pod as
+  notaio is no longer one of the ways (ADR-0041). The bar is the list of permissions: a change to
+  Deployment `notaio`, `create` on `serviceaccounts/token` for its ServiceAccount, `impersonate`
+  on the controller identities the pod guard admits, a replica's projected token (node root,
+  `nodes/proxy`, `pods/exec`), a change to the admission policies, or administration of the
+  OpenBao role. `cluster-admin` holds each, and so does every identity bound to it, GitOps
+  appliers included. *Amended 2026-12-27 by
+  [ADR-0059](0059-a-token-for-notaio-only-to-its-pods-and-none-for-an-impersonated-applier.md):*
+  `create` on `serviceaccounts/token` is no longer enough: a token for notaio is issued only to a
+  node, for a replica it runs, so `impersonate` on that node takes its place in the list. *Revisit
   when* the platform needs protection from a malicious cluster administrator rather than a careless
   or compromised one: that means signing outside the cluster (the CI option above).
 - **Accepted risk (decision 6, the `static` seal):** the seal key sits in the cluster's datastore

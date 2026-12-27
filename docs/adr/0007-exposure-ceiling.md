@@ -7,6 +7,8 @@
   only, and the exposure carries methods, by ADR-0042)
 - **Amended:** 2026-12-26 (decision 3: a ceiling whose serial is below the one recorded for its
   policy publishes nothing, by ADR-0043)
+- **Amended:** 2026-12-27 (decision 3: the `Security` approval needs a reference, and every
+  approval reference is a link to a review, by ADR-0056)
 - **Related:** ROADMAP M1 ("approved-ceiling check"); threat model objective O3 ("maximum exposure
   is computable from its policy") and the validation "maximum exposure compared with its approved
   ceiling"; [ADR-0006](0006-notaio-lint-cli.md) (`notaio lint`); T8.2
@@ -63,6 +65,11 @@ it is a separate, deliberate approval, not a side effect of a change that passed
    whose serial (`sandbox.firestoned.io/ceiling-serial`) is below the highest the controller has
    recorded for its policy in `status.ceilingSerial`, or that has none once one is recorded
    (`CeilingSerialBelowRecorded`), nor one whose serial is malformed (L045).
+
+   *Amended 2026-12-27 by [ADR-0056](0056-an-approval-reference-is-a-link-to-a-review-under-an-allowed-prefix.md):*
+   the `Security` approval counts only with a reference that is not blank (L016), and every
+   approval's reference is an `https://` link with one spelling, under the operator's allowed
+   prefixes when they are set (L048).
 4. **Enforced twice, with the same code.** `notaio lint` compares at pull request time. The
    controller compares on every reconcile and, on a failure, publishes nothing new and reports
    `Ready=False`. `status.maxExposure` is still reported, so approvers can see exactly what to

@@ -90,10 +90,12 @@ risks:
   ri-22:
     status: partial
     knobs: [K8.3, K8.2]
-    lint: [L013]
+    lint: [L013, L048]
     other: [signed bundle, KnobGrant, gitops-only admission, signing record]
     note: >
       Every policy version is signed, numbered and traceable to a grant with named approvers,
+      each approval citing a link to its review, under the operator's allowed prefixes when set
+      (L048, ADR-0056); the approval itself is the author's record, not checked against the forge.
       K8.3 has a Compliance approver role. Every signature is logged with the object, version,
       content digest and the digest of the bytes signed, to match the signer's audit log (ADR-0040).
     gap: No retention period or records-class field, so the record-keeping obligations the framework names are not expressed.

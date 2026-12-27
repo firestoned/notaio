@@ -32,6 +32,13 @@ pub enum BundleError {
     NonCanonical(String),
     #[error("bundle is from an older incarnation of the policy (uid {uid}) than the one accepted")]
     StaleIncarnation { uid: String },
+    /// The bundle is at the version the floor holds, with another content digest than the one
+    /// accepted at that version (ADR-0054): one version names one content, so two signed contents
+    /// at one version are never both acted on.
+    #[error(
+        "bundle version {version} carries other content than the bundle accepted at that version"
+    )]
+    ConflictingContent { version: u64 },
     #[error("version floor: {0}")]
     Floor(String),
     /// The signed content names another policy or audience than the one the consumer asked for

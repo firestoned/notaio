@@ -1,0 +1,1 @@
+--8<-- "adr/0056-an-approval-reference-is-a-link-to-a-review-under-an-allowed-prefix.md"

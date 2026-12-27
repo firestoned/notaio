@@ -41,12 +41,16 @@ In scope, with particular interest:
   combination, a wildcard audience, a jump of more than one step);
 - a way for the controller to create, edit or delete a policy object, read a Secret, or write
   outside the namespaces it is granted;
-- a way around `deploy/admission/gitops-only.yaml`.
+- a way around the admission policies in `deploy/admission/`.
 
 Out of scope, or known:
 
 - issues that require cluster-admin privileges, which already bypass the admission policy by
-  removing it;
+  removing it, or one of the permissions `docs/threat-model-mapping.md` lists as reaching
+  notaio's ServiceAccount or an admitted GitOps identity (a change to Deployment `notaio`,
+  `impersonate` on an admitted identity or a node, `pods/exec` or `nodes/proxy` on their Pods,
+  root on a node, and `serviceaccounts/token` for a GitOps identity that
+  `deploy/admission/gitops-appliers.yaml` does not list): these are accepted risks, stated there;
 - the development signer (`deploy/signer/development-patch.yaml`), which keeps its two seeds
   (Ed25519 and ML-DSA-65) in a Kubernetes Secret. It is an opt-in for local experiments, not the
   default, documented in `docs/architecture.md`, and is not for production use. ADR-0004 and

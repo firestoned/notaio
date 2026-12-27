@@ -1,0 +1,1 @@
+--8<-- "adr/0054-the-floor-records-the-content-it-accepted-at-each-version.md"

@@ -46,6 +46,11 @@ Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
   admits more" changed), the install guide, the OpenBao signer guide (who can request signatures),
   the signed-delivery guide (the appliers policy and who may impersonate the appliers),
   `docs/src/security/index.md`, the headers of `deploy/admission/`.
+- Merged with ADR-0057, whose list of permissions that reach notaio named `create` on
+  `serviceaccounts/token`: ADR-0059 amends its decisions 1, 2 and 4, and every place that states
+  the list (ADR-0004, ADR-0015, `SECURITY.md`, `docs/architecture.md`, the mapping, the signer and
+  signed-delivery guides, the security page) now names `impersonate` on a node that runs a replica
+  instead, and says an applier's token and Pod are refused only once the appliers policy lists it.
 
 ### Why
 A Pod as notaio was admitted only from its Deployment, but a token for its ServiceAccount, of
@@ -74,6 +79,187 @@ An installation that names an applier as Flux's decryption or workload identity 
 refused on its next reconcile; one whose GitOps applier is another reconciler's own identity adds
 it to `ADMISSION_GITOPS_CONTROLLERS`. A token Secret for `notaio` or an applier made earlier is not
 removed by the policies.
+
+## [2026-12-27 13:10] - Approval references are links to a review; the signing and admission bars stated as permissions (ADR-0056, ADR-0057)
+
+**Author:** Erick Bourgeois
+
+### Added
+- `docs/adr/0056-an-approval-reference-is-a-link-to-a-review-under-an-allowed-prefix.md` and
+  `docs/adr/0057-the-signing-and-admission-bars-are-stated-as-the-permissions-that-reach-them.md`,
+  with site stubs, index rows and nav entries. ADR-0056 amends ADR-0007 (decision 3); ADR-0057
+  amends ADR-0004 (Consequences) and ADR-0015 (Consequences). CALM step deferred;
+  `docs/architecture.md` records both.
+- Lint rule L048 (`crates/sandboxpolicy-core/src/lint.rs`): every approval reference on a
+  KnobGrant or an ExposureCeiling, whatever its role, is an `https://` link with one spelling (a
+  lowercase host name that is not an IP literal or wildcard, no user information, an optional port
+  from 1 to 65535, a non-empty path with no empty, `.` or `..` segment, URL characters only with no
+  `%` escape, at most 512 bytes), and starts with one of the operator's allowed prefixes when they
+  are set. `approval_reference_problem`, `approval_prefix_problem`, `lint_approval_references`,
+  `MAX_APPROVAL_REFERENCE_BYTES`. Checked in `evaluate` on each grant (a finding rejects it) and on
+  the policy's ceiling (a finding publishes nothing, `Ready=False, CeilingNotApproved`), so in the
+  controller and in `notaio lint` alike.
+- `NOTAIO_APPROVAL_REFERENCE_PREFIXES` (controller, comma separated) and
+  `notaio lint --approval-reference-prefix` (repeatable): the allowed prefixes, each an `https://`
+  link ending in `/`. A malformed one stops the controller at startup and is an input error (exit
+  2) for `notaio lint`. Carried in `Ceilings::approval_reference_prefixes`, empty by default.
+  Documented in `docs/src/reference/environment.md` and `cli.md` (generated).
+- Tests: `lint_tests` (`l048_accepts_review_links`,
+  `l048_refuses_a_reference_that_is_not_a_followable_https_link`,
+  `l048_checks_every_approval_whatever_its_role`,
+  `l048_with_prefixes_refuses_a_reference_outside_them`, `a_prefix_is_a_reference_that_ends_in_a_slash`,
+  `l016_needs_a_security_approval_with_a_reference`, `l048_is_in_the_rule_table`);
+  `evaluate_tests` (`a_grant_whose_approval_cites_no_link_is_rejected_with_l048`,
+  `a_grant_citing_a_review_outside_the_allowed_prefixes_is_rejected`,
+  `a_ceiling_whose_approval_cites_no_link_publishes_nothing`,
+  `a_ceiling_whose_security_approval_has_no_reference_publishes_nothing`); `cli_tests` (prefix
+  parsing); `tests/cli.rs` (`a_free_text_approval_reference_is_l048`,
+  `approval_reference_prefixes_bound_where_references_point`); a `guard_tests` case for a
+  Security approval with a blank reference.
+- `docs/src/guides/observability.md`: "Who wrote a policy object, and who reached notaio's
+  identity", an API server audit policy and a query that separate the GitOps reconciler from
+  someone acting as it.
+
+### Changed
+- L016 counts a `Security` approval only with a reference that is not blank, as L013 already
+  required of a grant's approvals. The fail-open guard (`crates/notaio/src/guard.rs`) holds to the
+  same rule independently of the evaluator.
+- `Approval.reference` doc comment (CRD description) says what L048 checks; `make manifests` run.
+- The signing bar and the admission bar are stated as the permissions that reach them, in
+  `docs/threat-model-mapping.md` (the T8.2 signing key and silent edit rows), `SECURITY.md`,
+  `docs/src/security/index.md`, `docs/src/guides/openbao-signer.md` (new "Who can ask for a
+  signature as notaio"), `docs/src/guides/deliver-signed-policies.md`,
+  `docs/architecture.md` and the header of `deploy/admission/gitops-only.yaml` (a comment only).
+  No admission behaviour changes.
+- Guides and concept pages for grants, ceilings, policies, troubleshooting, linting in CI and the
+  glossary name L048 and the reference L016 needs. `docs/air/mapping.yaml` lists L048 under ri-22;
+  `make air` regenerated `docs/framework-mapping.md`.
+- `crates/sandboxpolicy-core/tests/evaluate.rs`: the rule table has 44 entries.
+
+### Why
+An approval was free text: `reference: ok` satisfied L013, and a ceiling's Security approval
+needed no reference at all. The controller cannot ask a forge who approved (no network beyond the
+API server and OpenBao, no new credential), so notaio checks what it can offline: that each
+reference is a link a reviewer can follow, with one spelling, under the review location the
+operator names. Whether the review approved the change stays the policy repository's to enforce,
+and the threat model mapping says so under "Not covered yet". Separately, the documents that said
+who can have a bundle signed, or what GitOps-only admission proves, named a role rather than the
+permissions; they now name the same list everywhere, and say that admission proves the applying
+identity, not provenance. No label-based provenance signal is added: the labels are written by the
+identity admission admits.
+
+### Impact
+- [x] Breaking change: a grant or ceiling whose approval reference is not an `https://` link with
+  one spelling, or a ceiling whose Security approval has a blank reference, stops applying on
+  upgrade (a grant is `Rejected`, a policy under such a ceiling publishes nothing new). Run
+  `notaio lint` over the policy repository before upgrading.
+- [x] Requires cluster rollout: the new image; setting `NOTAIO_APPROVAL_REFERENCE_PREFIXES` is optional.
+- [x] Threat model pass: the stamp names ADR-0056 and ADR-0057; every row walked; the "Approver
+  per knob", ceiling validation, fail-open guard, T8.2 signing key and T8.2 silent edit rows
+  changed; two "Not covered yet" rows added (authenticated approval; provenance of admitted
+  objects). No RBAC, network, listener or admission behaviour change.
+
+## [2026-12-27 13:00] - The floor records each version's content and serialises its writers; a moved version is never below the clock (ADR-0054, ADR-0055)
+
+**Author:** Erick Bourgeois
+
+### Added
+- `docs/adr/0054-the-floor-records-the-content-it-accepted-at-each-version.md` and
+  `docs/adr/0055-a-changed-bundles-version-is-never-below-the-clock.md`, with site stubs, index
+  rows and nav entries. ADR-0054 amends ADR-0008 (decisions 1, 2 and 5); ADR-0055 amends ADR-0002
+  (decision 3) and ADR-0038 (decision 4 and Consequences), and records the options for an
+  unchanged content right after a restore, recommending one. ADR-0008 decision 5 is also amended
+  directly (writers on one file). CALM step deferred; `docs/architecture.md` records all three.
+- `FloorEntry::content_digest` (`contentDigest`, optional in JSON) and
+  `BundleError::ConflictingContent { version }`: a bundle at the floor's own version with another
+  content digest than the one recorded there is refused, for policy, audience and trap catalogue
+  floors alike (`next_floor`, `next_audience_floor`, `next_trap_catalogue_floor`).
+- Conformance vectors `refused-same-version-other-content` and
+  `accepted-same-version-floor-without-digest` in the policy and audience suites (34 and 43
+  vectors); every accepted vector's `floorAfter` carries `contentDigest`, and
+  `accepted-same-version` seeds a floor holding the matching digest. `docs/src/reference/conformance.md`
+  regenerated.
+- Tests: `tests/floor.rs` (`same_version_different_content_is_refused`,
+  `a_floor_file_written_before_digests_still_loads_and_learns_the_digest`,
+  `two_file_floors_on_one_path_never_lower_an_entry`,
+  `two_file_floors_on_one_path_keep_each_others_entries`, and the digest cases of
+  `next_floor_is_the_rule_accept_applies`); `evaluate_tests`
+  (`a_restored_status_still_yields_a_version_above_the_last_published`,
+  `a_first_version_is_the_clock`,
+  `a_changed_content_moves_to_the_clock_or_the_next_version_whichever_is_higher`,
+  `a_clock_before_the_epoch_moves_the_series_by_one`,
+  `the_clock_never_takes_a_version_past_max_safe`,
+  `an_unchanged_content_keeps_its_version_whatever_the_clock`); `e2e_bundle` checks the first and
+  the moved version against the clock.
+
+### Changed
+- **Breaking for consumers of `sandboxpolicy-bundle`:** `FloorEntry` has a new public field, so a
+  struct literal needs `content_digest`; `BundleError` has a new variant and is not
+  `#[non_exhaustive]`, so an exhaustive match needs a `ConflictingContent` arm (mediatore). A
+  consumer that keeps its own floor store must persist `content_digest` for the rule to hold
+  across restarts. A consumer of the conformance JSON compares `floorAfter.contentDigest`.
+- Floor files keep schema `sandbox.firestoned.io/floor/v1`. A file an older release wrote loads as
+  before; its entries have no digest until the next bundle accepted for each policy records one, so
+  the first bundle at a held version is taken on first sight, as every bundle at an equal version
+  was before. An older release reading a new file ignores the digests and keeps working.
+- `FileFloor::set` takes an exclusive `flock` on the floor's directory (`std::fs::File::lock`, no
+  new dependency, within the workspace's Rust 1.89), reads the file again under it, keeps entries
+  another writer recorded, and refuses the write (`Floor`) when the entry it replaces changed since
+  this instance read it, adopting the fresh floor so a retry applies the rule to it.
+- The controller signs a changed content at `max(previous + 1, now in Unix seconds)`, and a first
+  version at the clock, for policies, audiences and the trap catalogue (`next_version`,
+  `version_for` in `sandboxpolicy-core`). An unchanged content keeps its version, so the upgrade
+  republishes nothing; each object's version jumps once, at its next content change. A series that
+  restarts from older state (a status restored from a backup, a lost status with no envelope that
+  verifies) passes every consumer's floor at its first content change.
+- Docs: `docs/src/concepts/bundle.md` (the version rule, the floor's digest, the vector count, now
+  34), `docs/src/guides/consume-a-bundle.md` (`ConflictingContent`, storing the digest, one
+  `FileFloor` per file), `docs/src/guides/rotate-the-signing-key.md` (the restore case and when a
+  reset is still needed), `docs/src/glossary.md`.
+
+### Threat model pass
+- Full pass over `docs/threat-model-mapping.md` against ADR-0001 to ADR-0055 (ADR-0025 and ADR-0036
+  left out, as before): the T5.4 row (the floor's digest, `FileFloor` writers, the clock floor under a moved
+  version), "notaio's own record" (a restarted series recovers at its first change; the unchanged
+  content after a restore stays as remaining) and "Downgrade protection at each consumer" (the
+  digest, and what a consumer with its own store must persist) changed. No RBAC, network,
+  admission or credential change; no AIR control moved; every other row walked and unchanged.
+  Stamp bumped.
+
+## [2026-12-27 12:00] - `make image-tag` takes one tag per line (ADR-0046)
+
+**Author:** Erick Bourgeois
+
+### Fixed
+- `make image-tag` read `TAGS` by expanding it into the recipe. docker/metadata-action prints its
+  tags one per line, and a newline in a make expansion ends the shell line in the middle of the
+  loop (`/bin/sh: Syntax error: end of file unexpected`). Every Build run with two tags failed in
+  "Sign and Tag Image" after the image was built, scanned and signed: each push to `main` since
+  #194 (`latest` and `main-<date>` stopped moving) and the v0.16.0 release (run 52055170884, no
+  assets, no `v0.16.0` or `v0.16` tag). The recipe now reads `TAGS` from its environment
+  (`image-tag: export TAGS`), so newlines and spaces both separate tags.
+
+### Added
+- `scripts/test_image_tag.sh` and `make image-tag-test`, in `release-tests` and as a Build step:
+  a stand-in `docker` on `PATH`; two tags one per line in the environment and on the command line
+  (as the workflow passes them), two separated by a space, no tags, a tag reading back another
+  digest, and an `IMAGE` without a digest. The Makefile before this fix fails it with the error
+  the Build run printed.
+
+### Why
+Nothing that pushes a tag was exercised offline: the workflow-gates check proves the order of the
+jobs, not that the tagging command runs. The v0.16.0 release is cut again on the commit that
+carries this fix, since a re-run uses the tagged commit's Makefile.
+
+### Tests
+`make image-tag-test` with GNU Make 3.81 and 4.4.1; `make release-tests`, `workflow-gates-check`,
+`workflow-gates-test`, `toolchain-pinned-check`, `license-check` (161 files).
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [ ] Requires cluster rollout (CRDs, profiles or controller)
+- [x] Build and release only: the next push to `main` moves `latest` again, and a release gets its
+  tags and assets.
 
 ## [2026-12-27 11:00] - v0.16.0 docs: #197 in the release entry and the consumer guide
 

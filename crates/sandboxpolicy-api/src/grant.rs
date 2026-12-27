@@ -14,7 +14,10 @@ use crate::Condition;
 #[serde(rename_all = "camelCase")]
 pub struct Approval {
     pub role: Role,
-    /// Where the approval was given: a link to the reviewed change.
+    /// Where the approval was given: an `https://` link to the reviewed change, with a lowercase
+    /// host, a path and no `%` escape, under the operator's allowed prefixes when set (lint L048).
+    /// notaio checks where it points, not that the review approved it: the approval is the
+    /// author's record.
     pub reference: String,
 }
 
