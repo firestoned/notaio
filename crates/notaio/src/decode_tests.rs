@@ -51,6 +51,8 @@ fn undecodable_total(c: &Counters, kind: &str) -> String {
             policies: &[],
             profiles: &[],
             grants: &[],
+            audiences: &[],
+            trap_catalogues: &[],
             now: jiff::Timestamp::UNIX_EPOCH,
             bundle_lifetime: jiff::SignedDuration::from_hours(1),
         },

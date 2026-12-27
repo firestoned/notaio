@@ -293,6 +293,8 @@ fn report_sets_the_gauge_and_remembers_what_it_found() {
             policies: &[],
             profiles: &[],
             grants: &[],
+            audiences: &[],
+            trap_catalogues: &[],
             now: jiff::Timestamp::UNIX_EPOCH,
             bundle_lifetime: jiff::SignedDuration::from_hours(1),
         },

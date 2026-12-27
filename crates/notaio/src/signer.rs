@@ -192,6 +192,14 @@ impl BundleSigner {
         Ok(env)
     }
 
+    /// The signer's kind, a label value of `notaio_signer_configured` (ADR-0051).
+    pub fn kind(&self) -> &'static str {
+        match self {
+            BundleSigner::Development { .. } => notaio::metrics::SIGNER_DEVELOPMENT,
+            BundleSigner::OpenBao(_) => notaio::metrics::SIGNER_OPENBAO,
+        }
+    }
+
     /// For the startup log.
     pub fn describe(&self) -> String {
         let ed25519 = match self {

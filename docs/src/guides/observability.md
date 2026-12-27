@@ -36,7 +36,9 @@ keeping pods labelled `app.kubernetes.io/name=notaio` and port name `http`, does
 Every metric, its labels and its meaning are in the [Metrics reference](../reference/metrics.md),
 generated from what notaio serves. Two must stay at 0: `notaio_relaxations_past_expiry` and
 `notaio_fail_open_total`. One must stay at 1: `notaio_admission_installed`, for each of the two
-admission policies. Gauges are computed at scrape time, so a deleted object leaves no stale
+admission policies. `notaio_signer_configured{kind}` is 1 for the signer in use (`openbao`,
+`development` or `none`). `notaio_signing_failures_total` and `notaio_bundles_republished_total`
+carry the `kind` of the object (`SandboxPolicy`, `SandboxAudience`, `SandboxTrapCatalogue`). Gauges are computed at scrape time, so a deleted object leaves no stale
 series. Counters reset when the pod restarts. The must-be-zero series exist at 0 from the start,
 and the admission series at 0 until the first check finds the policies, so an alert compares a
 value, not an absence.
@@ -67,66 +69,38 @@ and gets no status, so the log line `skipped an object that does not decode`, wh
 namespace and name, is the only other place it shows. Every watch of a kind counts it, and again on
 every relist, so alert on an increase rather than a value.
 
-## Alerts to start from
+## Alert rules
+
+`deploy/monitoring/notaio-alerts.yaml` ships these rules as a Prometheus Operator
+`PrometheusRule`. It is optional and separate from the install manifest, so a cluster without the
+operator installs notaio unchanged:
+
+```sh
+kubectl apply -f deploy/monitoring/notaio-alerts.yaml
+```
+
+kube-prometheus-stack selects rules by its Helm release's `release` label unless
+`ruleSelectorNilUsesHelmValues` is false; add that label to the file's metadata if your
+Prometheus needs it. Without the operator, copy `spec.groups` into a Prometheus rule file. A test
+in the repository fails when a rule reads a metric notaio does not serve, so the rules move with
+the metrics.
 
 ```yaml
-groups:
-  - name: notaio
-    rules:
-      - alert: NotaioFailOpenRefused
-        expr: increase(notaio_fail_open_total[1h]) > 0
-        labels: { severity: critical }
-        annotations:
-          summary: "notaio refused to sign a bundle the evaluator produced ({{ $labels.check }}): a bug"
-      - alert: NotaioRelaxationPastExpiry
-        expr: notaio_relaxations_past_expiry > 0
-        for: 5m
-        labels: { severity: critical }
-        annotations:
-          summary: "An active relaxation is past its expiry"
-      - alert: NotaioSigningFailing
-        expr: increase(notaio_signing_failures_total[15m]) > 0
-        for: 10m
-        labels: { severity: warning }
-        annotations:
-          summary: "notaio cannot sign: is OpenBao sealed or unreachable?"
-      - alert: NotaioBundleNearExpiry
-        expr: >
-          notaio_bundle_expires_in_seconds
-            < on (pod) group_left () (0.25 * notaio_bundle_lifetime_seconds)
-        for: 1m
-        labels: { severity: warning }
-        annotations:
-          summary: "Bundle for {{ $labels.namespace }}/{{ $labels.policy }} has under a quarter of its lifetime left"
-      - alert: NotaioPoliciesNotPublished
-        expr: sum(notaio_policies{reason!="Published"}) > 0
-        for: 30m
-        labels: { severity: info }
-      - alert: NotaioUndecodableObject
-        expr: increase(notaio_undecodable_objects_total[15m]) > 0
-        labels: { severity: warning }
-        annotations:
-          summary: "A {{ $labels.kind }} does not decode and is skipped: see the controller log for its name"
-      - alert: NotaioNoLeader
-        expr: sum(notaio_leader) != 1
-        for: 2m
-        labels: { severity: critical }
-        annotations:
-          summary: "notaio has {{ $value }} leaders: nothing is being signed, or two replicas both lead"
-      - alert: NotaioAdmissionNotInstalled
-        expr: min by (policy) (notaio_admission_installed) < 1
-        for: 10m
-        labels: { severity: warning }
-        annotations:
-          summary: "Admission policy {{ $labels.policy }} is not installed or not enforcing: policy objects or their status can be changed outside GitOps"
-      - alert: NotaioDown
-        expr: absent(up{job=~".*notaio.*"} == 1)
-        for: 5m
-        labels: { severity: warning }
+--8<-- "deploy/monitoring/notaio-alerts.yaml"
 ```
 
 `NotaioNoLeader` sums across replicas: exactly one should report 1. A take-over takes up to the
 Lease's 15 seconds, so two minutes rules out a normal failover.
+
+`NotaioBundleRepublished` fires when notaio found a published bundle object missing, or with a
+version or digest other than the one it recorded, and wrote it again. notaio checks each published
+object at least once a minute, so a deleted bundle is back within about a minute, but something
+outside notaio deleted or edited it: find out what. `NotaioDevelopmentSigner` fires when the
+controller signs with a development key read from disk, which is for local experiments only; the
+controller also logs a warning at startup when it does.
+
+The audience and trap catalogue bundles have their own expiry gauges and alerts, read the same
+way as the policies'.
 
 `NotaioRelaxationPastExpiry` waits five minutes because the gauge is briefly non-zero between an
 expiry and the reconcile it schedules. A bundle normally refreshes at half its lifetime, so

@@ -240,3 +240,80 @@ async fn a_refused_connection_is_a_connect_error_so_it_is_retried() {
     .await;
     assert!(matches!(err, Err(TlsError::Connect(..))), "{err:?}");
 }
+
+#[test]
+fn the_provider_carries_tls13_suites_only() {
+    for require_pq in [false, true] {
+        let p = provider(require_pq);
+        assert!(!p.cipher_suites.is_empty());
+        assert!(
+            p.cipher_suites
+                .iter()
+                .all(|s| s.version() == &rustls::version::TLS13),
+            "require_pq={require_pq}"
+        );
+    }
+}
+
+/// A TLS 1.2 only server on loopback, answering one handshake.
+async fn tls12_server() -> (String, RootCertStore) {
+    let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
+    let der = CertificateDer::from(cert.cert.der().to_vec());
+    let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(cert.signing_key.serialize_der()));
+    let config = ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_protocol_versions(&[&rustls::version::TLS12])
+    .unwrap()
+    .with_no_client_auth()
+    .with_single_cert(vec![der.clone()], key)
+    .unwrap();
+    let acceptor = TlsAcceptor::from(Arc::new(config));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    tokio::spawn(async move {
+        if let Ok((tcp, _)) = listener.accept().await {
+            let _ = acceptor.accept(tcp).await;
+        }
+    });
+    let mut roots = RootCertStore::empty();
+    roots.add(der).unwrap();
+    (addr, roots)
+}
+
+/// `kube` builds its client with the default protocol versions, TLS 1.2 included, from the process
+/// default provider. Without the post-quantum requirement, the provider alone must still keep that
+/// client off TLS 1.2.
+#[tokio::test]
+async fn a_client_with_default_versions_refuses_a_tls12_server() {
+    let (addr, roots) = tls12_server().await;
+    let config = ClientConfig::builder_with_provider(Arc::new(provider(false)))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let tcp = tokio::net::TcpStream::connect(&addr).await.unwrap();
+    let out = TlsConnector::from(Arc::new(config))
+        .connect(ServerName::try_from("localhost").unwrap(), tcp)
+        .await;
+    assert!(out.is_err(), "a TLS 1.2 handshake completed");
+}
+
+#[test]
+fn insecure_skip_tls_verify_is_refused() {
+    assert_eq!(
+        check_api_server(true, Some("https")),
+        Err(ApiServerConfigError::InsecureSkipTlsVerify)
+    );
+    assert_eq!(
+        check_api_server(true, Some("http")),
+        Err(ApiServerConfigError::InsecureSkipTlsVerify)
+    );
+}
+
+#[test]
+fn a_checked_https_api_server_passes_and_plain_http_warns() {
+    assert_eq!(check_api_server(false, Some("https")), Ok(None));
+    assert!(matches!(check_api_server(false, Some("http")), Ok(Some(_))));
+    assert!(matches!(check_api_server(false, None), Ok(Some(_))));
+}

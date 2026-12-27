@@ -51,6 +51,8 @@ code that implements it, and every implemented ADR ends with a full pass over th
 | [ADR-0043](0043-a-ceiling-serial-never-goes-backwards.md) | A ceiling carries a serial, and notaio never lets it go backwards |
 | [ADR-0044](0044-the-verifier-bounds-an-envelope-before-it-decodes-it.md) | The verifier bounds an envelope before it decodes it |
 | [ADR-0045](0045-a-signed-envelope-is-verified-before-it-is-published.md) | A signed envelope is verified under the signer's own keys before it is published |
+| [ADR-0050](0050-the-leader-and-the-api-server-connection-trust-no-value-they-cannot-bound.md) | The leader and the API server connection trust no value they cannot bound |
+| [ADR-0051](0051-published-objects-are-checked-every-minute-and-the-alert-rules-ship.md) | Published objects are checked every minute, and the alert rules ship |
 
 ADRs live in [`docs/adr/`](https://github.com/firestoned/notaio/tree/main/docs/adr) in the
 repository and are never renumbered.

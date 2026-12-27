@@ -2,6 +2,83 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-26 22:00] - Bounded Lease and API requests, published objects restored, alert rules shipped (ADR-0050, ADR-0051)
+
+**Author:** Erick Bourgeois
+
+### Added
+- `docs/adr/0050-the-leader-and-the-api-server-connection-trust-no-value-they-cannot-bound.md` and
+  `docs/adr/0051-published-objects-are-checked-every-minute-and-the-alert-rules-ship.md`, with
+  site stubs, index rows and nav entries. ADR-0050 amends ADR-0011 (decisions 2 to 4) and ADR-0031
+  (decision 1); ADR-0051 amends ADR-0010 (decision 4). CALM step deferred; `docs/architecture.md`
+  records both.
+- `deploy/monitoring/notaio-alerts.yaml`: the alert rules as an optional Prometheus Operator
+  `PrometheusRule`, outside the install manifest and the dashboard's kustomization; new alerts
+  `NotaioAudienceBundleNearExpiry`, `NotaioTrapCatalogueBundleNearExpiry`,
+  `NotaioBundleRepublished`, `NotaioVersionAnnotationIgnored`, `NotaioDevelopmentSigner`,
+  `NotaioNoSigner`. `crates/notaio/tests/monitoring.rs` parses it in `make test` and fails when a
+  rule reads a metric the controller does not serve. Checked once with `promtool check rules`
+  (Prometheus v3.5.0): 15 rules.
+- Metrics: `notaio_audience_bundle_expires_in_seconds{namespace,audience}`,
+  `notaio_trap_catalogue_bundle_expires_in_seconds{namespace,catalogue}` (from a listener cache of
+  the one named catalogue, so every replica reports it), `notaio_bundles_republished_total{kind}`,
+  `notaio_signer_configured{kind}`.
+- `leader.rs`: `MAX_LEASE_SECONDS`, `MAX_RENEW_AHEAD`, `effective_duration`, `lease_problem`,
+  `keep_renewed` (the renewal loop, testable with a stalled renewal), `Elector::observe`.
+- `refresh.rs`: `PUBLISHED_CHECK_EVERY` (60 s) and `needs_republish`.
+- `tls.rs`: `check_api_server`.
+- Tests: `leader_tests` (`a_lease_renewed_in_year_9999_does_not_panic`,
+  `an_absurd_lease_duration_is_capped`, `a_zero_or_negative_lease_duration_counts_as_ours`,
+  `a_renew_time_ahead_by_less_than_the_skew_allowance_is_taken_as_written`,
+  `hold_gives_up_when_a_renew_request_hangs`, `the_deadline_counts_from_when_the_lease_was_won`,
+  and others); `metrics_tests` (`audience_and_catalogue_expiry_are_exported`,
+  `the_signer_kind_is_exported`, `signing_failures_are_counted_by_kind_from_zero`,
+  `republished_objects_are_counted_by_kind_from_zero`); `refresh_tests` (`needs_republish`);
+  `tls_tests` (`the_provider_carries_tls13_suites_only`,
+  `a_client_with_default_versions_refuses_a_tls12_server`, `insecure_skip_tls_verify_is_refused`);
+  e2e `e2e_leader::a_lease_with_values_out_of_range_is_taken_over`,
+  `e2e_bundle::a_deleted_bundle_configmap_is_republished_within_a_minute`,
+  `e2e_install::the_signer_kind_and_the_per_kind_series_are_served`.
+
+### Changed
+- The elector bounds a Lease's duration (1 to 150 s, otherwise 15 s) and renew time (more than
+  15 s ahead counts from when the replica first saw the Lease), with checked arithmetic, so no
+  Lease value can panic a replica or park it. Each renewal is bounded by what is left of the 10 s
+  deadline since the last successful renewal was sent; `acquire` returns when its winning write
+  was sent, and `hold` takes it. `acquire` attempts and the release are bounded by 10 s too. A
+  change of holder is logged once (`warn` when it took the Lease from this replica), and a Lease
+  whose values are not taken as written is logged at `warn` with its holder.
+- The kube client gets a 300 s read timeout, reset on each write, above the watches' 290 s.
+- The crypto provider keeps TLS 1.3 cipher suites only, so every client, the kube client included,
+  is TLS 1.3 only with or without `NOTAIO_TLS_REQUIRE_PQ`.
+- A kubeconfig with `insecure-skip-tls-verify` stops the controller at startup; a plain `http` API
+  server URL logs a warning.
+- Policy, audience and trap catalogue reconciles requeue an unchanged published object after at most
+  60 s, and sign and write it again when it is missing, has no bundle, or carries a version or
+  digest other than status records. No RBAC change: the reconcile already `get`s the object.
+- `notaio_signing_failures_total` carries `kind`, every kind present from 0.
+- A development signer logs its startup line at `warn`.
+- Docs: `docs/src/guides/observability.md` (includes the shipped rules instead of copying them),
+  `docs/src/guides/troubleshooting.md`, `docs/architecture.md`, ADR-0010, ADR-0011, ADR-0031,
+  `docs/src/reference/metrics.md` (generated).
+- Threat model pass: stamp bumped to ADR-0050 and ADR-0051; the T8.2 signing key, post-quantum key
+  exchange, metrics and "notaio's own record" rows changed; the two monitoring rows under "Not
+  covered yet" merged and narrowed; every other row walked, unchanged; no AIR control moved.
+
+### Why
+A value written into the Lease, or a request that never answers, must not decide how long the
+controller stops signing or whether two replicas lead. A bundle object removed under the
+controller should come back in a minute, not half a lifetime later, and every published kind, and
+the signer in use, should be visible to an alert that ships with notaio.
+
+### Impact
+- [ ] Breaking change: no for in-cluster installs. Running the controller with a kubeconfig that sets
+  `insecure-skip-tls-verify` no longer starts. A PromQL query that matched the bare
+  `notaio_signing_failures_total` series without aggregating now sees one series per kind.
+- [x] Requires cluster rollout: the new image. Applying `deploy/monitoring/notaio-alerts.yaml` is
+  optional.
+- API load: one reconcile a minute per published object while nothing changes (reads only).
+
 ## [2026-12-26 18:00] - Each delivery identity admitted for its own kinds; notaio's ServiceAccount runs only from its Deployment (ADR-0041)
 
 **Author:** Erick Bourgeois

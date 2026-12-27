@@ -4,7 +4,10 @@
 - **Date:** 2026-10-23
 - **Deciders:** Erick Bourgeois
 - **Amended:** 2026-12-21 (Decisions 4 and 6: `notaio_admission_installed{policy}`, and a named
-  `get` on the two admission policies and their bindings, ADR-0040)
+  `get` on the two admission policies and their bindings, ADR-0040); 2026-12-26 (Decision 4:
+  expiry gauges for audiences and the trap catalogue, `kind` on signing failures,
+  `notaio_bundles_republished_total{kind}`, `notaio_signer_configured{kind}`, shipped alert rules,
+  [ADR-0051](0051-published-objects-are-checked-every-minute-and-the-alert-rules-ship.md))
 - **Related:** ROADMAP M2 ("health endpoints, Prometheus metrics, Kubernetes Events"); the
   threat model's metric "relaxations past their expiry: 0" and its relaxation dashboard;
   ADR-0004 (the signer, whose failures these report); ADR-0007 (exposure ceilings)
@@ -73,6 +76,12 @@ write that cannot reach a policy object.
    `notaio_admission_installed{policy}`: 1 when the admission policy and its binding are installed
    and enforcing, 0 otherwise. **Must be 1.** Not computed from a cache: each replica reads the two
    policies at startup and every five minutes.
+   *Amended 2026-12-26 ([ADR-0051](0051-published-objects-are-checked-every-minute-and-the-alert-rules-ship.md)):*
+   `notaio_audience_bundle_expires_in_seconds{namespace,audience}` and
+   `notaio_trap_catalogue_bundle_expires_in_seconds{namespace,catalogue}`;
+   `notaio_signing_failures_total{kind}`; `notaio_bundles_republished_total{kind}`, published
+   objects found missing or changed and written again; `notaio_signer_configured{kind}`. The
+   alert rules ship as `deploy/monitoring/notaio-alerts.yaml`.
 5. **Events.** notaio records `events.k8s.io/v1` Events on transitions only, never on every
    reconcile: a new bundle version (`Published`), a `Ready` reason change to a failure
    (`SigningFailed`, `FailOpenRefused`, or the evaluator's reason), a grant becoming `Expired` or

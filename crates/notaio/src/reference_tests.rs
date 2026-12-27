@@ -100,11 +100,16 @@ fn every_metric_is_documented_with_its_labels() {
         "| `notaio_undecodable_objects_total` | counter | `kind` |",
         "| `notaio_version_annotation_ignored_total` | counter | `kind` |",
         "| `notaio_admission_installed` | gauge | `policy` |",
+        "| `notaio_audience_bundle_expires_in_seconds` | gauge | `audience`, `namespace` |",
+        "| `notaio_trap_catalogue_bundle_expires_in_seconds` | gauge | `catalogue`, `namespace` |",
+        "| `notaio_signing_failures_total` | counter | `kind` |",
+        "| `notaio_bundles_republished_total` | counter | `kind` |",
+        "| `notaio_signer_configured` | gauge | `kind` |",
     ] {
         assert!(p.contains(row), "{row} missing from:\n{p}");
     }
     // Every family the renderer serves has a row.
-    assert_eq!(metric_rows().len(), 17, "{p}");
+    assert_eq!(metric_rows().len(), 21, "{p}");
     assert!(
         p.contains("| `notaio_bundle_lifetime_seconds` | gauge |  |"),
         "{p}"

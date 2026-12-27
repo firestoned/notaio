@@ -13,6 +13,36 @@ pub const RECHECK_SLACK: SignedDuration = SignedDuration::from_secs(1);
 /// the reconcile re-signs, so it should not happen) cannot spin the controller.
 pub const MIN_RECHECK: SignedDuration = SignedDuration::from_secs(1);
 
+/// The longest an unchanged object with a published bundle waits before it is reconciled again
+/// (ADR-0051). Each reconcile reads the published object, so one deleted or changed under the
+/// controller is written again within this, not at the next refresh, half a lifetime later.
+pub const PUBLISHED_CHECK_EVERY: SignedDuration = SignedDuration::from_secs(60);
+
+/// What a reconcile found in the published object, as [`needs_republish`] compares it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Found<'a> {
+    /// The version annotation, parsed.
+    pub version: Option<u64>,
+    /// The digest annotation.
+    pub digest: Option<&'a str>,
+    /// Whether the data holds the bundle key at all.
+    pub has_bundle: bool,
+}
+
+/// True when status records a published bundle (`version`, `digest`) and the published object no
+/// longer carries it: the object is gone (`found` is `None`), has no bundle, or its annotations name
+/// another version or digest (ADR-0051). The reconcile then signs and writes it again. Nothing is
+/// trusted from what was found: it only decides whether to write.
+pub fn needs_republish(version: Option<u64>, digest: Option<&str>, found: Option<&Found>) -> bool {
+    if version.is_none() {
+        return false;
+    }
+    let Some(f) = found else {
+        return true;
+    };
+    !f.has_bundle || f.version != version || f.digest != digest
+}
+
 /// True when a bundle valid until `not_after` is due for re-signing at `now`: no bundle yet, or
 /// half the lifetime or less left.
 pub fn is_stale(not_after: Option<Timestamp>, lifetime: SignedDuration, now: Timestamp) -> bool {

@@ -3,7 +3,9 @@
 //! e2e: two replicas, one leader (ADR-0011).
 //!
 //! Run with `make kind-e2e-leader`. Exactly one replica holds the Lease and says so in its metrics;
-//! when its pod is deleted, the other takes over and publishes.
+//! when its pod is deleted, the other takes over and publishes. A Lease written with values out of
+//! range is taken over by a replica after the normal duration, not waited on or crashed on
+//! (ADR-0050).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -11,6 +13,7 @@ mod common;
 
 use k8s_openapi::api::coordination::v1::Lease;
 use k8s_openapi::api::core::v1::Pod;
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::MicroTime;
 use kube::api::{DeleteParams, PostParams};
 use kube::{Api, Client};
 use sandboxpolicy_api::{ExposureCeiling, SandboxPolicy};
@@ -114,4 +117,61 @@ async fn one_replica_leads_and_another_takes_over() {
     .await;
     let _ = policies.delete(&name, &DeleteParams::default()).await;
     let _ = ceilings.delete(&name, &DeleteParams::default()).await;
+}
+
+/// A holder no replica has: whoever wrote it is not notaio.
+const FORGED_HOLDER: &str = "not-a-notaio-replica";
+
+/// A Lease rewritten with the last representable renew time and the longest duration the field
+/// holds: an addition that overflows, and a 68 year wait. The replicas neither panic on it nor
+/// wait: once it has stood unchanged for the normal Lease duration, a running replica takes it
+/// over, and the controllers come back ready (ADR-0050).
+#[tokio::test]
+#[ignore = "needs a kind cluster: make kind-e2e-leader"]
+async fn a_lease_with_values_out_of_range_is_taken_over() {
+    let client = client().await;
+    // A replica leads before the Lease is rewritten.
+    holder(&client).await;
+    let leases: Api<Lease> = Api::namespaced(client.clone(), &controller_namespace());
+
+    let mut lease = leases.get(LEASE).await.expect("the Lease");
+    let spec = lease.spec.get_or_insert_with(Default::default);
+    spec.holder_identity = Some(FORGED_HOLDER.to_string());
+    spec.renew_time = Some(MicroTime(jiff::Timestamp::MAX));
+    spec.lease_duration_seconds = Some(i32::MAX);
+    leases
+        .replace(LEASE, &PostParams::default(), &lease)
+        .await
+        .expect("rewrite the Lease");
+
+    // The leader finds another holder and stops; a replica takes the Lease over once it has stood
+    // unchanged for the normal duration. `holder` waits for a running replica's name.
+    let now_held = holder(&client).await;
+    assert_ne!(now_held, FORGED_HOLDER);
+    let spec = leases.get(LEASE).await.unwrap().spec.unwrap();
+    assert_eq!(
+        spec.lease_duration_seconds,
+        Some(15),
+        "the new holder writes its own duration"
+    );
+    // Two ready replicas again, so a later suite finds the controller as it was. Exactly one leads.
+    wait_for("two ready replicas, one leading", || async {
+        let pods = running_controller_pods(&client).await;
+        if pods.len() != 2 {
+            return None;
+        }
+        let mut leaders = 0;
+        for pod in &pods {
+            let (code, _) = controller_get_from(&client, pod, "/readyz").await;
+            if code != 200 {
+                return None;
+            }
+            let (_, metrics) = controller_get_from(&client, pod, "/metrics").await;
+            if leader_gauge(&metrics) == Some(1.0) {
+                leaders += 1;
+            }
+        }
+        (leaders == 1).then_some(())
+    })
+    .await;
 }

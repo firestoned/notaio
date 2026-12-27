@@ -189,6 +189,15 @@ fn the_description_names_both_keys() {
     assert!(d.contains("\"dev-mldsa\""), "{d}");
 }
 
+#[test]
+fn the_development_signer_says_what_it_is() {
+    let s = BundleSigner::Development {
+        ed25519: ed(),
+        ml_dsa: Box::new(ml()),
+    };
+    assert_eq!(s.kind(), notaio::metrics::SIGNER_DEVELOPMENT);
+}
+
 /// The keys the controller checks a published envelope against are exactly its own two: what it
 /// signs verifies under them with both halves required, and nothing else is in them (ADR-0038).
 #[tokio::test]

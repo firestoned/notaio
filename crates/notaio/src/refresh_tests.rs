@@ -103,3 +103,56 @@ fn an_already_stale_bundle_is_rechecked_soon_not_in_a_hot_loop() {
     );
     assert_eq!(wait, MIN_RECHECK);
 }
+
+fn found(version: Option<u64>, digest: Option<&str>, has_bundle: bool) -> Found<'_> {
+    Found {
+        version,
+        digest,
+        has_bundle,
+    }
+}
+
+#[test]
+fn a_deleted_published_object_is_written_again() {
+    assert!(needs_republish(Some(3), Some("sha256:a"), None));
+}
+
+#[test]
+fn a_published_object_that_matches_status_is_left_alone() {
+    let f = found(Some(3), Some("sha256:a"), true);
+    assert!(!needs_republish(Some(3), Some("sha256:a"), Some(&f)));
+}
+
+#[test]
+fn a_published_object_without_its_bundle_or_with_other_annotations_is_written_again() {
+    for f in [
+        found(Some(3), Some("sha256:a"), false),
+        found(Some(2), Some("sha256:a"), true),
+        found(Some(4), Some("sha256:a"), true),
+        found(None, Some("sha256:a"), true),
+        found(Some(3), Some("sha256:b"), true),
+        found(Some(3), None, true),
+    ] {
+        assert!(
+            needs_republish(Some(3), Some("sha256:a"), Some(&f)),
+            "{f:?}"
+        );
+    }
+}
+
+#[test]
+fn nothing_recorded_as_published_is_never_republished() {
+    // A policy that never published has nothing to restore; its first publication is the normal
+    // path, not this one.
+    assert!(!needs_republish(None, None, None));
+    let f = found(Some(3), Some("sha256:a"), true);
+    assert!(!needs_republish(None, None, Some(&f)));
+}
+
+#[test]
+fn the_published_check_comes_well_before_a_refresh() {
+    // Even the shortest lifetime refreshes at half of it; the check must come sooner.
+    let shortest = SignedDuration::from_secs(crate::cli::MIN_BUNDLE_LIFETIME_SECONDS);
+    assert!(PUBLISHED_CHECK_EVERY < shortest / 2);
+    assert!(PUBLISHED_CHECK_EVERY >= MIN_RECHECK);
+}

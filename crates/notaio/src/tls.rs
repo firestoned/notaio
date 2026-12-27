@@ -3,6 +3,10 @@
 //! Post-quantum key exchange for every TLS connection the controller opens (ADR-0031): to OpenBao
 //! and to the Kubernetes API server. One crypto provider, `aws-lc-rs`, offering the hybrid group
 //! `X25519MLKEM768` first, installed as the process default so `kube` uses it too.
+//!
+//! The provider carries TLS 1.3 cipher suites only, so every client built from it speaks TLS 1.3
+//! alone, `kube`'s included, which asks for the default protocol versions: rustls offers a
+//! version only when the provider has a suite for it (ADR-0031, amended by ADR-0050).
 
 use std::sync::Arc;
 
@@ -38,12 +42,15 @@ pub fn is_post_quantum(g: NamedGroup) -> bool {
     )
 }
 
-/// The controller's crypto provider: `aws-lc-rs`, which offers `X25519MLKEM768` first. With
+/// The controller's crypto provider: `aws-lc-rs`, which offers `X25519MLKEM768` first, with its
+/// TLS 1.3 cipher suites only, so no connection built from it settles on TLS 1.2. With
 /// `require_pq`, only post-quantum groups are offered, so a server that has none fails the
 /// handshake (ADR-0031, decision 3); without it, a classical group stays as a fallback for a
-/// server that offers no post-quantum one (decision 2).
+/// server that offers no post-quantum one (decision 2), still over TLS 1.3.
 pub fn provider(require_pq: bool) -> CryptoProvider {
     let mut p = rustls::crypto::aws_lc_rs::default_provider();
+    p.cipher_suites
+        .retain(|s| s.version() == &rustls::version::TLS13);
     if require_pq {
         p.kx_groups.retain(|g| is_post_quantum(g.name()));
     }
@@ -102,6 +109,40 @@ pub async fn negotiated_group(
     conn.negotiated_key_exchange_group()
         .map(|g| g.name())
         .ok_or(TlsError::NoGroup)
+}
+
+/// Why the controller refuses the Kubernetes client configuration it was given.
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ApiServerConfigError {
+    /// `insecure-skip-tls-verify` (kube's `accept_invalid_certs`): any server could answer as the
+    /// API server, and read the controller's token.
+    #[error(
+        "the Kubernetes client configuration sets insecure-skip-tls-verify: notaio refuses to talk \
+         to an API server whose certificate it does not check; give the kubeconfig the cluster's \
+         certificate-authority instead"
+    )]
+    InsecureSkipTlsVerify,
+}
+
+/// Check the Kubernetes client configuration before a client is built from it (ADR-0050): refuse
+/// one that does not check the API server's certificate. Returns a warning for a plain `http`
+/// URL (a local `kubectl proxy`), which carries no TLS at all.
+///
+/// # Errors
+/// `ApiServerConfigError::InsecureSkipTlsVerify` when certificates are not checked.
+pub fn check_api_server(
+    accept_invalid_certs: bool,
+    scheme: Option<&str>,
+) -> Result<Option<&'static str>, ApiServerConfigError> {
+    if accept_invalid_certs {
+        return Err(ApiServerConfigError::InsecureSkipTlsVerify);
+    }
+    if scheme != Some("https") {
+        return Ok(Some(
+            "the Kubernetes API server URL is not https: the connection carries no TLS",
+        ));
+    }
+    Ok(None)
 }
 
 /// How long a startup probe may take before it is given up: it only logs.
