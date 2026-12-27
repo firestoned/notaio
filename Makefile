@@ -320,11 +320,14 @@ image-sign: ## Cosign-sign IMAGE (<repo>@sha256:<digest>) keyless, by digest
 # TAGS: whitespace-separated <repo>:<tag> references (docker/metadata-action's `tags` output). With
 # one source and no annotations, `imagetools create` copies the index as it is, so the digest is
 # unchanged; each tag is read back and the target fails if it names any other digest.
+# TAGS reaches the recipe through the environment, never pasted into it: the Build workflow passes
+# one tag per line (docker/metadata-action), and a newline inside `for ... in` is a syntax error.
+image-tag: export TAGS := $(TAGS)
 image-tag: ## Point each of TAGS at IMAGE (<repo>@sha256:<digest>), and check each now resolves to that digest
 	@case "$(IMAGE)" in *@sha256:*) ;; *) echo "set IMAGE=<repo>@sha256:<digest>"; exit 1 ;; esac
-	@test -n "$(strip $(TAGS))" || { echo "set TAGS=<repo>:<tag> ..."; exit 1; }
+	@test -n "$$TAGS" || { echo "set TAGS=<repo>:<tag> ..."; exit 1; }
 	@want="$(lastword $(subst @, ,$(IMAGE)))"; \
-	  for t in $(TAGS); do \
+	  for t in $$TAGS; do \
 	    docker buildx imagetools create --tag "$$t" "$(IMAGE)" || exit 1; \
 	    got=$$(docker buildx imagetools inspect "$$t" --format '{{json .Manifest}}' | jq -r .digest); \
 	    [ "$$got" = "$$want" ] || { echo "image-tag: $$t resolves to $$got, not $$want"; exit 1; }; \
@@ -352,6 +355,9 @@ export VERSION
 check-version: ## Fail unless VERSION is a version: 1.2.3, with an optional -prerelease and +build
 	@printf '%s' "$$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$$' \
 	  || { echo "VERSION is not a version (for example 1.2.3 or 1.2.3-rc.1)"; exit 1; }
+
+image-tag-test: ## Prove image-tag tags and checks each of TAGS, one per line or space-separated, and refuses another digest
+	@scripts/test-image-tag.sh
 
 check-version-test: ## Prove check-version refuses shell syntax and anything else that is not a version
 	@for bad in '1.2.3;id' '1.2.3|id' '1.2' 'v1.2.3' '1.2.3 x' '1.2.3&&id'; do \
@@ -512,7 +518,7 @@ set-version: check-version ## Set [workspace.package] version in VERSION_FILE to
 # Everything the Build workflow tests about the release path that needs no cluster, image or
 # registry. Run it after a change to deploy/, a CRD type or the release targets: `make test` does
 # not cover these, and a failure here stops a release build before it publishes anything.
-release-tests: release-manifest-test release-assets-check-test admission-manifest-test release-binary-assets-test check-version-test set-version-test release-version-test ## Every offline test of the release path, as the Build workflow runs them
+release-tests: release-manifest-test release-assets-check-test image-tag-test admission-manifest-test release-binary-assets-test check-version-test set-version-test release-version-test ## Every offline test of the release path, as the Build workflow runs them
 
 release-manifest-test: python-tools ## Prove release-manifest pins the image by digest, once, keeps every kind, and ships admission policies that match every CRD, split the ceilings' identity and guard notaio's ServiceAccount
 	@tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \

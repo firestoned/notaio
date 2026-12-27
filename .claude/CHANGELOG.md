@@ -2,6 +2,32 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-27 11:00] - `make image-tag` reads one tag per line (ADR-0046)
+
+**Author:** Erick Bourgeois
+
+### Fixed
+- `make image-tag` failed with `/bin/sh: Syntax error: end of file unexpected` in the publish job:
+  docker/metadata-action gives the tags one per line, and the recipe pasted `$(TAGS)` into
+  `for t in ...`, where a newline ends the command. TAGS now reaches the recipe through the
+  environment (`image-tag: export TAGS := $(TAGS)`) and the loop reads `$$TAGS`, so a newline is
+  whitespace. Since ADR-0046 no image tag had moved: images were pushed and signed by digest as
+  `sha-<commit>`, and `latest`, `main-<date>`, `v0.16.0` and `v0.16` were not set.
+
+### Added
+- `make image-tag-test` (`scripts/test-image-tag.sh`), in `release-tests` and in the Build
+  workflow: runs `make image-tag` against a stand-in `docker` with TAGS one per line and space
+  separated, and proves a tag resolving to another digest is refused. It fails on the old recipe
+  with the same syntax error as the publish job.
+
+### Impact
+- [ ] Breaking change
+- [ ] Requires cluster rollout
+- [ ] Config change only
+- [ ] Documentation only
+- v0.16.0's tag points at a commit with the old recipe, and `v*` tags cannot move: its release build
+  cannot set image tags. Cut v0.16.1 (a patch release, stamped from its tag) after this merges.
+
 ## [2026-12-27 10:00] - Release v0.16.0
 
 **Author:** Erick Bourgeois

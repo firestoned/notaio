@@ -268,6 +268,23 @@
       "related_bugs": [],
       "occurrences": 1,
       "last_seen": "2026-12-05T19:20:00.000Z"
+    },
+    {
+      "id": "bug-018",
+      "timestamp": "2026-12-27T04:10:00.000Z",
+      "error_message": "make image-tag: /bin/sh: 2: Syntax error: end of file unexpected (Sign and Tag Image, publish job)",
+      "file": "Makefile",
+      "root_cause": "docker/metadata-action gives TAGS one per line; the recipe pasted $(TAGS) into `for t in ...`, where the newline ends the shell command. The ADR-0046 workflow-gates tests checked the job graph, never the recipe with real input",
+      "fix": "image-tag: export TAGS := $(TAGS); the loop reads $$TAGS from the environment. make image-tag-test runs it against a stand-in docker with multi-line and space-separated TAGS, in release-tests and the Build workflow",
+      "tags": [
+        "ci",
+        "release",
+        "makefile",
+        "multiline"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-12-27T04:10:00.000Z"
     }
   ]
 }

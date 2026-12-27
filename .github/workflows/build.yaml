@@ -192,6 +192,9 @@ jobs:
       - name: A release version that is not a version is refused
         run: make check-version-test
 
+      - name: Image tags are moved and checked, one per line as the publish job passes them
+        run: make image-tag-test
+
       # What a consumer of the bundle crate compiles stays small (ADR-0014).
       - name: Bundle crate dependencies
         run: make bundle-deps-check
