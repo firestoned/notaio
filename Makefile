@@ -20,7 +20,7 @@ RUST_LOG         ?= info
         kind-e2e-install kind-e2e-bundle kind-e2e-rbac kind-e2e-admission kind-e2e-leader kind-e2e-compose kind-e2e-schema-v4 kind-e2e-traps kind-e2e-openbao \
         kind-cert-manager kind-openbao cluster-deploy cluster-undeploy cluster-smoke openbao-e2e \
         docs docs-serve docs-clean docs-linkcheck docs-reference docs-reference-check policy-lint openbao-dev openbao-dev-check \
-        license-check scripts-secret-argv-check bundle-deps-check conformance conformance-check cargo-auditable release-binary release-version sbom-check grype-install vexctl-install python-tools vex-evidence vex-evidence-test vex-assemble vex-review vex-review-test dependabot-classify dependabot-classify-test image-scan image-gate release-manifest release-manifest-sign release-manifest-test release-tests release-binary-assets release-binary-sign release-binary-assets-test set-version set-version-test release-version-test image-tag-test release-assets-check release-assets-check-test admission-manifest admission-manifest-test \
+        license-check scripts-secret-argv-check bundle-deps-check conformance conformance-check cargo-auditable release-binary release-version sbom-check grype-install vexctl-install python-tools vex-evidence vex-evidence-test vex-assemble vex-review vex-review-test dependabot-classify dependabot-classify-test image-scan image-gate release-manifest release-manifest-sign release-manifest-test release-tests release-binary-assets release-binary-sign release-binary-assets-test set-version set-version-test release-version-test image-tag-test image-version-check image-version-check-test release-assets-check release-assets-check-test admission-manifest admission-manifest-test \
         ci-code-changed-test workflow-gates-check workflow-gates-test toolchain-pinned-check toolchain-pinned-test sast-gate sast-gate-test image-sign image-tag fuzz-smoke
 
 help: ## Show this help
@@ -548,7 +548,7 @@ set-version: check-version ## Set [workspace.package] version in VERSION_FILE to
 # Everything the Build workflow tests about the release path that needs no cluster, image or
 # registry. Run it after a change to deploy/, a CRD type or the release targets: `make test` does
 # not cover these, and a failure here stops a release build before it publishes anything.
-release-tests: release-manifest-test release-assets-check-test admission-manifest-test release-binary-assets-test check-version-test set-version-test release-version-test image-tag-test ## Every offline test of the release path, as the Build workflow runs them
+release-tests: release-manifest-test release-assets-check-test admission-manifest-test release-binary-assets-test check-version-test set-version-test release-version-test image-tag-test image-version-check-test ## Every offline test of the release path, as the Build workflow runs them
 
 release-manifest-test: python-tools ## Prove release-manifest pins the image by digest, once, keeps every kind, and ships admission policies that match every CRD, split the ceilings' identity and guard notaio's and the appliers' ServiceAccounts
 	@tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
@@ -622,6 +622,20 @@ set-version-test: ## Prove set-version changes the workspace version, and only i
 	    && cargo metadata --locked --format-version 1 >/dev/null 2>>"$$tmp/metadata.err" ) || \
 	    { cat "$$tmp/metadata.err"; echo "the release path fails at a new version: the lock is not matched, or an internal dependency pins one"; exit 1; }; \
 	  echo "set-version-test: ok"
+
+# The labels docker/metadata-action writes win over the Dockerfile's, and its version is the first
+# tag it was given. The image is pushed under `sha-<commit>` only (ADR-0046), so without an explicit
+# label the v0.16.0 image called itself `sha-5ce80e3`. Reads the label of every platform back from
+# the registry; an attestation manifest has no image config, so it is not in the list.
+image-version-check: ## Fail unless every platform of IMAGE carries VERSION in its org.opencontainers.image.version label
+	@test -n "$(IMAGE)" && test -n "$(VERSION)" || { echo "set IMAGE=<repo>@sha256:<digest> VERSION=<version>"; exit 1; }
+	@docker buildx imagetools inspect "$(IMAGE)" --format '{{json .Image}}' \
+	  | jq -s -e --arg v "$(VERSION)" '(.[0] // {}) as $$i | ($$i | length > 0) and ([$$i[] | .config.Labels["org.opencontainers.image.version"] == $$v] | all)' >/dev/null \
+	  || { echo "image-version-check: a platform of $(IMAGE) does not say version $(VERSION)"; exit 1; }
+	@echo "image-version-check: every platform of $(IMAGE) says $(VERSION)"
+
+image-version-check-test: ## Prove image-version-check refuses a build tag, one platform that differs, and a missing label or image
+	@scripts/test_image_version_check.sh $(SELF)
 
 image-tag-test: ## Prove image-tag takes one tag per line, as the Build workflow passes them, and refuses no tags, another digest or a tag in place of a digest
 	@scripts/test_image_tag.sh $(SELF)

@@ -286,6 +286,23 @@
       "related_bugs": [],
       "occurrences": 1,
       "last_seen": "2026-12-26"
+    },
+    {
+      "id": "bug-019",
+      "timestamp": "2026-12-27T07:36:20",
+      "error_message": "image label org.opencontainers.image.version says sha-<commit> instead of the release",
+      "file": ".github/workflows/build.yaml",
+      "root_cause": "metadata-action derives the version label from its first tag and overrides the Dockerfile LABEL; since ADR-0046 the only tag at build time is sha-<commit>.",
+      "fix": "Explicit labels: input with the release tag; make image-version-check reads it back from the registry after the push.",
+      "tags": [
+        "ci",
+        "release",
+        "metadata-action",
+        "labels"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-12-27"
     }
   ]
 }
