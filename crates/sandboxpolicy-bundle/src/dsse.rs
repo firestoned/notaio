@@ -15,6 +15,7 @@ pub const PAYLOAD_TYPE_V5: &str = "application/vnd.firestoned.sandboxpolicy.bund
 pub const PAYLOAD_TYPE: &str = PAYLOAD_TYPE_V4;
 
 /// DSSE envelope, https://github.com/secure-systems-lab/dsse
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Envelope {
@@ -24,6 +25,7 @@ pub struct Envelope {
     pub signatures: Vec<Signature>,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Signature {
     pub keyid: String,
