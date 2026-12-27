@@ -128,7 +128,7 @@ pub fn evaluate_trap_catalogue(input: &TrapCatalogueEvalInput<'_>) -> TrapCatalo
         Err(e) => return out(not_canonical(status, &e.to_string()), None, findings),
     };
     let unchanged = input.prev_digest == Some(digest.as_str());
-    let Some(version) = version_for(input.prev_version, unchanged) else {
+    let Some(version) = version_for(input.prev_version, unchanged, now) else {
         status.conditions = vec![
             cond("Valid", true, "Valid", &valid_msg),
             cond("Ready", false, REASON_VERSION_EXHAUSTED, VERSION_EXHAUSTED),

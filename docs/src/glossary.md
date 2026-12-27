@@ -122,11 +122,12 @@ audiences and their endpoints, hosts, tools, write capability, lease. Computed i
 **Fail-open guard.** A second, independent check before signing, for a bundle the evaluator should
 never have produced. It never fires in a correct build; `notaio_fail_open_total` counts it.
 
-**Floor, version floor.** The highest bundle version a consumer has accepted per policy, kept
-across restarts, so an older, looser bundle is refused.
+**Floor, version floor.** The highest bundle version a consumer has accepted per policy, with the
+content digest it accepted at that version, kept across restarts, so an older, looser bundle is
+refused, and so is a different bundle at the same version.
 
 **Incarnation.** One life of a policy, identified by its `uid`. Deleting and recreating a policy
-starts a new incarnation at version 1; the floor orders incarnations by `issuedAt`.
+starts a new incarnation with a new version series; the floor orders incarnations by `issuedAt`.
 
 **KnobGrant, relaxation.** A time-boxed, approved, one-step loosening of one knob for one policy.
 [KnobGrant](concepts/grants.md).

@@ -59,6 +59,8 @@ code that implements it, and every implemented ADR ends with a full pass over th
 | [ADR-0051](0051-published-objects-are-checked-every-minute-and-the-alert-rules-ship.md) | Published objects are checked every minute, and the alert rules ship |
 | [ADR-0052](0052-openbao-custody-keeps-no-standing-root-token.md) | OpenBao custody keeps no standing root token, and says what the seal gives |
 | [ADR-0053](0053-the-audience-verifier-checks-content-as-signed.md) | The audience verifier checks content as signed, and a consumer bounds lifetime to what its controller signs |
+| [ADR-0054](0054-the-floor-records-the-content-it-accepted-at-each-version.md) | The floor records the content it accepted at each version |
+| [ADR-0055](0055-a-changed-bundles-version-is-never-below-the-clock.md) | A changed bundle's version is never below the clock |
 | [ADR-0056](0056-an-approval-reference-is-a-link-to-a-review-under-an-allowed-prefix.md) | An approval reference is a link to a review, under the prefixes the operator allows |
 | [ADR-0057](0057-the-signing-and-admission-bars-are-stated-as-the-permissions-that-reach-them.md) | The signing and admission bars are stated as the permissions that reach them |
 

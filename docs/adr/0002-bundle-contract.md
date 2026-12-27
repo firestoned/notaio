@@ -40,6 +40,12 @@ loosen a running sandbox.
    annotations never set it: the published envelope raises it only when it verifies under the
    controller's own keys, both halves, names the object, and carries the annotated version and
    digest. No version above 2^53 - 1 is signed, a kept one included.
+
+   *Amended 2026-12-26 by [ADR-0055](0055-a-changed-bundles-version-is-never-below-the-clock.md):*
+   when the digest changes, the version moves to the next one or to the current time in Unix
+   seconds, whichever is higher, and a first version is the current time. An unchanged content
+   still keeps its version. A series restored from older state then passes every floor at its
+   first change.
 4. **Validity.** `notAfter` is at most one bundle lifetime away and never later than the earliest
    active grant expiry. A relaxation therefore ends on its own.
 5. **Verification.** A consumer checks the payload type, a signature from a trusted key, the schema,

@@ -3,7 +3,8 @@
 - **Status:** Accepted
 - **Date:** 2026-12-21
 - **Deciders:** Erick Bourgeois
-- **Amended:** 2026-12-26 (decision 5: the `read` on the keys is required, by ADR-0045)
+- **Amended:** 2026-12-26 (decision 5: the `read` on the keys is required, by ADR-0045);
+  2026-12-26 (decision 4 and Consequences: a restarted series starts at the clock, by ADR-0055)
 - **Related:** Amends [ADR-0002](0002-bundle-contract.md) decisions 3 and 5 (the version rule,
   verification), [ADR-0005](0005-canonical-form-rfc-8785.md) decision 2 (the integer bound covers
   `meta.version`), [ADR-0008](0008-consumer-version-floor.md) (resetting a floor) and
@@ -61,6 +62,10 @@ The published object does carry something only notaio can make: the signed envel
    refuses the new bundle as a downgrade until the floor is reset (decision 8). This is also the
    path after a key rotation: an envelope signed by a key version the controller no longer trusts
    does not verify, so the policy falls back to status and carries on from it. It never freezes.
+
+   *Amended 2026-12-26 by [ADR-0055](0055-a-changed-bundles-version-is-never-below-the-clock.md):*
+   with no previous version the series starts at the current time in Unix seconds, not at 1, and
+   a moved version is never below it, so a restarted series passes every floor at once.
 5. **The keys come from the signer, with no new setting.** The development signer derives them from
    its two seeds. The OpenBao signer reads `transit/keys/<key>` for its Ed25519 and its ML-DSA-65
    key, which returns each version's public key and nothing private, and keeps the result for five
@@ -112,5 +117,9 @@ The published object does carry something only notaio can make: the signed envel
   A consumer that pinned a floor above `MAX_SAFE_INTEGER` before upgrading keeps refusing until the
   floor is reset.
 - Not covered: the same-content-same-version replay after a backup restore (the version moves only
-  with the digest), which is a separate question from who may set the version.
+  with the digest), which is a separate question from who may set the version. *Amended
+  2026-12-26:* [ADR-0055](0055-a-changed-bundles-version-is-never-below-the-clock.md) recovers it
+  at the first content change after the restore and records the options for an unchanged content;
+  [ADR-0054](0054-the-floor-records-the-content-it-accepted-at-each-version.md) makes a consumer
+  refuse a second content at a version it holds.
 - **CALM step deferred:** `docs/architecture.md` records the change.

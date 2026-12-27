@@ -61,6 +61,11 @@ fn run(prev: Option<(u64, &str)>) -> EvalOutput {
     run_serial(&policy(), prev, None, None)
 }
 
+/// `now()` in Unix seconds: the least version a changed content is signed at (ADR-0055).
+fn clock() -> u64 {
+    u64::try_from(now().as_second()).unwrap()
+}
+
 /// Evaluate `p` with `recorded` as the highest ceiling serial status holds and `serial` as the
 /// ceiling's annotation, if any (ADR-0043).
 fn run_serial(
@@ -131,6 +136,69 @@ fn keepable_version_is_bounded_by_max_safe() {
     assert_eq!(keepable_version(MAX_SAFE_INTEGER), Some(MAX_SAFE_INTEGER));
     assert_eq!(keepable_version(MAX_SAFE_INTEGER + 1), None);
     assert_eq!(keepable_version(u64::MAX), None);
+}
+
+// ADR-0055: a changed content's version is never below the clock.
+
+#[test]
+fn a_first_version_is_the_clock() {
+    let o = run(None);
+    assert_eq!(o.bundle.expect("a bundle").meta.version, clock());
+    assert_eq!(o.status.bundle_version, Some(clock()));
+}
+
+#[test]
+fn a_changed_content_moves_to_the_clock_or_the_next_version_whichever_is_higher() {
+    assert_eq!(next_version(Some(7), now()), Some(clock()));
+    assert_eq!(next_version(Some(clock()), now()), Some(clock() + 1));
+    assert_eq!(
+        next_version(Some(clock() + 41), now()),
+        Some(clock() + 42),
+        "a clock behind the series never moves it back"
+    );
+    assert_eq!(next_version(None, now()), Some(clock()));
+}
+
+#[test]
+fn a_clock_before_the_epoch_moves_the_series_by_one() {
+    let before: Timestamp = "1969-12-31T23:59:00Z".parse().unwrap();
+    assert_eq!(next_version(None, before), Some(1));
+    assert_eq!(next_version(Some(4), before), Some(5));
+}
+
+#[test]
+fn the_clock_never_takes_a_version_past_max_safe() {
+    assert_eq!(
+        next_version(Some(MAX_SAFE_INTEGER - 1), now()),
+        Some(MAX_SAFE_INTEGER)
+    );
+    assert_eq!(next_version(Some(MAX_SAFE_INTEGER), now()), None);
+    assert_eq!(next_version(Some(u64::MAX), now()), None);
+}
+
+#[test]
+fn a_restored_status_still_yields_a_version_above_the_last_published() {
+    // Before the restore: the content changed at `published_at` and consumers' floors hold that
+    // version. The backup is older: status holds an earlier version and digest.
+    let published_at = now() - SignedDuration::from_hours(2);
+    let last_published = version_for(Some(3), false, published_at).unwrap();
+    let restored = (3, "sha256:before-the-restore");
+
+    // After the restore the content changes again: its version passes every floor.
+    let o = run(Some(restored));
+    let v = o.bundle.expect("a bundle").meta.version;
+    assert!(
+        v > last_published,
+        "version {v} after the restore is not above {last_published}, published before it"
+    );
+}
+
+#[test]
+fn an_unchanged_content_keeps_its_version_whatever_the_clock() {
+    // The clock moves a version only with the content: a refresh re-signs at the same version.
+    let digest = run(None).status.bundle_digest.expect("a digest");
+    let o = run(Some((5, digest.as_str())));
+    assert_eq!(o.bundle.expect("a bundle").meta.version, 5);
 }
 
 // ADR-0043: a ceiling's serial never goes backwards.

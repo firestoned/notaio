@@ -208,6 +208,7 @@ pub fn error_name(e: &BundleError) -> &'static str {
         BundleError::Key(_) => "Key",
         BundleError::NonCanonical(_) => "NonCanonical",
         BundleError::StaleIncarnation { .. } => "StaleIncarnation",
+        BundleError::ConflictingContent { .. } => "ConflictingContent",
         BundleError::Floor(_) => "Floor",
         BundleError::WrongSubject { .. } => "WrongSubject",
         BundleError::LifetimeTooLong { .. } => "LifetimeTooLong",

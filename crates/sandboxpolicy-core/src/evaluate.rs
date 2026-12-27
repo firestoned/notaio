@@ -90,14 +90,23 @@ pub(crate) const VERSION_EXHAUSTED: &str =
     "the previous bundle version is at the largest a consumer can read exactly; \
      recreate the object to start a new version series";
 
-/// The version after `prev`, or `None` when it would pass [`MAX_SAFE_INTEGER`]: beyond it a JSON
-/// consumer no longer reads the number exactly, and at `u64::MAX` the next one would wrap to 0,
-/// which every consumer's floor refuses as a downgrade. The previous version is never trusted to
-/// be small, whoever supplied it.
-pub(crate) fn next_version(prev: Option<u64>) -> Option<u64> {
-    prev.unwrap_or(0)
-        .checked_add(1)
-        .filter(|v| *v <= MAX_SAFE_INTEGER)
+/// The version a changed content is signed at: the one after `prev`, or `now` in Unix seconds
+/// when that is higher (ADR-0055). `None` when it would pass [`MAX_SAFE_INTEGER`]: beyond it a
+/// JSON consumer no longer reads the number exactly, and at `u64::MAX` the next one would wrap to
+/// 0, which every consumer's floor refuses as a downgrade. The previous version is never trusted
+/// to be small, whoever supplied it.
+///
+/// The clock is a floor under the series, never the series itself: the result is always above
+/// `prev`, so the version still never goes backwards when the clock does. What the clock adds is
+/// recovery. A version series that has to start again from older state (a status restored from a
+/// backup, a status lost with no published envelope that verifies) moves, at its first content
+/// change, above every version issued before it, since each of those was at most the clock of
+/// its own time, give or take changes within the same second.
+pub(crate) fn next_version(prev: Option<u64>, now: Timestamp) -> Option<u64> {
+    let next = prev.unwrap_or(0).checked_add(1)?;
+    // A clock before 1970 adds nothing: the series moves by one as it did before.
+    let clock = u64::try_from(now.as_second()).unwrap_or(0);
+    Some(next.max(clock)).filter(|v| *v <= MAX_SAFE_INTEGER)
 }
 
 /// `prev`, when it may be signed again for unchanged content: at most [`MAX_SAFE_INTEGER`], the
@@ -108,11 +117,12 @@ pub(crate) fn keepable_version(prev: u64) -> Option<u64> {
 }
 
 /// The version to sign at: `prev` again when the content is `unchanged` and `prev` is keepable,
-/// the next one when it changed. `None` when neither may be signed: `VersionExhausted`.
-pub(crate) fn version_for(prev: Option<u64>, unchanged: bool) -> Option<u64> {
+/// the next one ([`next_version`], at least `now` in Unix seconds) when it changed. `None` when
+/// neither may be signed: `VersionExhausted`.
+pub(crate) fn version_for(prev: Option<u64>, unchanged: bool, now: Timestamp) -> Option<u64> {
     match prev {
         Some(v) if unchanged => keepable_version(v),
-        _ => next_version(prev),
+        _ => next_version(prev, now),
     }
 }
 
@@ -779,7 +789,7 @@ pub fn evaluate(input: &EvalInput<'_>) -> EvalOutput {
         Err(e) => return not_canonical(status, grants, findings, requeue, refused(&e)),
     };
     let unchanged = input.prev_digest == Some(digest.as_str());
-    let version = match version_for(input.prev_version, unchanged) {
+    let version = match version_for(input.prev_version, unchanged, now) {
         Some(v) => v,
         None => {
             // Fail closed: nothing is published, and status keeps the last version and

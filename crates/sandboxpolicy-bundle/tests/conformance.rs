@@ -56,6 +56,7 @@ fn the_suite_covers_every_refusal_a_consumer_can_see() {
         "Expired",
         "Downgrade",
         "StaleIncarnation",
+        "ConflictingContent",
     ] {
         assert!(refusals.contains(e), "no vector is refused with {e}");
     }
@@ -162,6 +163,8 @@ fn the_audience_suite_covers_every_case_a_consumer_can_see() {
     for name in [
         "accepted-first-sight",
         "accepted-same-version",
+        "accepted-same-version-floor-without-digest",
+        "refused-same-version-other-content",
         "accepted-newer-version",
         "accepted-new-incarnation",
         "refused-downgrade",

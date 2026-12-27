@@ -26,6 +26,15 @@ use sandboxpolicy_bundle::{
 
 use common::*;
 
+/// How far the controller's clock may trail the test's when a version is compared with the time:
+/// both run on one host, so a few seconds is generous.
+const CLOCK_SKEW_SECONDS: u64 = 5;
+
+/// `t` in Unix seconds, as the controller floors a moved version with it.
+fn unix_seconds(t: Timestamp) -> u64 {
+    u64::try_from(t.as_second()).expect("a clock after 1970")
+}
+
 /// The envelope currently published for `policy`, once its version annotation reaches `version`.
 async fn published_envelope(cms: &Api<ConfigMap>, policy: &str, version: u64) -> Envelope {
     let name = bundle_object_name(policy);
@@ -95,6 +104,7 @@ async fn policy_compiles_to_a_signed_verifiable_bundle_that_never_goes_back() {
         .expect("create ExposureCeiling");
     let policy: SandboxPolicy =
         serde_json::from_value(hardened_policy(&name, &ns)).expect("fixture is a SandboxPolicy");
+    let created_at = unix_seconds(Timestamp::now());
     policies
         .create(&PostParams::default(), &policy)
         .await
@@ -104,6 +114,12 @@ async fn policy_compiles_to_a_signed_verifiable_bundle_that_never_goes_back() {
     let p1 = wait_published(&policies, &name, 0).await;
     let s1 = p1.status.clone().expect("status");
     let v1 = s1.bundle_version.expect("bundle version");
+    // A version that moves is never below the controller's clock (ADR-0055), so a series that
+    // restarts from older state still passes every floor at its first change.
+    assert!(
+        v1 + CLOCK_SKEW_SECONDS >= created_at,
+        "first version {v1} is below the clock at creation, {created_at}"
+    );
     // The transition is recorded as an Event on the policy (ADR-0010).
     let ev = wait_event(&client, &ns, &name, "Published").await;
     assert_eq!(ev.type_.as_deref(), Some("Normal"));
@@ -138,6 +154,7 @@ async fn policy_compiles_to_a_signed_verifiable_bundle_that_never_goes_back() {
     );
 
     // 2. A one-step grant changes the content, so the version must move forward.
+    let granted_at = unix_seconds(Timestamp::now());
     let grant_name = unique_name("grant");
     let grant: KnobGrant = serde_json::from_value(package_install_grant(&grant_name, &ns, &name))
         .expect("fixture is a KnobGrant");
@@ -159,6 +176,10 @@ async fn policy_compiles_to_a_signed_verifiable_bundle_that_never_goes_back() {
     let p2 = wait_published(&policies, &name, v1).await;
     let s2 = p2.status.clone().expect("status");
     let v2 = s2.bundle_version.expect("bundle version");
+    assert!(
+        v2 > v1 && v2 + CLOCK_SKEW_SECONDS >= granted_at,
+        "version {v2} after the change is not above {v1} and the clock at the change, {granted_at}"
+    );
     assert!(
         s2.active_grants.contains(&grant_name),
         "policy status does not list the active grant: {:?}",
@@ -527,8 +548,8 @@ async fn a_forged_version_annotation_is_ignored_and_reported() {
     .await;
     assert!(counted >= 1.0);
 
-    // The next content change is published at the version after status's, not refused as
-    // exhausted, and the annotation follows it.
+    // The next content change is published above status's version, not refused as exhausted
+    // and not at the forged one, and the annotation follows it.
     policies
         .patch(
             &name,
@@ -541,7 +562,10 @@ async fn a_forged_version_annotation_is_ignored_and_reported() {
         .expect("tighten the policy");
     let p2 = wait_published(&policies, &name, v1).await;
     let v2 = p2.status.and_then(|s| s.bundle_version).expect("version");
-    assert_eq!(v2, v1 + 1);
+    assert!(
+        v2 > v1 && v2 < forged,
+        "version {v2} is not between status's {v1} and the forged {forged}"
+    );
     let env2 = published_envelope(&cms, &name, v2).await;
     let payload2 = verify_bundle(&env2, &trusted_keys(), &VerifyOptions::at(Timestamp::now()))
         .expect("bundle verifies");
