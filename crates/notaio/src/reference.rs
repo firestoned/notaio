@@ -645,14 +645,36 @@ fn environment() -> String {
 
 // ---- Conformance vectors --------------------------------------------------------------------
 
+/// What the conformance kit's JSON Schemas carry, and what only the vectors can (ADR-0058).
+const CONFORMANCE_SCHEMAS: &str = "\n## The schemas\n\nThe payload schemas \
+(`bundle-v4.schema.json`, `bundle-v5.schema.json`, `audience-bundle-v1.schema.json` to \
+`audience-bundle-v3.schema.json`) describe what the verifier accepts, not what its types read \
+([ADR-0058](../adr/0058-the-conformance-schemas-carry-the-verifiers-bounds.md)). Inside `content`: \
+every object is closed (`additionalProperties: false`); a member the signer always writes is \
+`required`; a member left out when it has no value never takes `null`; a member left out at its \
+default never takes the default (`minItems: 1`, `minProperties: 1`, or `not: {const: ...}`). Every \
+integer has its maximum: its width, or 2^53 - 1 for a 64-bit one, in the content and on \
+`meta.version`; JSON Schema's `integer` also admits `1.0`, which the verifier refuses. \
+`contentDigest` has its one form. The top level and `meta` stay open: a consumer ignores a \
+top-level field it does not know.\n\n`envelope.schema.json` (`ENVELOPE_SCHEMA_JSON`) covers an \
+envelope of every bundle kind: one of the four payload types, the payload in canonical padded \
+standard base64, one to four signatures. The 1 MiB bound is a sum over the payload type, the \
+payload, and every key id and signature, which a schema cannot state; its description does, and \
+`refused-oversized-envelope` checks it. A `sig` that does not decode is not refused, only \
+ignored, so it has no pattern.\n\nA payload that meets its schema is necessary for acceptance, \
+never sufficient. Only the vectors check the signatures and the hybrid requirement, the digest's \
+value, the schema against the content (v5 exactly when an egress entry carries `keyExchange`, an \
+audience's role against its schema), the window against the clock, and the floor.\n";
+
 fn conformance() -> String {
     let mut out = page(
         "Conformance Vectors",
         "Signed bundles, each with the verdict every consumer must reach: mediatore, mediatore-guest \
 and the gateway test against these files, which notaio's own verifier passes in CI. They live in \
-`crates/sandboxpolicy-bundle/conformance/` (`vectors.json`, and the payload's JSON Schemas, \
-`bundle-v4.schema.json` and `bundle-v5.schema.json`) and in \
-`sandboxpolicy_bundle::conformance`. How to use them is in \
+`crates/sandboxpolicy-bundle/conformance/` (`vectors.json`, the payload's JSON Schemas, \
+`bundle-v4.schema.json` and `bundle-v5.schema.json`, and the envelope's, `envelope.schema.json`) \
+and in `sandboxpolicy_bundle::conformance`. What the schemas carry is under \
+[The schemas](#the-schemas). How to use them is in \
 [Consume a Bundle](../guides/consume-a-bundle.md).",
     );
     let Ok(suite) = sandboxpolicy_bundle::conformance::suite() else {
@@ -757,6 +779,7 @@ is where a consumer proves each requirement, and each half missing, forged or un
             cell(&v.description)
         );
     }
+    out.push_str(CONFORMANCE_SCHEMAS);
     out
 }
 

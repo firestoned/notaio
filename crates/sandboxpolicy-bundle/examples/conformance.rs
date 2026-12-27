@@ -6,7 +6,9 @@
 //! `audience-vectors.json` and `audience-bundle-v1.schema.json`. v3 was removed in release N+2
 //! (ADR-0026 decision 9); `v3-refused` shows a v3 bundle refused. A bundle with a `hybrid-only`
 //! egress entry is v5, and a `hybrid-only` audience `audience-bundle/v3` (ADR-0034):
-//! `bundle-v5.schema.json` and `audience-bundle-v3.schema.json`.
+//! `bundle-v5.schema.json` and `audience-bundle-v3.schema.json`. Every payload schema describes
+//! what the verifier accepts, not what serde reads, and `envelope.schema.json` carries the
+//! envelope bounds (ADR-0058).
 //!
 //! ```sh
 //! make conformance          # writes crates/sandboxpolicy-bundle/conformance/
@@ -18,7 +20,7 @@
 //! signatures are deterministic (ML-DSA-65 in its deterministic variant), so the output is byte for
 //! byte reproducible. The keys are for these vectors only.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -36,8 +38,8 @@ use sandboxpolicy_bundle::{
     IncludeRef, MlDsa65Signer, PolicyRef, ProfileRef, Signature, SignatureAlgorithm,
     SignatureRequirement, Signer as _, Subjects, TrapCatalogueBundlePayload, TrapCatalogueContent,
     TrapCatalogueRef, AUDIENCE_PAYLOAD_TYPE, AUDIENCE_SCHEMA, AUDIENCE_SCHEMA_V2,
-    AUDIENCE_SCHEMA_V3, MAX_BUNDLE_LIFETIME_SECONDS, MAX_ENVELOPE_BYTES, PAYLOAD_TYPE,
-    PAYLOAD_TYPE_V5, SCHEMA, SCHEMA_V5,
+    AUDIENCE_SCHEMA_V3, MAX_BUNDLE_LIFETIME_SECONDS, MAX_ENVELOPE_BYTES, MAX_SIGNATURES,
+    PAYLOAD_TYPE, PAYLOAD_TYPE_V5, SCHEMA, SCHEMA_V5, TRAP_CATALOGUE_PAYLOAD_TYPE,
 };
 use sandboxpolicy_types::{
     Access, AudienceCredential, AudienceDefinition, AudienceGrant, AudienceRole, AudienceTraps,
@@ -198,8 +200,10 @@ const INVERTED_ISSUED_AHEAD_SECONDS: i64 = 50;
 /// Seconds by which its `notAfter` runs ahead of the clock: before `issuedAt`, yet not passed.
 const INVERTED_NOT_AFTER_AHEAD_SECONDS: i64 = 10;
 
+/// The first integer a JSON consumer cannot read exactly (ADR-0005 decision 2, ADR-0038 decision 7).
+const ABOVE_MAX_SAFE: u64 = sandboxpolicy_bundle::jcs::MAX_SAFE_INTEGER + 1;
 /// The first version a JSON consumer cannot read exactly (ADR-0038, decision 7).
-const VERSION_ABOVE_MAX_SAFE: u64 = sandboxpolicy_bundle::jcs::MAX_SAFE_INTEGER + 1;
+const VERSION_ABOVE_MAX_SAFE: u64 = ABOVE_MAX_SAFE;
 
 /// `meta` at `version`, issued an hour before the vectors' clock: the window of every vector.
 fn meta_at(version: u64) -> BundleMeta {
@@ -219,6 +223,64 @@ fn inverted_meta() -> BundleMeta {
         issued_at: now + SignedDuration::from_secs(INVERTED_ISSUED_AHEAD_SECONDS),
         not_after: now + SignedDuration::from_secs(INVERTED_NOT_AFTER_AHEAD_SECONDS),
     }
+}
+
+/// `meta` issued an hour before the vectors' clock whose lifetime is exactly the longest a consumer
+/// accepts by default: accepted, since only a longer one is refused (ADR-0002, decision 5).
+fn lifetime_at_max_meta() -> BundleMeta {
+    BundleMeta {
+        version: 3,
+        issued_at: at(11, 0),
+        not_after: at(11, 0) + SignedDuration::from_secs(MAX_BUNDLE_LIFETIME_SECONDS),
+    }
+}
+
+/// `meta` whose `notAfter` is its `issuedAt`: a window of zero, refused as inverted
+/// (ADR-0038, decision 7).
+fn zero_window_meta() -> BundleMeta {
+    BundleMeta {
+        version: 3,
+        issued_at: at(11, 0),
+        not_after: at(11, 0),
+    }
+}
+
+/// Bytes one base64 quantum encodes.
+const BASE64_QUANTUM_BYTES: usize = 3;
+/// The standard base64 alphabet, in index order.
+const BASE64_ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+/// From the end of an encoding that ends in `==`, the position of the character that carries the
+/// last byte's low two bits and four unused bits.
+const BEFORE_DOUBLE_PAD: usize = 3;
+
+/// The good bundle's payload, padded with insignificant JSON whitespace to one byte past a whole
+/// number of quanta so its encoding ends in `==`, signed: then the same envelope with that payload
+/// unpadded, and with an unused bit of its last quantum set. A lenient decoder reads both as the
+/// signed bytes; the verifier reads only canonical padded standard base64 (ADR-0058, decision 3).
+fn non_canonical_base64(p: &BundlePayload) -> Result<(Envelope, Envelope), String> {
+    let mut body = serde_json::to_vec(p).map_err(|e| e.to_string())?;
+    while body.len() % BASE64_QUANTUM_BYTES != 1 {
+        body.push(b' ');
+    }
+    let env = forge(PAYLOAD_TYPE, &body)?;
+    let mut unpadded = env.clone();
+    unpadded.payload = env.payload.trim_end_matches('=').to_string();
+    let mut trailing = env.clone();
+    let mut chars = env.payload.into_bytes();
+    let i = chars
+        .len()
+        .checked_sub(BEFORE_DOUBLE_PAD)
+        .ok_or("payload too short")?;
+    let index = BASE64_ALPHABET
+        .iter()
+        .position(|c| Some(c) == chars.get(i))
+        .ok_or("not base64")?;
+    let set = *BASE64_ALPHABET.get(index | 1).ok_or("not base64")?;
+    if let Some(c) = chars.get_mut(i) {
+        *c = set;
+    }
+    trailing.payload = String::from_utf8(chars).map_err(|e| e.to_string())?;
+    Ok((unpadded, trailing))
 }
 
 /// The ML-DSA-65 seed signed beside Ed25519 `seed`: the trusted one beside the trusted one, an
@@ -325,6 +387,20 @@ fn v4_vectors(good: &BundlePayload) -> Result<Vec<Vector>, String> {
     let mut unmodelled = v4.clone();
     unmodelled["content"]["extra"] = json!(1);
     unmodelled["contentDigest"] = json!(digest_of(&unmodelled["content"])?);
+    // ADR-0058: the canonical form, case by case, each digested as signed.
+    let null_member_digested = redigest(null_member.clone())?;
+    let mut access_absent = v4.clone();
+    if let Some(grant) = access_absent["content"]["audiences"][0].as_object_mut() {
+        grant.remove("access");
+    }
+    let access_absent = redigest(access_absent)?;
+    let mut includes_written = to_json(good)?;
+    includes_written["content"]["includes"] = json!([]);
+    let includes_written = redigest(includes_written)?;
+    // Over 2^53 - 1 the RFC 8785 form is a double; the digest cannot be computed, so the one the
+    // content had stays.
+    let mut too_large = v4.clone();
+    too_large["content"]["budgets"]["maxEgressBytes"] = json!(ABOVE_MAX_SAFE);
     #[rustfmt::skip]
     let vectors = vec![
         accepted("v4-accepted", "A bundle of a composite (subjects, an include, a tool it supplied): accepted (ADR-0026).",
@@ -339,6 +415,14 @@ fn v4_vectors(good: &BundlePayload) -> Result<Vec<Vector>, String> {
             at(12, 0), None, forge_json(PAYLOAD_TYPE, &null_member)?, "DigestMismatch"),
         refused("v4-refused-unmodelled-member", "A v4 payload with a member v4 does not have, digested with it: refused rather than read without it.",
             at(12, 0), None, forge_json(PAYLOAD_TYPE, &unmodelled)?, "Malformed"),
+        refused("v4-refused-null-member-digested", "A v4 payload with resources written null, digested with it: refused, only absent is canonical for a member left out when it has no value (ADR-0058).",
+            at(12, 0), None, forge_json(PAYLOAD_TYPE, &null_member_digested)?, "Malformed"),
+        refused("v4-refused-default-member-absent", "A v4 payload whose audience grant leaves out access, which the signer always writes, digested without it: refused, though absent reads as the same Read (ADR-0058).",
+            at(12, 0), None, forge_json(PAYLOAD_TYPE, &access_absent)?, "Malformed"),
+        refused("v4-refused-default-member-written", "A v4 payload with includes: [] written out, digested with it: refused, the signer leaves out an empty includes (ADR-0058).",
+            at(12, 0), None, forge_json(PAYLOAD_TYPE, &includes_written)?, "Malformed"),
+        refused("v4-refused-integer-above-max-safe", "A v4 payload with budgets.maxEgressBytes of 2^53, above the largest integer RFC 8785 writes exactly: refused before any digest is compared (ADR-0005 decision 2, ADR-0058).",
+            at(12, 0), None, forge_json(PAYLOAD_TYPE, &too_large)?, "NonCanonical"),
     ];
     Ok(vectors)
 }
@@ -440,11 +524,349 @@ fn without_key_exchange(root: &mut serde_json::Map<String, Value>, def: &str) {
     }
 }
 
-/// The payload type's JSON Schema with the schema string pinned to `pinned`.
+// ADR-0058: a payload schema describes what the verifier accepts, not what serde reads.
+
+type JsonMap = serde_json::Map<String, Value>;
+
+/// The one form a computed content digest takes.
+const CONTENT_DIGEST_PATTERN: &str = "^sha256:[0-9a-f]{64}$";
+
+/// Canonical padded standard base64, the only form the verifier decodes: whole quanta, then a
+/// final quantum whose unused bits are zero (`A`, `Q`, `g`, `w` before `==`; an index divisible by
+/// four before `=`).
+const CANONICAL_BASE64_PATTERN: &str =
+    "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)?$";
+
+/// The largest value of an integer of `format`: its width, or 2^53 - 1 for 64 bits, the bound of
+/// ADR-0005 decision 2 in the content and of ADR-0038 decision 7 on `meta.version`.
+fn integer_maximum(format: &str) -> Option<u64> {
+    match format {
+        "uint8" => Some(u8::MAX.into()),
+        "uint16" => Some(u16::MAX.into()),
+        "uint32" => Some(u32::MAX.into()),
+        "uint64" => Some(sandboxpolicy_bundle::jcs::MAX_SAFE_INTEGER),
+        _ => None,
+    }
+}
+
+/// Every integer inside `node` gets its maximum.
+fn bound_integers(node: &mut Value) {
+    match node {
+        Value::Object(m) => {
+            if let Some(max) = m
+                .get("format")
+                .and_then(Value::as_str)
+                .and_then(integer_maximum)
+            {
+                m.insert("maximum".into(), json!(max));
+            }
+            m.values_mut().for_each(bound_integers);
+        }
+        Value::Array(items) => items.iter_mut().for_each(bound_integers),
+        _ => {}
+    }
+}
+
+/// Every object schema inside `node` that lists its properties is closed: the verifier refuses a
+/// content member its types do not model (ADR-0026 decision 8, ADR-0053).
+fn close_objects(node: &mut Value) {
+    match node {
+        Value::Object(m) => {
+            if m.contains_key("properties") && !m.contains_key("additionalProperties") {
+                m.insert("additionalProperties".into(), Value::Bool(false));
+            }
+            m.values_mut().for_each(close_objects);
+        }
+        Value::Array(items) => items.iter_mut().for_each(close_objects),
+        _ => {}
+    }
+}
+
+/// The `$defs` names referred to anywhere inside `node`.
+fn refs_in(node: &Value, out: &mut Vec<String>) {
+    match node {
+        Value::Object(m) => {
+            for (k, v) in m {
+                match (k.as_str(), v.as_str()) {
+                    ("$ref", Some(r)) => {
+                        if let Some(name) = r.strip_prefix("#/$defs/") {
+                            out.push(name.to_string());
+                        }
+                    }
+                    _ => refs_in(v, out),
+                }
+            }
+        }
+        Value::Array(items) => items.iter().for_each(|v| refs_in(v, out)),
+        _ => {}
+    }
+}
+
+/// Every definition reachable from `start`, `start` included.
+fn reachable(defs: &JsonMap, start: &str) -> BTreeSet<String> {
+    let mut seen = BTreeSet::new();
+    let mut todo = vec![start.to_string()];
+    while let Some(name) = todo.pop() {
+        if !seen.insert(name.clone()) {
+            continue;
+        }
+        if let Some(def) = defs.get(&name) {
+            refs_in(def, &mut todo);
+        }
+    }
+    seen
+}
+
+/// `prop` without `null`: `["integer", "null"]` becomes `"integer"`, and `anyOf [X, {type: null}]`
+/// becomes X. Whether it admitted `null`, which marks an `Option`.
+fn without_null(prop: &mut JsonMap) -> bool {
+    if let Some(Value::Array(types)) = prop.get_mut("type") {
+        let before = types.len();
+        types.retain(|t| t != "null");
+        if types.len() == before {
+            return false;
+        }
+        if let [only] = types.as_slice() {
+            let only = only.clone();
+            prop.insert("type".into(), only);
+        }
+        return true;
+    }
+    let Some(Value::Array(alternatives)) = prop.get("anyOf") else {
+        return false;
+    };
+    let rest: Vec<Value> = alternatives
+        .iter()
+        .filter(|a| a.get("type") != Some(&json!("null")))
+        .cloned()
+        .collect();
+    if rest.len() == alternatives.len() {
+        return false;
+    }
+    prop.remove("anyOf");
+    match rest.as_slice() {
+        [Value::Object(only)] => {
+            for (k, v) in only {
+                prop.insert(k.clone(), v.clone());
+            }
+        }
+        _ => {
+            prop.insert("anyOf".into(), Value::Array(rest));
+        }
+    }
+    true
+}
+
+/// The members the serialiser leaves out at a default that is neither `None`, an empty array nor
+/// an empty map, with that default: the Rust `Default` of the member's type, as serialised. A
+/// member left out at a default not listed here fails `make conformance` (ADR-0058, decision 4).
+fn left_out_defaults() -> Result<Vec<(&'static str, &'static str, Value)>, String> {
+    let key_exchange = serde_json::to_value(KeyExchange::default()).map_err(|e| e.to_string())?;
+    let role = serde_json::to_value(AudienceRole::default()).map_err(|e| e.to_string())?;
+    Ok(vec![
+        ("BundleEgress", "keyExchange", key_exchange.clone()),
+        ("AudienceDefinition", "keyExchange", key_exchange),
+        ("AudienceDefinition", "role", role),
+    ])
+}
+
+/// The names a JSON array holds.
+fn names(v: Option<&Value>) -> Vec<String> {
+    v.and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Refines `root`, a schema in schemars' deserialise contract, into what the verifier accepts
+/// (ADR-0058, decision 1), in every definition reachable from `content`. `ser` is the schema of the
+/// same payload type in the serialise contract, whose `required` lists the members always written.
+/// The verifier requires the content to be the canonical bytes of what its types read, so:
+/// objects are closed; a member always written is required and loses its `default`; an `Option`
+/// left out when `None` takes no `null`; a member left out at its default refuses that default.
+///
+/// # Errors
+/// A member left out at a default [`left_out_defaults`] does not name, or a schema without `$defs`.
+fn strict_content(root: &mut JsonMap, ser: &JsonMap, content: &str) -> Result<(), String> {
+    let defaults = left_out_defaults()?;
+    let ser_defs = ser
+        .get("$defs")
+        .and_then(Value::as_object)
+        .ok_or("the serialise-contract schema has no $defs")?;
+    let defs = root
+        .get_mut("$defs")
+        .and_then(Value::as_object_mut)
+        .ok_or("the schema has no $defs")?;
+    for name in reachable(defs, content) {
+        let Some(def) = defs.get_mut(&name) else {
+            continue;
+        };
+        close_objects(def);
+        let Some(def) = def.as_object_mut() else {
+            continue;
+        };
+        let Some(members) = def.get("properties").and_then(Value::as_object) else {
+            continue;
+        };
+        let members: Vec<String> = members.keys().cloned().collect();
+        // Required on read, or always written: never fewer than serde requires.
+        let mut required = names(def.get("required"));
+        for w in names(ser_defs.get(&name).and_then(|d| d.get("required"))) {
+            if members.contains(&w) && !required.contains(&w) {
+                required.push(w);
+            }
+        }
+        if !required.is_empty() {
+            def.insert("required".into(), json!(required));
+        }
+        let Some(props) = def.get_mut("properties").and_then(Value::as_object_mut) else {
+            continue;
+        };
+        for (member, schema) in props.iter_mut() {
+            let Some(schema) = schema.as_object_mut() else {
+                continue;
+            };
+            if required.contains(member) {
+                schema.remove("default");
+                continue;
+            }
+            if without_null(schema) {
+                continue;
+            }
+            let is_array = schema.get("type") == Some(&json!("array"));
+            let is_map = schema.get("type") == Some(&json!("object"))
+                && !schema.contains_key("properties")
+                && schema
+                    .get("additionalProperties")
+                    .is_some_and(Value::is_object);
+            if is_array {
+                schema.insert("minItems".into(), json!(1));
+                continue;
+            }
+            if is_map {
+                schema.insert("minProperties".into(), json!(1));
+                continue;
+            }
+            let Some((_, _, default)) = defaults
+                .iter()
+                .find(|(d, m, _)| *d == name.as_str() && *m == member.as_str())
+            else {
+                return Err(format!(
+                    "{name}.{member} is left out at a default the conformance kit does not know"
+                ));
+            };
+            schema.insert("not".into(), json!({ "const": default }));
+        }
+    }
+    Ok(())
+}
+
+/// The bounds outside the content: every integer's maximum, and the form of `contentDigest`.
+fn bound_payload(root: &mut JsonMap) {
+    if let Some(digest) = root
+        .get_mut("properties")
+        .and_then(|p| p.get_mut("contentDigest"))
+        .and_then(Value::as_object_mut)
+    {
+        digest.insert("pattern".into(), json!(CONTENT_DIGEST_PATTERN));
+    }
+    root.values_mut().for_each(bound_integers);
+}
+
+/// The serialise-contract schema of `T`: which members are always written.
+fn serialised_schema<T: schemars::JsonSchema>() -> schemars::Schema {
+    schemars::generate::SchemaSettings::default()
+        .for_serialize()
+        .into_generator()
+        .into_root_schema_for::<T>()
+}
+
+/// `schema` refined to what the verifier accepts of a payload whose content is `content`.
+///
+/// # Errors
+/// As [`strict_content`].
+fn strict_payload(
+    schema: &mut JsonMap,
+    ser: &schemars::Schema,
+    content: &str,
+) -> Result<(), String> {
+    let ser = ser
+        .as_object()
+        .ok_or("the serialise-contract schema is not an object")?;
+    strict_content(schema, ser, content)?;
+    bound_payload(schema);
+    Ok(())
+}
+
+/// The payload type's JSON Schema with the schema string pinned to `pinned`, refined to what the
+/// verifier accepts (ADR-0058).
 fn bundle_schema(pinned: &str) -> Result<Value, String> {
     let mut schema =
         serde_json::to_value(schemars::schema_for!(BundlePayload)).map_err(|e| e.to_string())?;
     schema["properties"]["schema"]["const"] = json!(pinned);
+    let root = schema
+        .as_object_mut()
+        .ok_or("the payload schema is not an object")?;
+    strict_payload(root, &serialised_schema::<BundlePayload>(), "BundleContent")?;
+    Ok(schema)
+}
+
+/// The JSON Schema of a DSSE envelope of any bundle kind (ADR-0058, decision 3), with the bounds
+/// of ADR-0044.
+fn envelope_schema() -> Result<schemars::Schema, String> {
+    let mut schema = schemars::schema_for!(Envelope);
+    let root = schema
+        .as_object_mut()
+        .ok_or("the envelope schema is not an object")?;
+    root.insert(
+        "description".into(),
+        json!(format!(
+            "A DSSE envelope (https://github.com/secure-systems-lab/dsse) of a policy, audience or \
+trap catalogue bundle. Besides what this schema states, the verifier refuses an envelope whose \
+payload type, payload, key ids and signatures together exceed {MAX_ENVELOPE_BYTES} bytes of UTF-8, \
+before it decodes anything; a consumer that reads the raw JSON may refuse JSON above the same \
+number of bytes first. A signature entry under an unknown key id, or one that does not decode, \
+counts for nothing and is not refused. Members not defined here are ignored."
+        )),
+    );
+    let props = root
+        .get_mut("properties")
+        .and_then(Value::as_object_mut)
+        .ok_or("the envelope schema has no properties")?;
+    if let Some(t) = props.get_mut("payloadType").and_then(Value::as_object_mut) {
+        t.insert(
+            "enum".into(),
+            json!([
+                PAYLOAD_TYPE,
+                PAYLOAD_TYPE_V5,
+                AUDIENCE_PAYLOAD_TYPE,
+                TRAP_CATALOGUE_PAYLOAD_TYPE
+            ]),
+        );
+    }
+    if let Some(p) = props.get_mut("payload").and_then(Value::as_object_mut) {
+        p.insert("pattern".into(), json!(CANONICAL_BASE64_PATTERN));
+        p.insert("maxLength".into(), json!(MAX_ENVELOPE_BYTES));
+    }
+    if let Some(s) = props.get_mut("signatures").and_then(Value::as_object_mut) {
+        s.insert("minItems".into(), json!(1));
+        s.insert("maxItems".into(), json!(MAX_SIGNATURES));
+    }
+    let sig = root
+        .get_mut("$defs")
+        .and_then(|d| d.get_mut("Signature"))
+        .and_then(|s| s.get_mut("properties"))
+        .and_then(Value::as_object_mut)
+        .ok_or("the envelope schema has no Signature")?;
+    for member in ["keyid", "sig"] {
+        if let Some(m) = sig.get_mut(member).and_then(Value::as_object_mut) {
+            m.insert("maxLength".into(), json!(MAX_ENVELOPE_BYTES));
+        }
+    }
     Ok(schema)
 }
 
@@ -534,6 +956,7 @@ fn suite() -> Result<Suite, String> {
     payload_type.payload_type = "application/vnd.firestoned.sandboxpolicy.bundle.v2+json".into();
     let mut malformed = env.clone();
     malformed.payload = "not base64 at all!".into();
+    let (unpadded, trailing_bits) = non_canonical_base64(&good)?;
 
     let mut vectors = vec![
         accepted("accepted-first-sight", "No floor yet: a valid bundle is accepted and becomes the floor.",
@@ -574,6 +997,17 @@ fn suite() -> Result<Suite, String> {
             at(12, 0), None, sign(&BundlePayload::new(meta_at(VERSION_ABOVE_MAX_SAFE), content(UID)).map_err(|e| e.to_string())?, TRUSTED_SEED)?, "VersionOutOfRange"),
         refused("refused-not-after-before-issued-at", "Validly signed, issuedAt inside the skew and notAfter not yet passed, but notAfter is before issuedAt: refused (ADR-0038, decision 7).",
             at(12, 0), None, sign(&BundlePayload::new(inverted_meta(), content(UID)).map_err(|e| e.to_string())?, TRUSTED_SEED)?, "InvertedWindow"),
+        accepted("accepted-version-at-max-safe", "meta.version is 2^53 - 1, the largest integer a JSON consumer reads exactly: accepted, and it becomes the floor (ADR-0038 decision 7, ADR-0058).",
+            None, &sign(&BundlePayload::new(meta_at(sandboxpolicy_bundle::jcs::MAX_SAFE_INTEGER), content(UID)).map_err(|e| e.to_string())?, TRUSTED_SEED)?,
+            entry(UID, sandboxpolicy_bundle::jcs::MAX_SAFE_INTEGER, at(11, 0))),
+        accepted("accepted-lifetime-at-max", "notAfter is exactly one day after issuedAt, the longest lifetime a consumer accepts by default: accepted, only a longer one is refused (ADR-0002 decision 5, ADR-0058).",
+            None, &sign(&BundlePayload::new(lifetime_at_max_meta(), content(UID)).map_err(|e| e.to_string())?, TRUSTED_SEED)?, entry(UID, 3, at(11, 0))),
+        refused("refused-not-after-equals-issued-at", "Validly signed, notAfter equal to issuedAt: a window of zero is refused as inverted, before the clock is read (ADR-0038 decision 7, ADR-0058).",
+            at(12, 0), None, sign(&BundlePayload::new(zero_window_meta(), content(UID)).map_err(|e| e.to_string())?, TRUSTED_SEED)?, "InvertedWindow"),
+        refused("refused-payload-base64-unpadded", "Validly signed, the payload base64 without its padding: refused, only canonical padded standard base64 is read, though a lenient decoder yields the signed bytes (ADR-0058).",
+            at(12, 0), None, unpadded, "Malformed"),
+        refused("refused-payload-base64-trailing-bits", "Validly signed, an unused bit of the payload's last base64 quantum set: refused, only canonical padded standard base64 is read, though a lenient decoder yields the signed bytes (ADR-0058).",
+            at(12, 0), None, trailing_bits, "Malformed"),
     ];
     vectors.extend(v4_vectors(&good)?);
     vectors.extend(key_exchange_vectors()?);
@@ -803,6 +1237,13 @@ fn audience_suite() -> Result<AudienceSuite, String> {
     let mut unmodelled = good_json.clone();
     unmodelled["content"]["definition"]["upstreamOverride"] = json!("bar.foo.io:443");
     let unmodelled_digested = redigest(unmodelled.clone())?;
+    // ADR-0058: the canonical form, each digested as signed.
+    let null_member_digested = redigest(null_member.clone())?;
+    let mut headers_absent = good_json.clone();
+    if let Some(c) = headers_absent["content"]["definition"]["credential"].as_object_mut() {
+        c.remove("extraHeaders");
+    }
+    let headers_absent = redigest(headers_absent)?;
 
     let vectors = vec![
         accepted("accepted-registry-v2", "A registry audience (role: registry) under audience-bundle/v2: accepted and becomes the floor.",
@@ -841,6 +1282,10 @@ fn audience_suite() -> Result<AudienceSuite, String> {
             at(12, 0), None, sign_audience_json(&unmodelled)?, "DigestMismatch"),
         refused("refused-unmodelled-member-digested", "A definition with a member v1 does not have, digested with it: refused rather than read without it (ADR-0053).",
             at(12, 0), None, sign_audience_json(&unmodelled_digested)?, "Malformed"),
+        refused("refused-null-member-digested", "A definition with caRef written null, digested with it: refused, only absent is canonical for a member left out when it has no value (ADR-0058).",
+            at(12, 0), None, sign_audience_json(&null_member_digested)?, "Malformed"),
+        refused("refused-default-member-absent", "A credential that leaves out extraHeaders, which the signer always writes, digested without it: refused, though absent reads as the same empty list (ADR-0058).",
+            at(12, 0), None, sign_audience_json(&headers_absent)?, "Malformed"),
         refused("refused-v1-with-key-exchange", "Validly signed, a hybrid-only API definition under the v1 schema: refused, the schema and the content disagree (ADR-0034, decision 5).",
             at(12, 0), None, sign_audience(&v1_with_ke, TRUSTED_SEED)?, "Schema"),
         refused("refused-v2-with-key-exchange", "Validly signed, a hybrid-only registry definition under the v2 schema: refused, the schema and the content disagree (ADR-0034, decision 5).",
@@ -886,6 +1331,13 @@ fn audience_suite() -> Result<AudienceSuite, String> {
             at(12, 0), None, sign_audience(&AudienceBundlePayload::new(meta_at(VERSION_ABOVE_MAX_SAFE), audience_content(uid)).map_err(|e| e.to_string())?, TRUSTED_SEED)?, "VersionOutOfRange"),
         refused("refused-not-after-before-issued-at", "Validly signed, issuedAt inside the skew and notAfter not yet passed, but notAfter is before issuedAt: refused (ADR-0038, decision 7).",
             at(12, 0), None, sign_audience(&AudienceBundlePayload::new(inverted_meta(), audience_content(uid)).map_err(|e| e.to_string())?, TRUSTED_SEED)?, "InvertedWindow"),
+        accepted("accepted-version-at-max-safe", "meta.version is 2^53 - 1, the largest integer a JSON consumer reads exactly: accepted, and it becomes the floor (ADR-0038 decision 7, ADR-0058).",
+            None, &sign_audience(&AudienceBundlePayload::new(meta_at(sandboxpolicy_bundle::jcs::MAX_SAFE_INTEGER), audience_content(uid)).map_err(|e| e.to_string())?, TRUSTED_SEED)?,
+            entry(uid, sandboxpolicy_bundle::jcs::MAX_SAFE_INTEGER, at(11, 0))),
+        accepted("accepted-lifetime-at-max", "notAfter is exactly one day after issuedAt, the longest lifetime a consumer accepts by default: accepted (ADR-0002 decision 5, ADR-0058).",
+            None, &sign_audience(&AudienceBundlePayload::new(lifetime_at_max_meta(), audience_content(uid)).map_err(|e| e.to_string())?, TRUSTED_SEED)?, entry(uid, 3, at(11, 0))),
+        refused("refused-not-after-equals-issued-at", "Validly signed, notAfter equal to issuedAt: a window of zero is refused as inverted (ADR-0038 decision 7, ADR-0058).",
+            at(12, 0), None, sign_audience(&AudienceBundlePayload::new(zero_window_meta(), audience_content(uid)).map_err(|e| e.to_string())?, TRUSTED_SEED)?, "InvertedWindow"),
     ];
     Ok(AudienceSuite {
         schema: "sandbox.firestoned.io/conformance/v1".into(),
@@ -1160,6 +1612,10 @@ fn main() -> ExitCode {
         let schema = serde_json::to_string_pretty(&v5_schema()?).map_err(|e| e.to_string())?;
         std::fs::write(dir.join("bundle-v5.schema.json"), schema + "\n")
             .map_err(|e| e.to_string())?;
+        let envelope =
+            serde_json::to_string_pretty(&envelope_schema()?).map_err(|e| e.to_string())?;
+        std::fs::write(dir.join("envelope.schema.json"), envelope + "\n")
+            .map_err(|e| e.to_string())?;
         let hybrid = serde_json::to_string_pretty(&hybrid_suite()?).map_err(|e| e.to_string())?;
         std::fs::write(dir.join("hybrid-vectors.json"), hybrid + "\n")
             .map_err(|e| e.to_string())?;
@@ -1169,11 +1625,19 @@ fn main() -> ExitCode {
             .map_err(|e| e.to_string())?;
         // Edited as a `schemars::Schema`, not a `serde_json::Value`, so the files keep the key
         // order schemars writes.
-        let full = schemars::schema_for!(AudienceBundlePayload);
+        let mut full = schemars::schema_for!(AudienceBundlePayload);
         // One struct describes every schema string; v2 differs from v1 by the `schema` value and
         // by `role: registry`, so the two files carry the same shape (ADR-0022, decision 3). Both
         // carry the optional `caSha256` (ADR-0027, decision 2) and `traps` (ADR-0029, decision 2).
         // Only v3 carries `keyExchange` (ADR-0034, decision 5).
+        // ADR-0058: refined in place to what the verifier accepts.
+        let ser = serialised_schema::<AudienceBundlePayload>();
+        strict_payload(
+            full.as_object_mut()
+                .ok_or("the audience schema is not an object")?,
+            &ser,
+            "AudienceBundleContent",
+        )?;
         let mut older = full.clone();
         if let Some(root) = older.as_object_mut() {
             without_key_exchange(root, "AudienceDefinition");

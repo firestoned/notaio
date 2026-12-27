@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Envelope",
+  "description": "A DSSE envelope (https://github.com/secure-systems-lab/dsse) of a policy, audience or trap catalogue bundle. Besides what this schema states, the verifier refuses an envelope whose payload type, payload, key ids and signatures together exceed 1048576 bytes of UTF-8, before it decodes anything; a consumer that reads the raw JSON may refuse JSON above the same number of bytes first. A signature entry under an unknown key id, or one that does not decode, counts for nothing and is not refused. Members not defined here are ignored.",
+  "type": "object",
+  "properties": {
+    "payload": {
+      "description": "Standard base64 of the payload bytes.",
+      "type": "string",
+      "maxLength": 1048576,
+      "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)?$"
+    },
+    "payloadType": {
+      "type": "string",
+      "enum": [
+        "application/vnd.firestoned.sandboxpolicy.bundle.v4+json",
+        "application/vnd.firestoned.sandboxpolicy.bundle.v5+json",
+        "application/vnd.firestoned.sandboxaudience.bundle.v1+json",
+        "application/vnd.firestoned.sandboxtrapcatalogue.bundle.v1+json"
+      ]
+    },
+    "signatures": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Signature"
+      },
+      "maxItems": 4,
+      "minItems": 1
+    }
+  },
+  "required": [
+    "payloadType",
+    "payload",
+    "signatures"
+  ],
+  "$defs": {
+    "Signature": {
+      "type": "object",
+      "properties": {
+        "keyid": {
+          "type": "string",
+          "maxLength": 1048576
+        },
+        "sig": {
+          "description": "Standard base64 of the raw signature: 64 bytes for Ed25519, 3309 for ML-DSA-65. Which one\nit is comes from the trusted key `keyid` names, never from this length (ADR-0030).",
+          "type": "string",
+          "maxLength": 1048576
+        }
+      },
+      "required": [
+        "keyid",
+        "sig"
+      ]
+    }
+  }
+}

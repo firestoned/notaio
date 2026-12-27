@@ -16,7 +16,8 @@
       "$ref": "#/$defs/AudienceBundleContent"
     },
     "contentDigest": {
-      "type": "string"
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
     },
     "meta": {
       "$ref": "#/$defs/BundleMeta"
@@ -47,6 +48,7 @@
           "$ref": "#/$defs/AudienceDefinition"
         }
       },
+      "additionalProperties": false,
       "required": [
         "audience",
         "definition"
@@ -63,7 +65,6 @@
         "extraHeaders": {
           "description": "Further headers set with fixed values, at most 16 (L043).",
           "type": "array",
-          "default": [],
           "items": {
             "$ref": "#/$defs/HeaderPair"
           },
@@ -71,15 +72,11 @@
         },
         "format": {
           "description": "What it is. Defaults to `bearer`.",
-          "$ref": "#/$defs/CredentialFormat",
-          "default": "bearer"
+          "$ref": "#/$defs/CredentialFormat"
         },
         "header": {
           "description": "The header the credential is placed in, a lowercase token. Unset means `authorization`.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "placement": {
           "description": "Where it is placed. Required: a misspelling must never fall back to a default.",
@@ -87,30 +84,19 @@
         },
         "refresh": {
           "description": "Refresh settings for the `delegated` backend.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/DelegatedRefresh"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "$ref": "#/$defs/DelegatedRefresh"
         },
         "source": {
           "description": "Where it comes from, for the `secret` backend.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/CredentialSource"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "$ref": "#/$defs/CredentialSource"
         }
       },
+      "additionalProperties": false,
       "required": [
         "backend",
-        "placement"
+        "placement",
+        "format",
+        "extraHeaders"
       ]
     },
     "AudienceDefinition": {
@@ -119,14 +105,7 @@
       "properties": {
         "caRef": {
           "description": "A CA bundle for an upstream on a private PKI.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ConfigMapKeyRef"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "$ref": "#/$defs/ConfigMapKeyRef"
         },
         "credential": {
           "description": "The credential.",
@@ -144,26 +123,31 @@
           "description": "The longest token lifetime any grant may have (L028), and no more than the ceiling's (L014).",
           "type": "integer",
           "format": "uint32",
+          "maximum": 4294967295,
           "minimum": 0
         },
         "role": {
           "description": "What the audience is for: `api` (the default) or `registry` (ADR-0022). Serialised only\nwhen it is `registry`.",
-          "$ref": "#/$defs/AudienceRole"
+          "$ref": "#/$defs/AudienceRole",
+          "not": {
+            "const": "api"
+          }
         },
         "rules": {
           "description": "The widest any grant may be (L028), at most 32 rules (L043). None means every method and\npath.",
           "type": "array",
-          "default": [],
           "items": {
             "$ref": "#/$defs/EndpointRule"
           },
           "maxItems": 32
         }
       },
+      "additionalProperties": false,
       "required": [
         "credential",
         "endpoints",
-        "maxTtlSeconds"
+        "maxTtlSeconds",
+        "rules"
       ]
     },
     "AudienceRef": {
@@ -181,6 +165,7 @@
           "type": "string"
         }
       },
+      "additionalProperties": false,
       "required": [
         "namespace",
         "name",
@@ -259,6 +244,7 @@
           "description": "Monotonic. Bumps only when `contentDigest` changes.",
           "type": "integer",
           "format": "uint64",
+          "maximum": 9007199254740991,
           "minimum": 0
         }
       },
@@ -281,6 +267,7 @@
           "type": "string"
         }
       },
+      "additionalProperties": false,
       "required": [
         "name",
         "key"
@@ -342,16 +329,14 @@
         },
         "scope": {
           "description": "The scope to request.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "tokenEndpoint": {
           "description": "The token endpoint, an `https://` URL.",
           "type": "string"
         }
       },
+      "additionalProperties": false,
       "required": [
         "tokenEndpoint",
         "clientId"
@@ -371,6 +356,7 @@
           "maxLength": 1024
         }
       },
+      "additionalProperties": false,
       "required": [
         "method",
         "path"
@@ -389,6 +375,7 @@
           "type": "string"
         }
       },
+      "additionalProperties": false,
       "required": [
         "name",
         "value"
@@ -411,6 +398,7 @@
           "type": "string"
         }
       },
+      "additionalProperties": false,
       "required": [
         "mount",
         "path",
@@ -446,12 +434,10 @@
         },
         "usernameKey": {
           "description": "The key holding the username, for `format: basic`.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         }
       },
+      "additionalProperties": false,
       "required": [
         "name",
         "tokenKey"

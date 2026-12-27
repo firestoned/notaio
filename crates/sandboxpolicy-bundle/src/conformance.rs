@@ -61,6 +61,12 @@ pub const AUDIENCE_PAYLOAD_SCHEMA_V2_JSON: &str =
 pub const AUDIENCE_PAYLOAD_SCHEMA_JSON: &str =
     include_str!("../conformance/audience-bundle-v1.schema.json");
 
+/// The JSON Schema of a DSSE envelope of any bundle kind (ADR-0058): the four payload types the
+/// verifiers read, the payload in canonical padded standard base64, one to [`crate::MAX_SIGNATURES`]
+/// signatures, and the byte bound of ADR-0044 stated in its description, since JSON Schema cannot
+/// express a sum over fields.
+pub const ENVELOPE_SCHEMA_JSON: &str = include_str!("../conformance/envelope.schema.json");
+
 /// Every vector, with what a consumer needs to check it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -59,6 +59,7 @@ code that implements it, and every implemented ADR ends with a full pass over th
 | [ADR-0051](0051-published-objects-are-checked-every-minute-and-the-alert-rules-ship.md) | Published objects are checked every minute, and the alert rules ship |
 | [ADR-0052](0052-openbao-custody-keeps-no-standing-root-token.md) | OpenBao custody keeps no standing root token, and says what the seal gives |
 | [ADR-0053](0053-the-audience-verifier-checks-content-as-signed.md) | The audience verifier checks content as signed, and a consumer bounds lifetime to what its controller signs |
+| [ADR-0058](0058-the-conformance-schemas-carry-the-verifiers-bounds.md) | The conformance schemas carry the verifier's bounds |
 
 ADRs live in [`docs/adr/`](https://github.com/firestoned/notaio/tree/main/docs/adr) in the
 repository and are never renumbered.
