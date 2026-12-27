@@ -25,6 +25,8 @@ The full policy, including response times and scope, is in
 | No direct edits, only reviewed GitOps changes (T8.2, S6) | `deploy/admission/gitops-only.yaml` | `e2e_admission`: denied for cluster-admin, admitted for the GitOps identity |
 | A ceiling only from the identity that applies the ceilings, the other kinds only from the one that applies the policies (T8.2) | `deploy/admission/gitops-only.yaml`, two rules, two identity lists | `e2e_admission`: a ceiling from the policies' identity denied, from the ceilings' admitted |
 | notaio's ServiceAccount, its signing credential, runs only in notaio's Deployment (T8.2) | `deploy/admission/notaio-service-account.yaml` | `e2e_admission`: a Pod or ReplicaSet as notaio from cluster-admin denied, a running notaio Pod's image unchangeable, a deleted one replaced |
+| A token for notaio's ServiceAccount goes only to its Pods' kubelets, never as a token Secret (T8.2) | `deploy/admission/notaio-service-account.yaml` | `e2e_admission`: cluster-admin's TokenRequest and token Secret for notaio denied, a node's request bound to a running notaio Pod issued, a replaced Pod ready |
+| An applier the reconciler impersonates runs no Pod and is issued no token (T8.2) | `deploy/admission/gitops-appliers.yaml` | `e2e_admission`: a Pod, a TokenRequest and a token Secret as either test applier denied, another ServiceAccount admitted |
 | With signed delivery, a ceiling reaches the cluster only with Security's signature (T8.2) | Flux `OCIRepository` verification of two signed artifacts, outside notaio | shown on a test cluster: a ceiling signed only by CI, and an unsigned policy, refused ([the guide](../guides/deliver-signed-policies.md#check-it)) |
 | The controller reads no Secrets through the API, and writes bundles only where allowed | per-namespace Role, no Secret verbs | `e2e_rbac` |
 | Known vulnerabilities in the image are found, fixed or accounted for | Grype on every published image, failing on fixable High and Critical; VEX statements in `.vex/` only with evidence about the binary | `make vex-evidence` on every pull request, for both architectures; findings in Code Scanning |
@@ -61,9 +63,9 @@ OpenBao is sealed and where its storage lives: see the custody section of the
 OpenBao in `dev/openbao` does not keep them from a cluster administrator.
 
 Who can have a bundle signed, as opposed to taking the keys, is whoever can act as notaio's
-ServiceAccount. Creating a Pod in notaio's namespace is not enough. These are: changing Deployment
-`notaio`; creating a token for its ServiceAccount (`serviceaccounts/token`); impersonating the
-ReplicaSet or Deployment controllers; reading a running replica's token (root on its node, the
+ServiceAccount. Creating a Pod or a token in notaio's namespace is not enough. These are: changing
+Deployment `notaio`; impersonating a node that runs a replica, or the ReplicaSet or Deployment
+controllers; reading a running replica's token (root on its node, the
 kubelet API through `nodes/proxy`, or `pods/exec` into it); changing or removing the admission
 policies; or administering notaio's OpenBao role. `cluster-admin` holds all of them, and so does
 any identity bound to it, a GitOps reconciler of the platform's configuration included. Grant them
@@ -71,8 +73,8 @@ to no one else. Every signature notaio asks for is logged, so one it did not ask
 OpenBao's audit log ([Observe notaio](../guides/observability.md#the-signing-record)).
 
 In the same way, GitOps-only admission proves which identity made a change, not where the change
-came from: anyone who can act as the GitOps identity (impersonation, a token for its
-ServiceAccount, a Pod as it, root on its node) is admitted like it. Signed delivery's verification
+came from: anyone who can act as the GitOps identity (impersonation, root on its node, and a token
+for its ServiceAccount or a Pod as it unless the appliers policy lists it) is admitted like it. Signed delivery's verification
 is what ties an object to a signature, and the API server's audit log shows who acted as the
 identity ([Observe notaio](../guides/observability.md#who-wrote-a-policy-object-and-who-reached-notaios-identity)).
 

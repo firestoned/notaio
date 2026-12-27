@@ -3,6 +3,9 @@
 - **Status:** Accepted
 - **Date:** 2026-12-27
 - **Deciders:** Erick Bourgeois
+- **Amended:** 2026-12-27 by [ADR-0059](0059-a-token-for-notaio-only-to-its-pods-and-none-for-an-impersonated-applier.md)
+  (decisions 1, 2 and 4: a token request no longer reaches notaio, nor a token request or a Pod a
+  listed applier; `impersonate` on a node that runs a replica takes the token request's place)
 - **Amends:** [ADR-0004](0004-signing-key-custody.md) Consequences (the accepted risk names the
   permissions, not a role); [ADR-0015](0015-signed-policy-delivery.md) Consequences (what admission
   proves about a delivered object)
@@ -53,7 +56,9 @@ neither proves nor disproves where an object came from.
      the Deployment carries;
    - `create` on `serviceaccounts/token` for `notaio` in its namespace (the TokenRequest API),
      which no admission policy here refuses: `dev/openbao/check.sh` uses it by design
-     (ADR-0041 decision 7);
+     (ADR-0041 decision 7). *Amended 2026-12-27 (ADR-0059):* refused, except from a node for a
+     replica it runs, so this item is now `impersonate` on that node (users `system:node:*` and
+     group `system:nodes`), which is what `dev/openbao/check.sh` uses;
    - `impersonate` on the identities the pod guard admits (the ReplicaSet and Deployment
      controllers' ServiceAccounts in `kube-system`, or `system:kube-controller-manager`);
    - a running replica's projected token: root on a node that runs one, the kubelet API
@@ -77,6 +82,8 @@ neither proves nor disproves where an object came from.
    (ADR-0015) is the only check that ties an applied object to a signature, and it holds for what
    Flux applies. The guides and the mapping say so, and the signed-delivery guide lists the
    permissions to keep from everyone but the platform's administrators for each applier identity.
+   *Amended 2026-12-27 (ADR-0059):* the token and the Pod are refused for each applier
+   `deploy/admission/gitops-appliers.yaml` lists.
 3. **notaio adds no label or provenance signal.** A metric or Event over objects without Flux's
    labels would be read as provenance it is not: the labels are written by the identity admission
    admits. The evidence that does separate an applier from someone acting as it is in the API
@@ -87,7 +94,7 @@ neither proves nor disproves where an object came from.
 4. **No new enforcement here.** What remains on the two lists is RBAC, node custody and the
    delivery's configuration. A guard that refused TokenRequest for `notaio` would need another
    way for the custody check to prove notaio's OpenBao role, and a guard for the appliers'
-   ServiceAccounts depends on how each Flux installation acts as them; neither is decided here.
+   ServiceAccounts depends on how each Flux installation acts as them; neither is decided here. *Amended 2026-12-27:* ADR-0059 decides both.
 
 ## Consequences
 
@@ -100,4 +107,5 @@ neither proves nor disproves where an object came from.
 - An unlabelled policy object is not reported. An operator who wants that signal has it from the
   audit log, where it means something.
 - Revisit when a TokenRequest guard for notaio can keep the custody check working, or when Flux
-  documents a way to act as an applier ServiceAccount that a guard can bound.
+  documents a way to act as an applier ServiceAccount that a guard can bound. *Both met
+  2026-12-27 by ADR-0059.*

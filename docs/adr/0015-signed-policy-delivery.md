@@ -8,7 +8,7 @@
 - **Amended:** 2026-12-26 (decision 5: a signature says who, not how new; ceilings carry a serial
   notaio holds to, by ADR-0043)
 - **Amended:** 2026-12-27 (Consequences: admission proves the applying identity, not provenance,
-  by ADR-0057)
+  by ADR-0057; an impersonated applier gets no token and no Pod, by ADR-0059)
 - **Related:** roadmap 03; ADR-0007 (the ExposureCeiling and Security's approval); ADR-0002 (the
   bundle and its signature); ADR-0009 (how notaio's own releases are signed); threat model T8.2
 
@@ -119,7 +119,9 @@ signs what reaches the cluster.
   (`impersonate` on it, `serviceaccounts/token` for it, a Pod as it, root on its node, or a change
   to the admission policy) is admitted without a signature. Keeping those permissions for each
   applier to the platform's administrators is part of decision 3's preconditions; the API
-  server's audit log, not notaio, shows who acted as the applier.
+  server's audit log, not notaio, shows who acted as the applier. *Amended 2026-12-27 by
+  [ADR-0059](0059-a-token-for-notaio-only-to-its-pods-and-none-for-an-impersonated-applier.md):*
+  the token and the Pod are refused for each applier `deploy/admission/gitops-appliers.yaml` lists.
 - Security keeps a signing key: lost, nothing new ships until a new key is trusted; leaked, whoever
   holds it can sign ceilings. Its public key is in the policy repository and, as a Secret, in the
   cluster; a new key is a reviewed change to both.

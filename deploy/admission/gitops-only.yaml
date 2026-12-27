@@ -1,8 +1,8 @@
 # Direct edits to policy objects are refused: changes arrive only through review and GitOps
 # (threat model T8.2, scenario S6). Notaio's own writes go to the /status subresource, which
 # this policy does not match; the second policy below admits only notaio there (ADR-0021).
-# Each release attaches this file and notaio-service-account.yaml, signed, as
-# notaio-<version>-admission.yaml (ADR-0040).
+# Each release attaches this file, notaio-service-account.yaml and gitops-appliers.yaml, signed,
+# as notaio-<version>-admission.yaml (ADR-0040, ADR-0059).
 #
 # Two identities (ADR-0041). ExposureCeiling is admitted from the identity that applies the
 # ceilings alone; the other five kinds from the identity that applies the policies alone. Where
@@ -17,8 +17,9 @@
 #
 # Admission checks the requesting identity, never the artifact or signature behind a change
 # (ADR-0057): anyone who can act as a listed identity (impersonate it, create a token for its
-# ServiceAccount, run a Pod as it, root on its node) is admitted like it. Keep those permissions
-# to the platform's administrators; signed delivery's verification (ADR-0015) is the provenance.
+# ServiceAccount, run a Pod as it, root on its node) is admitted like it. gitops-appliers.yaml
+# refuses the token and the Pod for each applier it lists (ADR-0059). Keep the other permissions to
+# the platform's administrators; signed delivery's verification (ADR-0015) is the provenance.
 #
 # Keep the policy and binding names: notaio reads both policies and both bindings by those names
 # and reports each as notaio_admission_installed{policy} (ADR-0040).

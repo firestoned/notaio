@@ -3,6 +3,9 @@
 - **Status:** Accepted
 - **Date:** 2026-12-26
 - **Deciders:** Erick Bourgeois
+- **Amended:** 2026-12-27 by [ADR-0059](0059-a-token-for-notaio-only-to-its-pods-and-none-for-an-impersonated-applier.md)
+  (decisions 5 and 7 and the Consequences: a token for notaio only to its Pods, the appliers
+  guarded, the custody check takes notaio's token as the kubelet does)
 - **Amends:** [ADR-0015](0015-signed-policy-delivery.md) decisions 3 and 6 and its Consequences
   (the guarantee for ceilings is stated with its preconditions); [ADR-0040](0040-admission-policies-ship-with-every-release-and-every-publish-is-logged.md)
   decision 1 (the release asset holds two files and names two identities and a namespace)

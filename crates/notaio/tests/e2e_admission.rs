@@ -15,13 +15,19 @@
 //! `E2E_POLICIES_USER`), and a Pod or ReplicaSet as ServiceAccount notaio in the controller's
 //! namespace only from its Deployment. `kind-deploy` rolls the Deployment out under those
 //! policies, so every suite starts from a rollout they admitted.
+//!
+//! ADR-0059: a token for ServiceAccount notaio is issued only to a kubelet, bound to a Pod of its
+//! Deployment, and no token Secret is made for it; an applier the reconciler impersonates
+//! (`kind-deploy` renders `E2E_POLICIES_APPLIER` and `E2E_CEILINGS_APPLIER`) runs no Pod, is
+//! issued no token and gets no token Secret.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod common;
 
 use k8s_openapi::api::apps::v1::ReplicaSet;
-use k8s_openapi::api::core::v1::Pod;
+use k8s_openapi::api::authentication::v1::TokenRequest;
+use k8s_openapi::api::core::v1::{Namespace, Pod, Secret, ServiceAccount};
 use k8s_openapi::api::rbac::v1::{ClusterRole, ClusterRoleBinding};
 use kube::api::{DeleteParams, Patch, PatchParams, PostParams};
 use kube::{Api, Client, Config};
@@ -72,6 +78,31 @@ const REPLICASET_DENIAL: &str =
 /// The ServiceAccount the service account policies guard.
 const NOTAIO_SA: &str = "notaio";
 
+/// Text of the token policy's denial messages (`deploy/admission/notaio-service-account.yaml`,
+/// ADR-0059).
+const TOKEN_DENIAL: &str = "a token for ServiceAccount notaio is issued only to the kubelet";
+const TOKEN_SECRET_DENIAL: &str = "a Secret holding a token for ServiceAccount notaio is refused";
+
+/// Text of the appliers policy's denial message (`deploy/admission/gitops-appliers.yaml`).
+const APPLIER_DENIAL: &str = "a GitOps applier's ServiceAccount is acted as only by its reconciler";
+
+/// Where `kind-deploy` names two applier ServiceAccounts (`E2E_APPLIERS_NAMESPACE`,
+/// `E2E_POLICIES_APPLIER` and `E2E_CEILINGS_APPLIER` in the Makefile).
+const APPLIERS_NAMESPACE: &str = "notaio-e2e-appliers";
+const APPLIERS: [&str; 2] = ["policies", "ceilings"];
+
+/// The audience of notaio's OpenBao token (`deploy/controller/`, ADR-0004). The node's request
+/// asks for it, as the kubelet does for the Pod's projected volume.
+const OPENBAO_AUDIENCE: &str = "openbao";
+
+/// The shortest lifetime the API server issues.
+const TOKEN_SECONDS: i64 = 600;
+
+/// The annotation that makes a Secret of type `kubernetes.io/service-account-token` one for a
+/// ServiceAccount, and that type.
+const TOKEN_SECRET_TYPE: &str = "kubernetes.io/service-account-token";
+const TOKEN_SECRET_ANNOTATION: &str = "kubernetes.io/service-account.name";
+
 async fn as_gitops() -> Client {
     let mut config = Config::infer().await.expect("kubeconfig");
     config.auth_info.impersonate = Some(GITOPS_USER.to_string());
@@ -93,6 +124,49 @@ async fn as_direct_admin() -> Client {
     config.auth_info.impersonate = Some(DIRECT_USER.to_string());
     config.auth_info.impersonate_groups = Some(vec![CLUSTER_ADMINS.to_string()]);
     Client::try_from(config).expect("impersonating client")
+}
+
+/// A node, as the kubelet authenticates: `system:node:<name>` in group `system:nodes`.
+async fn as_node(node: &str) -> Client {
+    let mut config = Config::infer().await.expect("kubeconfig");
+    config.auth_info.impersonate = Some(format!("system:node:{node}"));
+    config.auth_info.impersonate_groups = Some(vec![
+        "system:nodes".to_string(),
+        "system:authenticated".to_string(),
+    ]);
+    Client::try_from(config).expect("impersonating client")
+}
+
+/// A TokenRequest, bound to `pod` (name, uid) when given, as the kubelet sends for a projected
+/// volume.
+fn token_request(audience: &str, pod: Option<(&str, &str)>) -> TokenRequest {
+    let mut spec = json!({ "audiences": [audience], "expirationSeconds": TOKEN_SECONDS });
+    if let Some((name, uid)) = pod {
+        spec["boundObjectRef"] =
+            json!({ "apiVersion": "v1", "kind": "Pod", "name": name, "uid": uid });
+    }
+    serde_json::from_value(json!({
+        "apiVersion": "authentication.k8s.io/v1",
+        "kind": "TokenRequest",
+        "spec": spec
+    }))
+    .expect("fixture is a TokenRequest")
+}
+
+/// A Secret the controller manager would fill with a token for `service_account` that never
+/// expires.
+fn token_secret(name: &str, ns: &str, service_account: &str) -> Secret {
+    serde_json::from_value(json!({
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "metadata": {
+            "name": name,
+            "namespace": ns,
+            "annotations": { TOKEN_SECRET_ANNOTATION: service_account }
+        },
+        "type": TOKEN_SECRET_TYPE
+    }))
+    .expect("fixture is a Secret")
 }
 
 /// A trap catalogue in `ns`. In the policy namespace, never the controller's, so notaio does not
@@ -615,12 +689,244 @@ async fn a_running_notaio_pod_keeps_its_spec_and_is_replaced_by_its_deployment()
         .await
         .expect("delete a controller pod");
     let want = running.len();
-    wait_for("the Deployment to replace the deleted notaio pod", || {
+    let now = wait_for("the Deployment to replace the deleted notaio pod", || {
         let target = target.clone();
         async move {
             let now = running_controller_pods(&client().await).await;
-            (now.len() == want && !now.contains(&target)).then_some(())
+            (now.len() == want && !now.contains(&target)).then_some(now)
         }
     })
     .await;
+
+    // The replacement started, so its kubelet was issued its projected tokens under the token
+    // policy (ADR-0059), and it is ready: it reached the API server and OpenBao with them.
+    let client = client().await;
+    for pod in now {
+        wait_for(
+            &format!("{pod} to be ready with its projected tokens"),
+            || {
+                let client = client.clone();
+                let pod = pod.clone();
+                async move {
+                    (controller_get_from(&client, &pod, "/readyz").await.0 == 200).then_some(())
+                }
+            },
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs a kind cluster: make kind-e2e-admission"]
+async fn a_token_for_notaio_is_issued_only_to_the_kubelet_for_its_pods() {
+    let admin = as_direct_admin().await;
+    let ns = controller_namespace();
+    let accounts: Api<ServiceAccount> = Api::namespaced(admin.clone(), &ns);
+
+    // cluster-admin's own TokenRequest for notaio, of OpenBao's audience: it would log in as the
+    // controller and have any bundle signed.
+    wait_for("the token policy to deny a TokenRequest for notaio", || {
+        let accounts = accounts.clone();
+        async move {
+            match accounts
+                .create_token_request(
+                    NOTAIO_SA,
+                    &PostParams::default(),
+                    &token_request(OPENBAO_AUDIENCE, None),
+                )
+                .await
+            {
+                Err(e) if e.to_string().contains(TOKEN_DENIAL) => Some(()),
+                _ => None,
+            }
+        }
+    })
+    .await;
+
+    // Naming a notaio Pod as the bound object is not enough: the requester must be its kubelet.
+    let running = running_controller_pods(&client().await).await;
+    let Some(target) = running.first().cloned() else {
+        panic!("no running controller pod in {ns}: kind-deploy did not roll notaio out");
+    };
+    let pod = Api::<Pod>::namespaced(admin.clone(), &ns)
+        .get(&target)
+        .await
+        .expect("the running notaio pod");
+    let uid = pod.metadata.uid.clone().expect("a pod has a uid");
+    let node = pod
+        .spec
+        .as_ref()
+        .and_then(|s| s.node_name.clone())
+        .expect("a running pod has a node");
+    let err = accounts
+        .create_token_request(
+            NOTAIO_SA,
+            &PostParams::default(),
+            &token_request(OPENBAO_AUDIENCE, Some((&target, &uid))),
+        )
+        .await
+        .expect_err("cluster-admin got a token for notaio bound to its pod");
+    assert!(
+        err.to_string().contains(TOKEN_DENIAL),
+        "unexpected denial: {err}"
+    );
+
+    // The kubelet's own request, bound to the Pod on its node, is the one the policy admits: it is
+    // how every notaio Pod gets its projected tokens.
+    let as_kubelet: Api<ServiceAccount> = Api::namespaced(as_node(&node).await, &ns);
+    let issued = as_kubelet
+        .create_token_request(
+            NOTAIO_SA,
+            &PostParams::default(),
+            &token_request(OPENBAO_AUDIENCE, Some((&target, &uid))),
+        )
+        .await
+        .expect("the node of a running notaio pod is issued its token");
+    assert!(
+        issued
+            .status
+            .and_then(|s| s.token)
+            .is_some_and(|t| !t.is_empty()),
+        "the node's TokenRequest returned no token"
+    );
+
+    // The policy is about notaio only: a token for another ServiceAccount in the namespace is
+    // issued to cluster-admin.
+    accounts
+        .create_token_request(
+            "default",
+            &PostParams::default(),
+            &token_request(OPENBAO_AUDIENCE, None),
+        )
+        .await
+        .expect("a token for another ServiceAccount is issued");
+
+    // A legacy token Secret for notaio would be filled with a token that never expires.
+    let secrets: Api<Secret> = Api::namespaced(admin, &ns);
+    let err = secrets
+        .create(
+            &dry_run(),
+            &token_secret(&unique_name("notaio-token"), &ns, NOTAIO_SA),
+        )
+        .await
+        .expect_err("cluster-admin created a token Secret for notaio");
+    assert!(
+        err.to_string().contains(TOKEN_SECRET_DENIAL),
+        "unexpected denial: {err}"
+    );
+    secrets
+        .create(
+            &dry_run(),
+            &token_secret(&unique_name("default-token"), &ns, "default"),
+        )
+        .await
+        .expect("a token Secret for another ServiceAccount is admitted");
+}
+
+/// The namespace and the two applier ServiceAccounts `kind-deploy` named, created when absent.
+async fn applier_accounts(admin: &Client) {
+    let namespaces: Api<Namespace> = Api::all(admin.clone());
+    if namespaces
+        .get_opt(APPLIERS_NAMESPACE)
+        .await
+        .expect("get namespace")
+        .is_none()
+    {
+        let ns: Namespace =
+            serde_json::from_value(json!({ "metadata": { "name": APPLIERS_NAMESPACE } })).unwrap();
+        namespaces
+            .create(&PostParams::default(), &ns)
+            .await
+            .expect("create the appliers' namespace");
+    }
+    let accounts: Api<ServiceAccount> = Api::namespaced(admin.clone(), APPLIERS_NAMESPACE);
+    for name in APPLIERS {
+        if accounts
+            .get_opt(name)
+            .await
+            .expect("get ServiceAccount")
+            .is_some()
+        {
+            continue;
+        }
+        let sa: ServiceAccount =
+            serde_json::from_value(json!({ "metadata": { "name": name } })).unwrap();
+        accounts
+            .create(&PostParams::default(), &sa)
+            .await
+            .expect("create an applier ServiceAccount");
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs a kind cluster: make kind-e2e-admission"]
+async fn a_pod_or_a_token_as_an_impersonated_applier_is_denied() {
+    let admin = as_direct_admin().await;
+    applier_accounts(&admin).await;
+    let ns = APPLIERS_NAMESPACE;
+    let pods: Api<Pod> = Api::namespaced(admin.clone(), ns);
+    let accounts: Api<ServiceAccount> = Api::namespaced(admin.clone(), ns);
+    let secrets: Api<Secret> = Api::namespaced(admin, ns);
+
+    for applier in APPLIERS {
+        // A Pod as the applier: its token would be the applier, which for the ceilings' one writes
+        // ExposureCeilings.
+        let pod = restricted_pod(&unique_name(applier), ns, applier, None);
+        wait_for(
+            &format!("the appliers policy to deny a Pod as {applier}"),
+            || {
+                let pods = pods.clone();
+                let pod = pod.clone();
+                async move {
+                    match pods.create(&dry_run(), &pod).await {
+                        Err(e) if e.to_string().contains(APPLIER_DENIAL) => Some(()),
+                        _ => None,
+                    }
+                }
+            },
+        )
+        .await;
+
+        // A token for it, whatever the audience: the API server's own here.
+        let err = accounts
+            .create_token_request(
+                applier,
+                &PostParams::default(),
+                &token_request("https://kubernetes.default.svc", None),
+            )
+            .await
+            .expect_err("cluster-admin got a token for an applier");
+        assert!(
+            err.to_string().contains(APPLIER_DENIAL),
+            "unexpected denial: {err}"
+        );
+
+        let err = secrets
+            .create(
+                &dry_run(),
+                &token_secret(&unique_name(applier), ns, applier),
+            )
+            .await
+            .expect_err("cluster-admin created a token Secret for an applier");
+        assert!(
+            err.to_string().contains(APPLIER_DENIAL),
+            "unexpected denial: {err}"
+        );
+    }
+
+    // Another ServiceAccount in the same namespace is not an applier: its Pod and token pass.
+    pods.create(
+        &dry_run(),
+        &restricted_pod(&unique_name("as-default"), ns, "default", None),
+    )
+    .await
+    .expect("a Pod as another ServiceAccount is admitted");
+    accounts
+        .create_token_request(
+            "default",
+            &PostParams::default(),
+            &token_request(OPENBAO_AUDIENCE, None),
+        )
+        .await
+        .expect("a token for another ServiceAccount is issued");
 }

@@ -18,16 +18,18 @@ things are true, and this guide sets up each of them:
    that holds anything else (steps 1 and 4);
 3. the `ceilings` source and its verification cannot be changed from the path policy authors push
    to (steps 3 and 5);
-4. notaio's ServiceAccount runs only in notaio's Deployment (the release's admission manifest).
+4. notaio's ServiceAccount runs only in notaio's Deployment, and its tokens go only to its Pods
+   (the release's admission manifest).
 
 Miss one and whoever can push is bounded by `notaio lint` and the ceilings as applied, not by
 Security's signature.
 
 The signatures bind what Flux applies. Admission sees only the identity that applied an object,
 never its artifact or signature, so anyone who can act as one of the two applier ServiceAccounts
-is admitted without a signature: `impersonate` on it, `create` on `serviceaccounts/token` for it,
-a Pod that runs as it in `flux-system`, root on a node where Flux runs, or a change to the
-admission policy. Keep each of those to the platform's administrators. kustomize-controller
+is admitted without a signature: `impersonate` on it, root on a node where Flux runs, or a change
+to the admission policy. Keep each of those to the platform's administrators. A token for either
+applier and a Pod that runs as one are refused once step 4 names them; until then they are two more
+ways in. kustomize-controller
 itself needs `impersonate` on both, which is why its own Deployment belongs to the same reviewed
 path as the ceilings (step 4). The API server's audit log shows who acted as an applier
 ([Observe notaio](observability.md#who-wrote-a-policy-object-and-who-reached-notaios-identity)). notaio's own bundle signature is unchanged: this secures what
@@ -293,6 +295,21 @@ make admission-manifest \
   ADMISSION_GITOPS_USERS="system:serviceaccount:flux-system:flux-policies" \
   ADMISSION_CEILINGS_USERS="system:serviceaccount:flux-system:flux-ceilings" \
   > admission.yaml
+```
+
+The same render fills `sandbox-gitops-appliers-only-impersonated` with both ServiceAccounts: no
+Pod may run as `flux-policies` or `flux-ceilings`, and no one, cluster-admin included, is issued a
+token or a token Secret for either. Flux needs none of that: it acts as them by impersonation
+only. Name another ServiceAccount for anything that uses Flux's workload identity (SOPS
+decryption, a kubeconfig provider, a source's cloud provider), never an applier.
+
+Impersonation itself is RBAC's, and admission cannot tell anyone else's from Flux's. Only
+kustomize-controller may hold `impersonate` on these two ServiceAccounts. The `edit` and `admin`
+ClusterRoles include `impersonate` on ServiceAccounts in the namespace they are bound in, so bind
+neither to anyone in `flux-system`. Check who can:
+
+```sh
+kubectl auth can-i impersonate serviceaccount/flux-ceilings -n flux-system --as <user>
 ```
 
 Only the ceilings' Kustomization may name `flux-ceilings`: a Kustomization from any other source

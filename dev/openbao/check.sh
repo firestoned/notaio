@@ -8,9 +8,13 @@
 #     PostgreSQL
 #   - transit key notaio is ed25519 and not exportable; notaio-mldsa is mldsa-65 and not
 #     exportable (ADR-0030)
-#   - notaio-system/notaio logs in (a token of audience openbao) and can sign. The token comes
-#     from the TokenRequest API and the probe pod runs as another ServiceAccount: the admission
-#     policies refuse any Pod as notaio outside its Deployment (ADR-0041)
+#   - notaio-system/notaio logs in (a token of audience openbao) and can sign. The probe pod runs
+#     as another ServiceAccount, since the admission policies refuse any Pod as notaio outside its
+#     Deployment (ADR-0041), and gets notaio's token the way the kubelet does: requested as the
+#     node of a running notaio Pod, bound to that Pod, the one TokenRequest for notaio the
+#     admission policies admit (ADR-0059). With no notaio Pod running, it asks the TokenRequest
+#     API as the caller, which works only where those policies are not installed
+#   - where they are installed, the caller's own TokenRequest for notaio is refused
 #   - ...and cannot export, rotate or configure either key, use another key, encrypt, or list
 #     policies
 #   - no root token is kept (ADR-0052): init.json holds none, no token carries the root policy,
@@ -158,10 +162,32 @@ for ns in notaio-system "$OTHER_NS"; do
   kubectl -n "$ns" create configmap openbao-check --from-file="$WORK" --from-literal=ca.crt="$CA" >/dev/null
 done
 
-# notaio's token, of audience openbao, as the projected volume of its Deployment would hold it.
-# Short-lived, and deleted with the rest.
-kubectl -n notaio-system create secret generic openbao-check-token \
-  --from-literal=token="$(kubectl -n notaio-system create token notaio --audience openbao --duration 10m)" >/dev/null
+# notaio's token, of audience openbao, as the projected volume of its Deployment holds it. A token
+# for notaio is issued only to the kubelet, bound to a Pod of notaio's Deployment (ADR-0059). The
+# image is distroless, so the projected file cannot be read with kubectl exec, and an ephemeral
+# container is refused (ADR-0041). So ask as the kubelet does: impersonating the node of a running
+# notaio Pod, bound to that Pod. The Node authorizer and NodeRestriction admit only that, and the
+# token stops working when the Pod goes. Impersonating a node is a cluster-admin-level permission.
+# Short-lived, piped (never an argument), and deleted with the rest.
+TOKEN_POLICY=notaio-tokens-only-for-its-pods
+GUARDED=$(kubectl get validatingadmissionpolicy "$TOKEN_POLICY" -o name 2>/dev/null || true)
+read -r POD POD_UID NODE <<<"$(kubectl -n notaio-system get pods -l app.kubernetes.io/name=notaio \
+  --field-selector=status.phase=Running \
+  -o jsonpath='{.items[0].metadata.name} {.items[0].metadata.uid} {.items[0].spec.nodeName}' 2>/dev/null || true)"
+if [ -n "${NODE:-}" ]; then
+  echo "notaio's token: requested as node $NODE, bound to Pod $POD"
+  kubectl -n notaio-system create token notaio --audience openbao --duration 10m \
+    --bound-object-kind Pod --bound-object-name "$POD" --bound-object-uid "$POD_UID" \
+    --as "system:node:$NODE" --as-group system:nodes --as-group system:authenticated |
+    kubectl -n notaio-system create secret generic openbao-check-token --from-file=token=/dev/stdin >/dev/null
+elif [ -z "$GUARDED" ]; then
+  echo "notaio's token: no notaio Pod runs; requested through the TokenRequest API"
+  kubectl -n notaio-system create token notaio --audience openbao --duration 10m |
+    kubectl -n notaio-system create secret generic openbao-check-token --from-file=token=/dev/stdin >/dev/null
+else
+  echo "check: no running notaio Pod in notaio-system, and $TOKEN_POLICY admits a token for notaio only to its Pods; deploy notaio first" >&2
+  exit 1
+fi
 
 probe() { # name namespace serviceaccount script [secret holding the token]
   local token="projected: { sources: [ { serviceAccountToken: { audience: openbao, expirationSeconds: 600, path: token } } ] }"
@@ -228,6 +254,10 @@ expect "transit key notaio-mldsa exportable" false "$(field exportable-mldsa "$o
 for op in export rotate config read-other-key other-key encrypt list-policies export-mldsa rotate-mldsa config-mldsa; do
   expect "$op" denied "$(field "$op" "$out")"
 done
+if [ -n "$GUARDED" ]; then
+  expect "a TokenRequest for notaio by this caller" denied \
+    "$(kubectl -n notaio-system create token notaio --audience openbao --duration 10m >/dev/null 2>&1 && echo allowed || echo denied)"
+fi
 echo "other identities"
 expect "log in as another ServiceAccount" denied "$(field login "$(result openbao-check-wrong-sa notaio-system)")"
 expect "reach OpenBao from another namespace" blocked "$(field reach "$(result openbao-check-other "$OTHER_NS")")"

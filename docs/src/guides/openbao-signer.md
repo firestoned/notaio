@@ -151,13 +151,15 @@ key ids `notaio:v1` and `notaio-mldsa:v1`.
 
 notaio's role may ask for a signature over any payload, so whoever can act as notaio's
 ServiceAccount can have any bundle signed while that access lasts. With the release's admission
-manifest installed, creating a Pod, a ReplicaSet or a debug container in notaio's namespace is not
-enough. What remains, and what to grant to no one but the platform's administrators:
+manifest installed, creating a Pod, a ReplicaSet, a debug container, a token or a token Secret in
+notaio's namespace is not enough. What remains, and what to grant to no one but the platform's
+administrators:
 
 - changing Deployment `notaio` (`update` or `patch` on `deployments` in its namespace, or
   whatever applies the controller's manifests);
-- `create` on `serviceaccounts/token` for `notaio`, the TokenRequest API (`dev/openbao/check.sh`
-  uses it for its probe);
+- `impersonate` on a node that runs a replica (users `system:node:*` and group `system:nodes`):
+  only a node is issued a token for notaio (`dev/openbao/check.sh` takes its probe's token this
+  way, so it needs a deployed notaio and that permission);
 - `impersonate` on the ReplicaSet or Deployment controllers' identities;
 - reading a running replica's token: root on its node, the kubelet API (`nodes/proxy`), or
   `pods/exec` into it;
