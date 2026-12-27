@@ -55,17 +55,24 @@ Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 - `docs/adr/0042-read-access-is-bounded-to-get-and-head.md`, with its site stub, index row and nav
   entry. Amends ADR-0007 (decision 2). CALM step deferred; `docs/architecture.md` records the change.
 - Lint rule L044 (`lint_read_access` in `crates/sandboxpolicy-core/src/lint.rs`, checked in
-  `evaluate`): a grant with `access: Read` carries only `GET` and `HEAD` rules, in any case; with no
-  rules it passes only when its audience definition lists rules and all are `GET` or `HEAD`, and
-  without definitions no rules (every method) is refused. OPTIONS and TRACE are left out: neither
-  reads a resource, and TRACE echoes the injected credential back.
-- `ExposedAudience.methods` in `status.maxExposure` (`exposed_methods`): the methods the sandbox may
-  call, from the grant's rules or its definition's, `*` for every method. CRD regenerated.
-- `lint_exposure`: an audience the ceiling approves as `Read` may expose `GET` and `HEAD` only
-  (L014 on `audiences[<name>].methods`).
+  `evaluate`): a grant with `access: Read` carries only rules that read (`is_read_rule`): `GET` and
+  `HEAD` in any case, and git's fetch, `POST` on a path whose last segment is exactly
+  `git-upload-pack` (a push, `git-receive-pack`, and any glob in that segment stay writes). With no
+  rules it passes only when its audience definition lists rules and all read, and without
+  definitions no rules (every method) is refused. OPTIONS and TRACE are left out: neither reads a
+  resource, and TRACE echoes the injected credential back.
+- `ExposedAudience.methods` and `readOnly` in `status.maxExposure` (`exposed_methods`,
+  `exposed_read_only`): the methods the sandbox may call, from the grant's rules or its
+  definition's, `*` for every method, and whether every one of those rules reads. CRD regenerated.
+- `lint_exposure`: an audience the ceiling approves as `Read` may expose `GET` and `HEAD`, and
+  `POST` only when `readOnly` (a git fetch) (L014 on `audiences[<name>].methods`).
 - Tests: `lint_tests::read_access_with_a_write_method_is_refused`,
-  `read_access_with_empty_rules_over_a_writable_definition_is_refused` and the passing cases;
-  `tests/evaluate.rs::a_read_ceiling_never_signs_a_write_rule`, `a_read_ceiling_signs_get_and_head_and_reports_the_methods`;
+  `read_access_with_empty_rules_over_a_writable_definition_is_refused` and the passing cases,
+  `read_access_allows_a_git_fetch`, `read_access_refuses_what_only_looks_like_a_git_fetch`,
+  `exposed_read_only_is_true_only_when_every_rule_reads`,
+  `a_read_ceiling_allows_a_git_fetch_and_nothing_else_as_post`;
+  `tests/evaluate.rs::a_read_ceiling_never_signs_a_write_rule`, `a_read_ceiling_signs_get_and_head_and_reports_the_methods`,
+  `a_read_ceiling_signs_a_git_fetch_and_never_a_push`;
   `tests/lint.rs::l044_a_read_grant_with_a_write_rule_fails_at_pull_request_time`.
 
 ### Changed
@@ -79,10 +86,10 @@ Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 - `access` was a label: no check read the rules, and the consumer enforces rules, not `access`.
 
 ### Impact
-- [x] Breaking change: a `Read` grant with a method other than `GET` or `HEAD`, or with no rules
-  that resolve to reads, publishes nothing new (`Valid=False`, L044). Run `notaio lint` from this
+- [x] Breaking change: a `Read` grant with a rule that does not read (anything but `GET`, `HEAD`
+  or a git fetch), or with no rules that resolve to reads, publishes nothing new (`Valid=False`, L044). Run `notaio lint` from this
   release over the policy repository before upgrading the controller.
-- [x] Requires cluster rollout: the CRD's `maxExposure` gains a field.
+- [x] Requires cluster rollout: the CRD's `maxExposure` gains two fields.
 - [ ] Config change only
 - [ ] Documentation only
 

@@ -217,7 +217,7 @@ policy: the audiences it may expose (each with the most access and the longest t
 hosts, its tools and its longest lease, plus an approval from the `Security` role
 ([ADR-0007](adr/0007-exposure-ceiling.md)). A policy without one, or whose exposure it does not
 cover, publishes nothing new. Widening a policy therefore takes two approvals: the policy change
-and the ceiling change. An audience approved as `Read` may expose `GET` and `HEAD` only
+and the ceiling change. An audience approved as `Read` may expose `GET` and `HEAD`, and `POST` only for a git fetch
 ([ADR-0042](adr/0042-read-access-is-bounded-to-get-and-head.md)). A ceiling may carry a serial in
 the annotation `sandbox.firestoned.io/ceiling-serial`; the controller records the highest it has
 accepted in the policy's `status.ceilingSerial` and refuses a ceiling below it, so an older signed
@@ -260,8 +260,8 @@ built-in `view` role cannot read it; the broker reads that one Secret. Off until
    against K5.3 but a registry (`role: registry`, served to the image puller alone) whose credential,
    if any, is placed at the gateway, so none is in the pool VM; read from the audience definitions
    when they are on ([ADR-0028](adr/0028-a-pull-only-registry-is-outside-the-audience-set.md)).
-   A `Read` grant carries `GET` and `HEAD` rules only, and with no rules passes only when its
-   definition's rules are all reads (L044,
+   A `Read` grant carries only rules that read, `GET` and `HEAD` and a git fetch (`POST` to a path whose last segment is `git-upload-pack`),
+   and with no rules passes only when its definition's rules all read (L044,
    [ADR-0042](adr/0042-read-access-is-bounded-to-get-and-head.md)).
 4. The content is compiled with every list sorted, digested, and versioned: the version moves only
    when the digest moves.

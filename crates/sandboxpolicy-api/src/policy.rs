@@ -136,9 +136,13 @@ pub struct ExposedAudience {
     pub endpoints: Vec<String>,
     /// The methods the sandbox may call there (ADR-0042): upper case, sorted, each once, from the
     /// grant's rules or, when it has none, its definition's. `*` is every method. A ceiling that
-    /// approves `Read` allows `GET` and `HEAD` only (lint L014).
+    /// approves `Read` allows `GET` and `HEAD`, and `POST` only when `readOnly` (lint L014).
     #[serde(default)]
     pub methods: Vec<String>,
+    /// Every rule reads (ADR-0042): `GET`, `HEAD`, or a git fetch (`POST` to a path whose last
+    /// segment is `git-upload-pack`). False for every method (`*`, or no rules all the way down).
+    #[serde(default)]
+    pub read_only: bool,
 }
 
 /// What a fully compromised sandbox under this policy could reach (objective O3): computed, not

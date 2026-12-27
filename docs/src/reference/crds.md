@@ -99,8 +99,9 @@ Binds subjects to a profile and adds the concrete audiences, egress entries and 
 | `maxExposure.audiences` | array of object | yes | Every audience the sandbox can get a token for. |
 | `maxExposure.audiences[].access` | string: `Read`, `Write` | yes | `Read` or `Write`. |
 | `maxExposure.audiences[].endpoints` | array of string |  | Where the token can be used, `host:port`. |
-| `maxExposure.audiences[].methods` | array of string |  | The methods the sandbox may call there (ADR-0042): upper case, sorted, each once, from the grant's rules or, when it has none, its definition's. `*` is every method. A ceiling that approves `Read` allows `GET` and `HEAD` only (lint L014). |
+| `maxExposure.audiences[].methods` | array of string |  | The methods the sandbox may call there (ADR-0042): upper case, sorted, each once, from the grant's rules or, when it has none, its definition's. `*` is every method. A ceiling that approves `Read` allows `GET` and `HEAD`, and `POST` only when `readOnly` (lint L014). |
 | `maxExposure.audiences[].name` | string | yes | The audience. |
+| `maxExposure.audiences[].readOnly` | boolean |  | Every rule reads (ADR-0042): `GET`, `HEAD`, or a git fetch (`POST` to a path whose last segment is `git-upload-pack`). False for every method (`*`, or no rules all the way down). |
 | `maxExposure.audiences[].ttlSeconds` | integer | yes | The token lifetime, in seconds. |
 | `maxExposure.egressHosts` | array of string | yes | Every `host:port` it can reach. |
 | `maxExposure.leaseMaxSeconds` | integer | yes | The longest lease, in seconds. |

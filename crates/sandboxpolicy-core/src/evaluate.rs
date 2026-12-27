@@ -187,6 +187,10 @@ fn exposure(c: &BundleContent, catalog: Option<&AudienceCatalog<'_>>, ns: &str) 
                 ttl_seconds: a.ttl_seconds.unwrap_or(0),
                 endpoints: a.endpoints.clone(),
                 methods: lint::exposed_methods(&a.rules, definition_rules(catalog, ns, &a.name)),
+                read_only: lint::exposed_read_only(
+                    &a.rules,
+                    definition_rules(catalog, ns, &a.name),
+                ),
             })
             .collect(),
         egress_hosts: c.egress.iter().map(|e| e.endpoint.clone()).collect(),

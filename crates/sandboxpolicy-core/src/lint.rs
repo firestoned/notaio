@@ -44,7 +44,7 @@
 //! | L033 | The including policy's groups are not all in an included policy's groups |
 //! | L034 | A subject group that is empty, has leading or trailing whitespace, holds a pattern character (`*?[]{}`), or repeats another |
 //! | L043 | A policy, audience, grant or ceiling list longer than its bound: 32 audiences or rules, 16 endpoints, headers or approvals, 32 scopes, 64 groups, egress entries or tools; a ceiling's audiences, egress hosts and tools five times the policy's |
-//! | L044 | A grant with `access: Read` and a rule that is not `GET` or `HEAD`, or with no rules where they do not resolve to `GET` and `HEAD` rules of its definition |
+//! | L044 | A grant with `access: Read` and a rule that does not read (`GET`, `HEAD`, or `POST` to a path ending in `/git-upload-pack`, a git fetch), or with no rules where they do not resolve to such rules of its definition |
 //! | L045 | A ceiling serial (`sandbox.firestoned.io/ceiling-serial`) that is not a decimal integer from 1 to 2^53 - 1 |
 //!
 //! L022 to L029 and the definition half of L014 are ADR-0020's, and apply only once the platform
@@ -221,7 +221,7 @@ pub const RULES: &[(&str, &str)] = &[
     ),
     (
         "L044",
-        "A grant with `access: Read` and a rule that is not `GET` or `HEAD`, or with no rules where they do not resolve to `GET` and `HEAD` rules of its definition",
+        "A grant with `access: Read` and a rule that does not read (`GET`, `HEAD`, or `POST` to a path ending in `/git-upload-pack`, a git fetch), or with no rules where they do not resolve to such rules of its definition",
     ),
     (
         "L045",
@@ -959,7 +959,8 @@ fn access_rank(a: Access) -> u8 {
     }
 }
 
-/// The methods a `Read` grant may carry (ADR-0042, L044): the two that read a resource. RFC 9110
+/// The methods a `Read` grant may carry on any path (ADR-0042, L044): the two that read a
+/// resource. A git fetch is the one POST also allowed ([`is_read_rule`]). RFC 9110
 /// also calls OPTIONS and TRACE safe, but OPTIONS reads nothing an agent needs and TRACE echoes the
 /// request, the credential the proxy injected included, back to the sandbox. K5.2 at R0 is "read
 /// only", and the registry rule (L037) allows the same two.
@@ -971,6 +972,29 @@ pub const ANY_METHOD: &str = "*";
 /// Whether `method` is one of [`READ_METHODS`], in any case, as the consumer matches methods.
 pub fn is_read_method(method: &str) -> bool {
     READ_METHODS.iter().any(|m| m.eq_ignore_ascii_case(method))
+}
+
+/// The one write method a `Read` grant may carry, and only for a git fetch (ADR-0042, as
+/// amended 2026-12-26).
+pub const GIT_FETCH_METHOD: &str = "POST";
+
+/// The last path segment of git's smart-HTTP fetch. A fetch is `GET .../info/refs` and then
+/// `POST .../git-upload-pack`: the POST carries the fetch negotiation and returns objects, it
+/// writes nothing to the repository. A push is `git-receive-pack` and stays a write.
+pub const GIT_UPLOAD_PACK_SEGMENT: &str = "git-upload-pack";
+
+/// Whether `rule` reads (ADR-0042, L044): a [`READ_METHODS`] method on any path, or a git fetch,
+/// [`GIT_FETCH_METHOD`] on a path whose last segment is exactly [`GIT_UPLOAD_PACK_SEGMENT`]. The
+/// segment is compared literally, so a glob in it (`git-upload-pack*`, `*`, `**`) is not a fetch:
+/// it would cover more than one.
+pub fn is_read_rule(rule: &EndpointRule) -> bool {
+    if is_read_method(&rule.method) {
+        return true;
+    }
+    if !rule.method.eq_ignore_ascii_case(GIT_FETCH_METHOD) {
+        return false;
+    }
+    matches!(rule.path.rsplit_once('/'), Some((_, last)) if last == GIT_UPLOAD_PACK_SEGMENT)
 }
 
 /// L044 (ADR-0042): a grant with `access: Read` carries only `GET` and `HEAD` rules. An empty
@@ -988,13 +1012,13 @@ pub fn lint_read_access(
     }
     if grant.rules.is_empty() {
         let resolved = definition_rules.unwrap_or_default();
-        if !resolved.is_empty() && resolved.iter().all(|r| is_read_method(&r.method)) {
+        if !resolved.is_empty() && resolved.iter().all(is_read_rule) {
             return Vec::new();
         }
         let why = match definition_rules {
             None => "Read access with no rules is every method and path: list GET or HEAD rules",
             Some(_) => {
-                "Read access with no rules takes the definition's, which allow more than GET and HEAD: list GET or HEAD rules"
+                "Read access with no rules takes the definition's, which allow more than reads: list GET, HEAD or git fetch rules"
             }
         };
         return vec![Finding::err("L044", format!("{path}.rules"), why)];
@@ -1003,13 +1027,13 @@ pub fn lint_read_access(
         .rules
         .iter()
         .enumerate()
-        .filter(|(_, r)| !is_read_method(&r.method))
+        .filter(|(_, r)| !is_read_rule(r))
         .map(|(j, r)| {
             Finding::err(
                 "L044",
                 format!("{path}.rules[{j}]"),
                 format!(
-                    "{} {} under Read access: Read allows GET and HEAD only",
+                    "{} {} under Read access: Read allows GET and HEAD, and POST only for a git fetch (a path ending in /git-upload-pack)",
                     r.method, r.path
                 ),
             )
@@ -1037,6 +1061,21 @@ pub fn exposed_methods(
         .map(|r| r.method.to_ascii_uppercase())
         .collect();
     methods.into_iter().collect()
+}
+
+/// Whether every rule a grant opens reads (ADR-0042), for `maxExposure`: its rules, or, when it
+/// has none, its definition's, each [`is_read_rule`]. Empty all the way down, or a `*` rule, is
+/// every method, so never read only.
+pub fn exposed_read_only(
+    grant_rules: &[EndpointRule],
+    definition_rules: Option<&[EndpointRule]>,
+) -> bool {
+    let rules = if grant_rules.is_empty() {
+        definition_rules.unwrap_or_default()
+    } else {
+        grant_rules
+    };
+    !rules.is_empty() && rules.iter().all(is_read_rule)
 }
 
 /// L045 (ADR-0043): the ceiling's serial, from its `sandbox.firestoned.io/ceiling-serial`
@@ -1130,20 +1169,23 @@ pub fn lint_exposure(
                 ),
             ));
         }
-        // ADR-0042: an approved `Read` is GET and HEAD, whatever the grant calls its access.
+        // ADR-0042: an approved `Read` is GET and HEAD, and POST only when every rule reads (a git
+        // fetch), whatever the grant calls its access.
         if approved.access == Access::Read {
             let wider: Vec<&str> = a
                 .methods
                 .iter()
                 .map(String::as_str)
-                .filter(|m| !is_read_method(m))
+                .filter(|m| {
+                    !is_read_method(m) && !(a.read_only && m.eq_ignore_ascii_case(GIT_FETCH_METHOD))
+                })
                 .collect();
             if !wider.is_empty() {
                 out.push(Finding::err(
                     "L014",
                     format!("{path}.methods"),
                     format!(
-                        "methods {} above the approved Read, which allows GET and HEAD only",
+                        "methods {} above the approved Read, which allows GET and HEAD, and POST only for a git fetch",
                         wider.join(", ")
                     ),
                 ));

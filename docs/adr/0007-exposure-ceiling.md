@@ -3,8 +3,8 @@
 - **Status:** Accepted
 - **Date:** 2026-10-20
 - **Deciders:** Erick Bourgeois
-- **Amended:** 2026-12-26 (decision 2: an approved `Read` allows `GET` and `HEAD` only, and the
-  exposure carries methods, by ADR-0042)
+- **Amended:** 2026-12-26 (decision 2: an approved `Read` allows `GET`, `HEAD` and a git fetch
+  only, and the exposure carries methods, by ADR-0042)
 - **Amended:** 2026-12-26 (decision 3: a ceiling whose serial is below the one recorded for its
   policy publishes nothing, by ADR-0043)
 - **Related:** ROADMAP M1 ("approved-ceiling check"); threat model objective O3 ("maximum exposure
@@ -52,7 +52,8 @@ it is a separate, deliberate approval, not a side effect of a change that passed
 
    *Amended 2026-12-26 by [ADR-0042](0042-read-access-is-bounded-to-get-and-head.md):* the
    exposure lists each audience's `methods`, and an audience the ceiling approves as `Read` may
-   expose `GET` and `HEAD` only (L014). Before, `access` was compared as a rank alone, and a `Read`
+   expose `GET` and `HEAD`, and `POST` only when every rule reads, which a git fetch does (L014).
+   Before, `access` was compared as a rank alone, and a `Read`
    approval bounded no method.
 3. **No ceiling, no bundle.** A policy without an `ExposureCeiling` fails, at pull request and in
    the cluster. So does one whose exposure the ceiling does not cover, and a ceiling without an

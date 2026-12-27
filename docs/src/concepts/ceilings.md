@@ -17,7 +17,7 @@ metadata:
 spec:
   audiences:
     - name: internal-git
-      access: Read           # GET and HEAD only; Write allows any method
+      access: Read           # GET, HEAD and git fetch; Write allows any method
       maxTtlSeconds: 300
       endpoints: ["git.foo.io:443"]   # where its token may be used
       dataScope: Internal    # LabOnly lets a Lab policy expose it; unset means Internal
@@ -51,11 +51,13 @@ In each case nothing new is published, and `maxExposure` is still reported so th
 exactly what they are being asked to approve. The same check runs in `notaio lint` on the policy
 repository's pull requests, so a change that would not publish fails review first.
 
-## Read means GET and HEAD
+## Read means reads
 
 `status.maxExposure` lists, for each audience, the `methods` the sandbox may call there: from the
 grant's rules, or from its definition's when the grant has none, and `*` for every method. An
-audience the ceiling approves as `Read` may expose `GET` and `HEAD` only. The policy is held to the
+audience the ceiling approves as `Read` may expose `GET` and `HEAD`, and `POST` only for a git
+fetch (a path whose last segment is `git-upload-pack`, git's read-only clone and fetch), which
+`maxExposure` shows as `readOnly: true`. The policy is held to the
 same rule on its own (`L044`), so approving `Read` approves reads, whatever the rules say later.
 
 ## The serial

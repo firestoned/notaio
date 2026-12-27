@@ -1606,6 +1606,30 @@ fn a_read_ceiling_signs_get_and_head_and_reports_the_methods() {
 }
 
 #[test]
+fn a_read_ceiling_signs_a_git_fetch_and_never_a_push() {
+    let pr = profile("hardened");
+    let fetch = [
+        ("GET", "/org/*/info/refs"),
+        ("POST", "/org/*/git-upload-pack"),
+    ];
+    let (p, c) = read_only_approval(&fetch);
+    let o = run_with_ceiling(&p, Some(&pr), &[], None, Some(&c));
+    assert!(ready(&o), "{:?}", o.status.conditions);
+    let exposed = o.status.max_exposure.unwrap();
+    assert_eq!(exposed.audiences[0].methods, ["GET", "POST"]);
+    assert!(exposed.audiences[0].read_only);
+
+    let (p, c) = read_only_approval(&[("POST", "/org/*/git-receive-pack")]);
+    let o = run_with_ceiling(&p, Some(&pr), &[], None, Some(&c));
+    assert!(o.bundle.is_none());
+    assert!(
+        o.findings.iter().any(|f| f.code == "L044"),
+        "{:?}",
+        o.findings
+    );
+}
+
+#[test]
 fn a_read_ceiling_refuses_a_write_grant_whatever_its_rules() {
     // The access rank still decides a `Write` grant under a `Read` ceiling.
     let pr = profile("standard");

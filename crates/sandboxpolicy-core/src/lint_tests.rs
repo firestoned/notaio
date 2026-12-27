@@ -684,6 +684,100 @@ fn read_access_with_empty_rules_over_a_read_only_definition_passes() {
 }
 
 #[test]
+fn read_access_allows_a_git_fetch() {
+    // git's smart-HTTP fetch is a POST to `.../git-upload-pack`: a read sent as POST.
+    for (m, p) in [
+        ("POST", "/firestoned/*/git-upload-pack"),
+        ("post", "/org/repo.git/git-upload-pack"),
+        ("POST", "/**/git-upload-pack"),
+    ] {
+        let g = read_grant(&[("GET", "/firestoned/*/info/refs"), (m, p)]);
+        let f = lint_read_access("audiences[0]", &g, None);
+        assert!(f.is_empty(), "{m} {p}: {f:?}");
+    }
+}
+
+#[test]
+fn read_access_refuses_what_only_looks_like_a_git_fetch() {
+    for (m, p) in [
+        // A push is a write.
+        ("POST", "/org/repo/git-receive-pack"),
+        // The last segment must be exactly `git-upload-pack`, never a glob that covers more.
+        ("POST", "/org/repo/git-upload-pack/more"),
+        ("POST", "/org/repo/git-upload-pack*"),
+        ("POST", "/org/repo/*"),
+        ("POST", "/org/**"),
+        ("POST", "/org/repo/git-upload-packs"),
+        ("POST", "/org/repo/x-git-upload-pack"),
+        ("POST", "git-upload-pack"),
+        // Only POST: other write methods never get the exception.
+        ("PUT", "/org/repo/git-upload-pack"),
+        ("*", "/org/repo/git-upload-pack"),
+    ] {
+        let g = read_grant(&[(m, p)]);
+        let f = lint_read_access("audiences[0]", &g, None);
+        assert_eq!(l044(&f), ["audiences[0].rules[0]"], "{m} {p}");
+    }
+}
+
+#[test]
+fn read_access_with_empty_rules_over_a_fetch_only_definition_passes() {
+    let def = rules(&[
+        ("GET", "/org/*/info/refs"),
+        ("POST", "/org/*/git-upload-pack"),
+    ]);
+    assert!(lint_read_access("audiences[0]", &read_grant(&[]), Some(&def)).is_empty());
+}
+
+#[test]
+fn exposed_read_only_is_true_only_when_every_rule_reads() {
+    let fetch = rules(&[
+        ("GET", "/org/*/info/refs"),
+        ("POST", "/org/*/git-upload-pack"),
+    ]);
+    assert!(exposed_read_only(&fetch, None));
+    assert!(exposed_read_only(&[], Some(&fetch)));
+    assert!(!exposed_read_only(
+        &rules(&[("POST", "/org/*/git-receive-pack")]),
+        None
+    ));
+    assert!(!exposed_read_only(
+        &rules(&[("GET", "/"), ("*", "/")]),
+        None
+    ));
+    // Empty all the way down is every method.
+    assert!(!exposed_read_only(&[], None));
+    assert!(!exposed_read_only(&[], Some(&[])));
+}
+
+#[test]
+fn a_read_ceiling_allows_a_git_fetch_and_nothing_else_as_post() {
+    let c = read_ceiling();
+    let f = lint_exposure(
+        &exposing_read_only(&["GET", "POST"], true),
+        Some(&c),
+        DataScope::Internal,
+    );
+    assert!(!has_errors(&f), "{f:?}");
+    // POST from anything but a git fetch is refused, and read_only never lets other methods by.
+    for (methods, read_only) in [
+        (&["GET", "POST"][..], false),
+        (&["GET", "DELETE"][..], true),
+    ] {
+        let f = lint_exposure(
+            &exposing_read_only(methods, read_only),
+            Some(&c),
+            DataScope::Internal,
+        );
+        assert!(
+            f.iter()
+                .any(|f| f.code == "L014" && f.path == "audiences[internal-api].methods"),
+            "{methods:?} {read_only}: {f:?}"
+        );
+    }
+}
+
+#[test]
 fn exposed_methods_come_from_the_grant_then_the_definition() {
     let grant = rules(&[("get", "/a"), ("HEAD", "/a"), ("GET", "/b")]);
     assert_eq!(exposed_methods(&grant, None), ["GET", "HEAD"]);
@@ -720,6 +814,10 @@ fn read_ceiling() -> ExposureCeilingSpec {
 }
 
 fn exposing(methods: &[&str]) -> MaxExposure {
+    exposing_read_only(methods, false)
+}
+
+fn exposing_read_only(methods: &[&str], read_only: bool) -> MaxExposure {
     MaxExposure {
         audiences: vec![sandboxpolicy_api::ExposedAudience {
             name: "internal-api".into(),
@@ -727,6 +825,7 @@ fn exposing(methods: &[&str]) -> MaxExposure {
             ttl_seconds: 300,
             endpoints: vec!["api.foo.io:443".into()],
             methods: methods.iter().map(|m| (*m).to_string()).collect(),
+            read_only,
         }],
         ..MaxExposure::default()
     }
