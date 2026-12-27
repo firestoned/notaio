@@ -9,11 +9,19 @@
 //! identity the suites run as, so the other suites can still set up their fixtures. A direct edit
 //! here comes from a third identity, a cluster administrator by group that is on neither list.
 //! Threat model T8.2 and scenario S6: a policy changes only through a reviewed change.
+//!
+//! ADR-0041: ExposureCeiling is admitted from the ceilings' identities only and the other kinds
+//! from the policies' identities only (`kind-deploy` adds one of each, `E2E_CEILINGS_USER` and
+//! `E2E_POLICIES_USER`), and a Pod or ReplicaSet as ServiceAccount notaio in the controller's
+//! namespace only from its Deployment. `kind-deploy` rolls the Deployment out under those
+//! policies, so every suite starts from a rollout they admitted.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod common;
 
+use k8s_openapi::api::apps::v1::ReplicaSet;
+use k8s_openapi::api::core::v1::Pod;
 use k8s_openapi::api::rbac::v1::{ClusterRole, ClusterRoleBinding};
 use kube::api::{DeleteParams, Patch, PatchParams, PostParams};
 use kube::{Api, Client, Config};
@@ -45,9 +53,37 @@ const STATUS_DENIAL: &str = "status is written only by notaio";
 /// A built-in profile `make kind-deploy` installs: an object whose status a probe can target.
 const PROBE_PROFILE: &str = "hardened";
 
+/// Admitted for every kind but ExposureCeiling (`E2E_POLICIES_USER` in the Makefile).
+const POLICIES_USER: &str = "notaio-e2e-policies";
+
+/// Admitted for ExposureCeiling only (`E2E_CEILINGS_USER` in the Makefile).
+const CEILINGS_USER: &str = "notaio-e2e-ceilings";
+
+/// Text of the ceilings rule's denial message (`deploy/admission/gitops-only.yaml`, ADR-0041).
+const CEILING_DENIAL: &str = "the GitOps reconciler that applies the ceilings";
+
+/// Text of the service account policies' denial messages
+/// (`deploy/admission/notaio-service-account.yaml`, ADR-0041).
+const POD_DENIAL: &str = "a Pod runs as ServiceAccount notaio only from notaio's Deployment";
+const POD_SPEC_DENIAL: &str = "keeps the spec its ReplicaSet gave it";
+const REPLICASET_DENIAL: &str =
+    "a ReplicaSet runs as ServiceAccount notaio only from notaio's Deployment";
+
+/// The ServiceAccount the service account policies guard.
+const NOTAIO_SA: &str = "notaio";
+
 async fn as_gitops() -> Client {
     let mut config = Config::infer().await.expect("kubeconfig");
     config.auth_info.impersonate = Some(GITOPS_USER.to_string());
+    Client::try_from(config).expect("impersonating client")
+}
+
+/// A cluster administrator by group, named `user`: RBAC admits everything, so a refusal or an
+/// admission can only be the admission policies' judgement of that username.
+async fn as_admin_named(user: &str) -> Client {
+    let mut config = Config::infer().await.expect("kubeconfig");
+    config.auth_info.impersonate = Some(user.to_string());
+    config.auth_info.impersonate_groups = Some(vec![CLUSTER_ADMINS.to_string()]);
     Client::try_from(config).expect("impersonating client")
 }
 
@@ -365,4 +401,226 @@ async fn gitops_reconciler_is_admitted_and_controller_still_writes_status() {
         .delete(GITOPS_RBAC, &DeleteParams::default())
         .await
         .expect("delete ClusterRole");
+}
+
+fn dry_run() -> PostParams {
+    PostParams {
+        dry_run: true,
+        ..Default::default()
+    }
+}
+
+fn ceiling(name: &str, ns: &str) -> ExposureCeiling {
+    serde_json::from_value(hardened_ceiling(name, ns)).expect("fixture is an ExposureCeiling")
+}
+
+#[tokio::test]
+#[ignore = "needs a kind cluster: make kind-e2e-admission"]
+async fn an_exposure_ceiling_from_the_policies_identity_is_denied() {
+    let ns = policy_namespace();
+    wait_enforcing(&as_direct_admin().await, &ns).await;
+    let policies_identity = as_admin_named(POLICIES_USER).await;
+
+    // Whatever the policies' applier carries cannot write a ceiling (ADR-0041), even with every
+    // RBAC permission: a dry run goes through admission and persists nothing.
+    let ceilings: Api<ExposureCeiling> = Api::namespaced(policies_identity.clone(), &ns);
+    let err = ceilings
+        .create(&dry_run(), &ceiling(&unique_name("from-policies"), &ns))
+        .await
+        .expect_err("the policies identity created an ExposureCeiling");
+    assert!(
+        err.to_string().contains(CEILING_DENIAL),
+        "denied, but not by the ceilings rule: {err}"
+    );
+
+    // The same identity is admitted for the kinds it applies, so the refusal above is about the
+    // kind, not the user.
+    let policies: Api<SandboxPolicy> = Api::namespaced(policies_identity, &ns);
+    policies
+        .create(&dry_run(), &policy(&unique_name("from-policies"), &ns))
+        .await
+        .expect("the policies identity is admitted for a SandboxPolicy");
+}
+
+#[tokio::test]
+#[ignore = "needs a kind cluster: make kind-e2e-admission"]
+async fn an_exposure_ceiling_from_the_ceilings_identity_is_admitted() {
+    let ns = policy_namespace();
+    wait_enforcing(&as_direct_admin().await, &ns).await;
+    let ceilings_identity = as_admin_named(CEILINGS_USER).await;
+
+    let ceilings: Api<ExposureCeiling> = Api::namespaced(ceilings_identity.clone(), &ns);
+    ceilings
+        .create(&dry_run(), &ceiling(&unique_name("from-ceilings"), &ns))
+        .await
+        .expect("the ceilings identity is admitted for an ExposureCeiling");
+
+    // And for nothing else: the ceilings' applier delivers ceilings only.
+    let policies: Api<SandboxPolicy> = Api::namespaced(ceilings_identity, &ns);
+    let err = policies
+        .create(&dry_run(), &policy(&unique_name("from-ceilings"), &ns))
+        .await
+        .expect_err("the ceilings identity created a SandboxPolicy");
+    assert!(err.to_string().contains(DENIAL), "unexpected denial: {err}");
+}
+
+/// A Pod in the controller's namespace that passes the restricted Pod Security Standard, so a
+/// refusal is the service account policy's and not Pod Security's.
+fn restricted_pod(
+    name: &str,
+    ns: &str,
+    service_account: &str,
+    owner: Option<serde_json::Value>,
+) -> Pod {
+    let mut metadata = json!({ "name": name, "namespace": ns });
+    if let Some(owner) = owner {
+        metadata["ownerReferences"] = json!([owner]);
+    }
+    serde_json::from_value(json!({
+        "apiVersion": "v1",
+        "kind": "Pod",
+        "metadata": metadata,
+        "spec": {
+            "serviceAccountName": service_account,
+            "securityContext": { "runAsNonRoot": true, "runAsUser": 65532, "seccompProfile": { "type": "RuntimeDefault" } },
+            "containers": [{
+                "name": "probe",
+                "image": "registry.k8s.io/pause:3.10",
+                "securityContext": { "allowPrivilegeEscalation": false, "capabilities": { "drop": ["ALL"] } }
+            }]
+        }
+    }))
+    .expect("fixture is a Pod")
+}
+
+#[tokio::test]
+#[ignore = "needs a kind cluster: make kind-e2e-admission"]
+async fn a_pod_as_notaio_outside_its_deployment_is_denied() {
+    let admin = as_direct_admin().await;
+    let ns = controller_namespace();
+    let pods: Api<Pod> = Api::namespaced(admin.clone(), &ns);
+
+    // A bare Pod as notaio: its projected token would log in to OpenBao as the controller.
+    let bare = restricted_pod(&unique_name("as-notaio"), &ns, NOTAIO_SA, None);
+    wait_for("the service account policy to deny a Pod as notaio", || {
+        let pods = pods.clone();
+        let bare = bare.clone();
+        async move {
+            match pods.create(&dry_run(), &bare).await {
+                Err(e) if e.to_string().contains(POD_DENIAL) => Some(()),
+                _ => None,
+            }
+        }
+    })
+    .await;
+
+    // Claiming a ReplicaSet owner is not enough: the creator must be the ReplicaSet controller.
+    let owner = json!({
+        "apiVersion": "apps/v1", "kind": "ReplicaSet", "name": "notaio-forged",
+        "uid": "00000000-0000-0000-0000-000000000000", "controller": true
+    });
+    let owned = restricted_pod(&unique_name("as-notaio"), &ns, NOTAIO_SA, Some(owner));
+    let err = pods
+        .create(&dry_run(), &owned)
+        .await
+        .expect_err("cluster-admin created a Pod as notaio with a forged ReplicaSet owner");
+    assert!(
+        err.to_string().contains(POD_DENIAL),
+        "unexpected denial: {err}"
+    );
+
+    // The policy is about notaio's identity only: another ServiceAccount in the same namespace
+    // passes it.
+    pods.create(
+        &dry_run(),
+        &restricted_pod(&unique_name("as-default"), &ns, "default", None),
+    )
+    .await
+    .expect("a Pod as another ServiceAccount is admitted");
+
+    // A ReplicaSet as notaio that Deployment notaio did not create is refused too, so a second
+    // Deployment or a bare ReplicaSet cannot make the ReplicaSet controller run one.
+    let replicasets: Api<ReplicaSet> = Api::namespaced(admin.clone(), &ns);
+    let rs: ReplicaSet = serde_json::from_value(json!({
+        "apiVersion": "apps/v1",
+        "kind": "ReplicaSet",
+        "metadata": {
+            "name": unique_name("notaio"),
+            "namespace": ns,
+            "ownerReferences": [{
+                "apiVersion": "apps/v1", "kind": "Deployment", "name": "notaio",
+                "uid": "00000000-0000-0000-0000-000000000000", "controller": true
+            }]
+        },
+        "spec": {
+            "replicas": 0,
+            "selector": { "matchLabels": { "e2e": "forged" } },
+            "template": {
+                "metadata": { "labels": { "e2e": "forged" } },
+                "spec": restricted_pod("template", &ns, NOTAIO_SA, None).spec
+            }
+        }
+    }))
+    .expect("fixture is a ReplicaSet");
+    let err = replicasets
+        .create(&dry_run(), &rs)
+        .await
+        .expect_err("cluster-admin created a ReplicaSet as notaio");
+    assert!(
+        err.to_string().contains(REPLICASET_DENIAL),
+        "unexpected denial: {err}"
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs a kind cluster: make kind-e2e-admission"]
+async fn a_running_notaio_pod_keeps_its_spec_and_is_replaced_by_its_deployment() {
+    let admin = as_direct_admin().await;
+    let ns = controller_namespace();
+    let pods: Api<Pod> = Api::namespaced(admin.clone(), &ns);
+    let running = running_controller_pods(&client().await).await;
+    let Some(target) = running.first().cloned() else {
+        panic!("no running controller pod in {ns}: kind-deploy did not roll notaio out");
+    };
+
+    // An image swapped in place would run other code under the Pod's token.
+    let dry_patch = PatchParams {
+        dry_run: true,
+        ..Default::default()
+    };
+    let image = Patch::Strategic(json!({
+        "spec": { "containers": [{ "name": "notaio", "image": "registry.k8s.io/pause:3.10" }] }
+    }));
+    let err = pods
+        .patch(&target, &dry_patch, &image)
+        .await
+        .expect_err("cluster-admin changed a notaio pod's image");
+    assert!(
+        err.to_string().contains(POD_SPEC_DENIAL),
+        "unexpected denial: {err}"
+    );
+
+    // Metadata stays editable: labels and annotations are not the Pod's code or identity.
+    pods.patch(
+        &target,
+        &dry_patch,
+        &Patch::Merge(json!({ "metadata": { "labels": { "e2e-probe": "label" } } })),
+    )
+    .await
+    .expect("a label on a notaio pod is admitted");
+
+    // A deleted Pod is replaced by its ReplicaSet under the policy: the ReplicaSet controller is
+    // the creator the policy admits.
+    pods.delete(&target, &DeleteParams::default())
+        .await
+        .expect("delete a controller pod");
+    let want = running.len();
+    wait_for("the Deployment to replace the deleted notaio pod", || {
+        let target = target.clone();
+        async move {
+            let now = running_controller_pods(&client().await).await;
+            (now.len() == want && !now.contains(&target)).then_some(())
+        }
+    })
+    .await;
 }

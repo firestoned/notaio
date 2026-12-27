@@ -65,7 +65,7 @@ Sandboxes take no inbound connections and have no route to any Kubernetes API se
 | --- | --- | --- | --- |
 | **notaio** | management cluster; policy repository CI | The only producer of bundles. `notaio controller` watches the policy kinds, writes their status and the bundle, and nothing else. `notaio lint` runs the same checks on the policy repository's files in every pull request ([ADR-0006](adr/0006-notaio-lint-cli.md)). | implemented; e2e on kind and k0s |
 | Policy repository | Git | Where the six kinds are authored and reviewed; ceilings sit under a path its CODEOWNERS gives to the security approvers. A `KnobGrant`'s approvals reference the reviewed change. | by convention |
-| GitOps reconciler | management cluster | The only identity allowed to create, change or delete the six kinds (`deploy/admission/gitops-only.yaml`). notaio itself cannot (`deploy/controller/10-rbac.yaml`). | implemented; `e2e_admission`, `e2e_rbac` |
+| GitOps reconciler | management cluster | The only identity allowed to create, change or delete the six kinds (`deploy/admission/gitops-only.yaml`), with ExposureCeiling admitted from the ceilings' applier and the other kinds from the policies' applier, two identities where ceilings are signed separately ([ADR-0041](adr/0041-each-delivery-identity-admitted-for-its-own-kinds-and-notaios-identity-only-from-its-deployment.md)). notaio itself cannot (`deploy/controller/10-rbac.yaml`). | implemented; `e2e_admission`, `e2e_rbac` |
 | [banlieue](https://github.com/firestoned/banlieue) | management cluster | Creates one VM per identity, outside any cluster, and hands it out through a claim. Consumes the CRD types (`sandboxpolicy-api`): its admission checks claim eligibility with these objects as parameters, and the claim records the policy version. No policy logic lives in banlieue. | M3 |
 | [mediatore](https://github.com/firestoned/mediatore) | management cluster | Binds a person's login to an attested VM and mints short-lived, one-audience tokens. Verifies the bundle, evaluates it at every mint, stamps the bundle version into the token and refuses a stale one. Never watches policy objects. | M3 |
 | [mediatore-guest](https://github.com/firestoned/mediatore/tree/main/crates/mediatore-guest) | root, inside every sandbox VM | Renders the jail, the nftables ruleset and the agent's settings from the verified bundle. Depends on `sandboxpolicy-bundle` only, which has no Kubernetes dependency, so a root process in a hostile VM inherits no cluster client. Never evaluates policy for itself. | M3 |
@@ -181,6 +181,10 @@ sequenceDiagram
   notaio logs one record per signature, with the SHA-256 of the bytes it sent, so the audit log
   can be matched against what notaio meant to sign
   ([ADR-0040](adr/0040-admission-policies-ship-with-every-release-and-every-publish-is-logged.md)).
+  Because notaio's ServiceAccount is its OpenBao credential, two shipped admission policies admit a
+  Pod or ReplicaSet as that ServiceAccount in notaio's namespace only from Deployment `notaio`
+  through the ReplicaSet and Deployment controllers, and refuse a change to a running notaio Pod's
+  spec ([ADR-0041](adr/0041-each-delivery-identity-admitted-for-its-own-kinds-and-notaios-identity-only-from-its-deployment.md)).
 - **What notaio sends is post-quantum.** Every TLS connection the controller opens, to OpenBao
   and to the API server, offers only post-quantum key exchange groups, `X25519MLKEM768` first,
   from one `aws-lc-rs` provider, and a server that offers none is refused; the group each server

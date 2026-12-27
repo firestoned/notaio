@@ -61,6 +61,8 @@ and releases (ECDSA P-256), and the ServiceAccount token notaio logs in to OpenB
 - **Four profiles** (Fortress, Hardened, Standard, Lab) set every knob in the threat model.
 - **A `KnobGrant`** relaxes one knob by one step, for a limited time, with an approval. Never more.
 - **An `ExposureCeiling`** is Security's approved maximum for a policy. Over it, nothing is signed.
+  Admission can admit ceilings from their own GitOps identity, apart from the policies'
+  ([ADR-0041](docs/adr/0041-each-delivery-identity-admitted-for-its-own-kinds-and-notaios-identity-only-from-its-deployment.md)).
 - **No signer, no bundle.** notaio never publishes an unsigned bundle.
 - **The controller cannot edit policies.** Its access is read-only, plus writing status.
 
