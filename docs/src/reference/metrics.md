@@ -15,9 +15,14 @@ Served on `GET /metrics`, port 8080, in the OpenMetrics text format ([ADR-0010](
 | `notaio_bundle_lifetime_seconds` | gauge |  | The configured bundle lifetime: alert on time left as a fraction of it (ADR-0018). |
 | `notaio_bundle_age_seconds` | gauge | `namespace`, `policy` | Age of each policy's published bundle. |
 | `notaio_bundle_expires_in_seconds` | gauge | `namespace`, `policy` | Time until each policy's published bundle passes notAfter. |
+| `notaio_audience_bundle_expires_in_seconds` | gauge | `audience`, `namespace` | Time until each audience's published bundle passes notAfter. |
+| `notaio_trap_catalogue_bundle_expires_in_seconds` | gauge | `catalogue`, `namespace` | Time until the trap catalogue's published bundle passes notAfter. |
 | `notaio_leader` | gauge |  | 1 on the replica holding the leader Lease, 0 on the others. |
+| `notaio_audience_catalog_enabled` | gauge |  | 1 when the platform audience namespace is set and grants are checked against audience definitions, 0 when it is unset. |
 | `notaio_bundles_published_total` | counter |  | Bundles signed and published. |
-| `notaio_signing_failures_total` | counter |  | Signing attempts that failed, so nothing was published. |
+| `notaio_signing_failures_total` | counter | `kind` | Signing attempts that failed, so nothing was published, by the kind of the object signed. |
+| `notaio_bundles_republished_total` | counter | `kind` | Published objects found missing or not matching status, and written again. |
+| `notaio_signer_configured` | gauge | `kind` | 1 for the configured signer kind, 0 for the others; development signs with a seed on disk and is for local experiments only. |
 | `notaio_reconcile_errors_total` | counter |  | Reconciles that returned an error and were retried. |
 | `notaio_fail_open_total` | counter | `check` | Publications refused because the bundle failed a check the evaluator should have made. Must be 0. |
 | `notaio_undecodable_objects_total` | counter | `kind` | Objects a watch skipped because they do not decode into their kind; each watch and each relist counts again, so alert on an increase. |

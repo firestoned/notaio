@@ -113,8 +113,10 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable (moving ref, re-pin quarterly)
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable branch; the version is the toolchain input
         with:
+          # rust-toolchain.toml's channel; `make toolchain-pinned-check` fails when they differ (ADR-0046).
+          toolchain: 1.101.0
           components: clippy, rustfmt
 
       - name: Cache cargo dependencies
@@ -136,7 +138,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable (moving ref, re-pin quarterly)
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable branch; the version is the toolchain input
+        with:
+          toolchain: 1.101.0
 
       - name: Cache cargo dependencies
         uses: firestoned/github-actions/rust/cache-cargo@a85380cadeed1b645728d93e539ad15f4e1f7b47 # v1.4.1
@@ -158,8 +162,10 @@ jobs:
       - name: Lint example policies
         run: make policy-lint
 
-      - name: Install PyYAML
-        run: pip install pyyaml
+      # PyYAML for the scripts, from the hash-pinned .github/requirements/scripts.txt when the
+      # runner's python3 lacks it; never an unpinned `pip install`.
+      - name: Python for the scripts
+        run: make python-tools
 
       - name: Check the AIR framework mapping
         run: make air-check
@@ -202,9 +208,27 @@ jobs:
       - name: VEX review checker
         run: make vex-review-test
 
-      # Only an approval from a writer releases a held Dependabot update.
+      # Only an approval from a writer releases a held Dependabot update; a crypto crate or a
+      # 0.x minor is always held (ADR-0046).
       - name: Dependabot classifier
         run: make dependabot-classify-test
+
+      # Nothing publishes before lint, tests, the audit and cargo-deny; nothing is signed or
+      # tagged for people to pull before the image scan (ADR-0046).
+      - name: Publishing jobs need their gates
+        run: make workflow-gates-test
+
+      # A pull request touching anything but documentation runs every build job (ADR-0046).
+      - name: CI path filter
+        run: make ci-code-changed-test
+
+      # One exact Rust version, in rust-toolchain.toml and every workflow (ADR-0046).
+      - name: Rust toolchain is pinned
+        run: make toolchain-pinned-test
+
+      # The SAST gate fails on an error-level Semgrep result only (ADR-0046).
+      - name: SARIF gate
+        run: make sast-gate-test
 
   security:
     name: 🛡️ Security Vulnerability Scan
@@ -216,7 +240,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable (moving ref, re-pin quarterly)
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable branch; the version is the toolchain input
+        with:
+          toolchain: 1.101.0
 
       - name: Run security scan
         uses: firestoned/github-actions/rust/security-scan@a85380cadeed1b645728d93e539ad15f4e1f7b47 # v1.4.1
@@ -281,7 +307,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable (moving ref, re-pin quarterly)
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable branch; the version is the toolchain input
+        with:
+          toolchain: 1.101.0
 
       # The tag is the version: when Cargo.toml says otherwise, stamped into it and into Cargo.lock's
       # workspace entries, so the --locked build below holds. A patch release is stamped this way
@@ -320,10 +348,12 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # Pushes the image under `sha-<commit>` only, after every gate (ADR-0046). The tags people pull
+  # and the image signature come from `publish`, once the scan and its gate have passed.
   docker:
     name: 🐳 Image
     runs-on: ubuntu-latest
-    needs: [build, extract-version, test]
+    needs: [build, extract-version, lint, test, security, cargo-deny]
     permissions:
       contents: read
       packages: write
@@ -352,10 +382,6 @@ jobs:
           tags: |
             type=ref,event=pr
             type=raw,value=sha-${{ needs.extract-version.outputs.short-sha }}
-            type=raw,value=main-{{date 'YYYY-MM-DD'}},enable=${{ github.event_name == 'push' }}
-            type=raw,value=latest,enable=${{ github.event_name == 'push' }}
-            type=semver,pattern={{version}},prefix=v,enable=${{ github.event_name == 'release' }}
-            type=semver,pattern={{major}}.{{minor}},prefix=v,enable=${{ github.event_name == 'release' }}
 
       - name: Build and push
         id: docker_build
@@ -374,15 +400,6 @@ jobs:
           cache-to: type=gha,mode=max,scope=notaio
           sbom: true
           provenance: true
-
-      - name: Install Cosign
-        if: github.event_name != 'pull_request'
-        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-
-      # Keyless: this workflow's OIDC identity, no key to hold.
-      - name: Cosign sign (keyless, by digest)
-        if: github.event_name != 'pull_request'
-        run: cosign sign --yes "ghcr.io/${{ github.repository }}@${{ steps.docker_build.outputs.digest }}"
 
       - name: Image SBOM (CycloneDX)
         if: github.event_name != 'pull_request'
@@ -489,13 +506,69 @@ jobs:
           if-no-files-found: error
 
       # Warns about a statement no finding matches, or one covering a finding that now has a
-      # fix (.claude/rules/vex-review.md). Before the gate, so it reports when the gate fails.
+      # fix (.claude/rules/vex-review.md). On a release a stale statement fails the run
+      # (ADR-0046); one covering a fix may still wait on a rebuilt base, and only warns.
       - name: Review the VEX statements against a scan with no VEX
+        env:
+          VEX_REVIEW_STRICT: ${{ github.event_name == 'release' && 'stale' || '' }}
         run: make vex-review IMAGE="$IMAGE"
 
-      # Fails on a High or Critical finding that has a fix: bump the base image.
+      # Fails on a High or Critical finding that has a fix: bump the base image. Runs even when
+      # the review failed, so one run reports both.
       - name: Gate on fixable High and Critical
+        if: ${{ !cancelled() }}
         run: make image-gate IMAGE="$IMAGE"
+
+  # The image passed every gate and the scan: sign it and give it the tags people pull (ADR-0046).
+  # After `scan`, never beside it: the signature goes into the same fallback index tag as the
+  # attestations (see `scan`), so the writes must not overlap.
+  publish:
+    name: ✍️ Sign and Tag Image
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    needs: [docker, scan, extract-version]
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}@${{ needs.docker.outputs.digest }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Keyless: this workflow's OIDC identity, no key to hold.
+      - name: Cosign sign (keyless, by digest)
+        run: make image-sign IMAGE="$IMAGE"
+
+      - name: Tags people pull
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ghcr.io/${{ github.repository }}
+          flavor: |
+            latest=false
+          tags: |
+            type=raw,value=main-{{date 'YYYY-MM-DD'}},enable=${{ github.event_name == 'push' }}
+            type=raw,value=latest,enable=${{ github.event_name == 'push' }}
+            type=semver,pattern={{version}},prefix=v,enable=${{ github.event_name == 'release' }}
+            type=semver,pattern={{major}}.{{minor}},prefix=v,enable=${{ github.event_name == 'release' }}
+
+      # Each tag is pointed at the scanned digest and read back; any other digest fails the run.
+      - name: Point the tags at the scanned digest
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: make image-tag IMAGE="$IMAGE" TAGS="$TAGS"
 
   release-manifest:
     name: 📦 Release Manifest
@@ -538,7 +611,7 @@ jobs:
     name: 🧰 Release Binaries
     if: github.event_name == 'release'
     runs-on: ubuntu-latest
-    needs: [build, extract-version]
+    needs: [build, extract-version, lint, test, security, cargo-deny]
     permissions:
       contents: read
       id-token: write
@@ -573,7 +646,7 @@ jobs:
     name: 🚀 Release Assets
     if: github.event_name == 'release'
     runs-on: ubuntu-latest
-    needs: [release-manifest, release-binaries, attest, docker, scan, extract-version]
+    needs: [release-manifest, release-binaries, attest, docker, scan, publish, extract-version]
     permissions:
       contents: write
     steps:

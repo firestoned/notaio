@@ -81,6 +81,7 @@ fn ceiling_with(audiences: &[(&str, Option<DataScope>)]) -> ExposureCeilingSpec 
             .collect(),
         egress_hosts: vec![],
         tools: vec![],
+        profiles: vec![],
         max_lease_seconds: 3600,
         approvals: vec![],
     }
@@ -564,6 +565,7 @@ fn l043_a_ceiling_list_past_its_bound_is_refused_before_any_lookup() {
                 .collect(),
             egress_hosts: (0..hosts).map(|i| format!("e{i}.foo.io:443")).collect(),
             tools: (0..tools).map(|i| format!("t{i}")).collect(),
+            profiles: vec![],
             max_lease_seconds: 3600,
             approvals: (0..approvals)
                 .map(|_| sandboxpolicy_api::Approval {
@@ -805,6 +807,7 @@ fn read_ceiling() -> ExposureCeilingSpec {
         }],
         egress_hosts: vec![],
         tools: vec![],
+        profiles: vec![],
         max_lease_seconds: 3600,
         approvals: vec![sandboxpolicy_api::Approval {
             role: Role::Security,
@@ -909,4 +912,209 @@ fn a_malformed_ceiling_serial_is_refused() {
 #[test]
 fn l045_is_in_the_rule_table() {
     assert!(RULES.iter().any(|(c, _)| *c == "L045"));
+}
+
+// ADR-0049: an endpoint host has one spelling, and a numeric one is an IP literal.
+
+/// A policy with `endpoint` as its one direct egress entry, on a K4.1 step that allows names.
+fn egress_spec(endpoint: &str) -> SandboxPolicySpec {
+    let mut spec = spec_with_groups(&["devs"]);
+    spec.egress = vec![sandboxpolicy_types::EgressRule {
+        endpoint: endpoint.to_string(),
+        rules: vec![],
+        key_exchange: Default::default(),
+    }];
+    spec
+}
+
+fn l007(endpoint: &str) -> Vec<Finding> {
+    let effective = knobs(&[("K4.1", Step::R1)]);
+    lint_policy(
+        &effective,
+        &egress_spec(endpoint),
+        &Ceilings::default(),
+        &BTreeSet::new(),
+    )
+    .into_iter()
+    .filter(|f| f.code == "L007")
+    .collect()
+}
+
+#[test]
+fn inet_aton_shorthand_is_an_ip_literal() {
+    for host in [
+        "2130706433",
+        "127.1",
+        "0x7f.0.0.1",
+        "0177.0.0.1",
+        "169.254.43518",
+        "0x7f000001",
+        "1.2.3.0x4",
+        "10.0.0.1",
+    ] {
+        let endpoint = format!("{host}:443");
+        assert_eq!(
+            endpoint_problem(&endpoint),
+            Some("an audience endpoint is a name, never an IP literal"),
+            "{endpoint} passed L017 as a name"
+        );
+        assert!(
+            l007(&endpoint)
+                .iter()
+                .any(|f| f.message.contains("direct-IP")),
+            "{endpoint} passed L007 as a name"
+        );
+    }
+}
+
+#[test]
+fn a_name_with_a_numeric_label_that_is_not_the_last_is_a_name() {
+    for endpoint in [
+        "0xdead.example.com:443",
+        "1.example.com:443",
+        "api-2.example_internal.io:8443",
+    ] {
+        assert_eq!(endpoint_problem(endpoint), None, "{endpoint}");
+        assert!(
+            l007(endpoint).is_empty(),
+            "{endpoint}: {:?}",
+            l007(endpoint)
+        );
+    }
+}
+
+#[test]
+fn an_endpoint_with_a_control_character_is_refused() {
+    let long_label = "a".repeat(64);
+    let long_host = vec!["abcdefghi"; 26].join(".");
+    let cases = [
+        "api\n::error::forged.example:443".to_string(),
+        "api\u{1b}[31m.example:443".to_string(),
+        "api\t.example:443".to_string(),
+        "api example.com:443".to_string(),
+        "API.example.com:443".to_string(),
+        "api.example.com.:443".to_string(),
+        ".api.example.com:443".to_string(),
+        "api..example.com:443".to_string(),
+        "caf\u{e9}.example:443".to_string(),
+        format!("{long_label}.example:443"),
+        format!("{long_host}:443"),
+    ];
+    for endpoint in &cases {
+        assert!(
+            endpoint_problem(endpoint).is_some(),
+            "{endpoint:?} passed L017"
+        );
+        assert!(!l007(endpoint).is_empty(), "{endpoint:?} passed L007");
+    }
+    // The bounds themselves pass: a 63-byte label, a 253-byte name.
+    let label = "a".repeat(63);
+    assert_eq!(endpoint_problem(&format!("{label}.example:443")), None);
+    let at_bound = format!("{}.io", vec!["abcdefghi"; 25].join("."));
+    assert_eq!(at_bound.len(), 252);
+    assert_eq!(endpoint_problem(&format!("{at_bound}o:443")), None);
+}
+
+#[test]
+fn l007_and_l017_name_the_lowercase_rule() {
+    assert!(RULES
+        .iter()
+        .any(|(c, m)| *c == "L017" && m.contains("lowercase name")));
+    assert!(RULES
+        .iter()
+        .any(|(c, m)| *c == "L007" && m.contains("lowercase name")));
+}
+
+// ADR-0048: the ceiling names the profiles it approves (L046).
+
+fn ceiling_listing(profiles: &[&str]) -> ExposureCeilingSpec {
+    ExposureCeilingSpec {
+        profiles: profiles.iter().map(|p| p.to_string()).collect(),
+        ..ceiling_with(&[])
+    }
+}
+
+#[test]
+fn l046_a_listed_profile_passes() {
+    let c = ceiling_listing(&["standard", "hardened"]);
+    assert!(lint_ceiling_profile(Some(&c), "standard", DataScope::Internal).is_empty());
+    let lab = ceiling_listing(&["lab"]);
+    assert!(lint_ceiling_profile(Some(&lab), "lab", DataScope::LabOnly).is_empty());
+}
+
+#[test]
+fn l046_a_profile_the_ceiling_does_not_list_is_refused() {
+    let c = ceiling_listing(&["standard"]);
+    for (profile, scope) in [("lab", DataScope::LabOnly), ("loose", DataScope::Internal)] {
+        let f = lint_ceiling_profile(Some(&c), profile, scope);
+        assert_eq!(codes(&f), ["L046"], "{profile}");
+        assert_eq!(f[0].severity, Severity::Error, "{profile}");
+    }
+}
+
+#[test]
+fn l046_with_none_listed_a_lab_profile_is_refused_and_any_other_warns() {
+    let c = ceiling_listing(&[]);
+    let lab = lint_ceiling_profile(Some(&c), "lab", DataScope::LabOnly);
+    assert_eq!(codes(&lab), ["L046"]);
+    assert_eq!(lab[0].severity, Severity::Error);
+    let standard = lint_ceiling_profile(Some(&c), "standard", DataScope::Internal);
+    assert_eq!(codes(&standard), ["L046"]);
+    assert_eq!(standard[0].severity, Severity::Warning);
+}
+
+#[test]
+fn l046_no_ceiling_is_left_to_l015() {
+    assert!(lint_ceiling_profile(None, "lab", DataScope::LabOnly).is_empty());
+}
+
+#[test]
+fn l043_a_ceiling_with_too_many_profiles_is_refused() {
+    let names: Vec<String> = (0..=MAX_CEILING_PROFILES)
+        .map(|i| format!("p{i}"))
+        .collect();
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let f = lint_exposure(
+        &MaxExposure::default(),
+        Some(&ceiling_listing(&refs)),
+        DataScope::Internal,
+    );
+    assert_eq!(l043(&f), ["profiles"]);
+    let at = &refs[..MAX_CEILING_PROFILES];
+    assert!(l043(&lint_exposure(
+        &MaxExposure::default(),
+        Some(&ceiling_listing(at)),
+        DataScope::Internal
+    ))
+    .is_empty());
+}
+
+#[test]
+fn l046_is_in_the_rule_table() {
+    assert!(RULES.iter().any(|(c, _)| *c == "L046"));
+}
+
+// ADR-0047: L012 is measured from the grant's creation.
+
+#[test]
+fn l012_is_measured_from_the_issued_instant_not_from_the_check() {
+    let hardened = builtin::profile("hardened").unwrap();
+    let issued: Timestamp = "2026-09-30T12:00:00Z".parse().unwrap();
+    let spec = KnobGrantSpec {
+        policy_ref: "p".into(),
+        knob: KnobId::new("K2.3"),
+        step: Step::R1,
+        owner: "o".into(),
+        reason: "r".into(),
+        // R1 grants may last 90 days; this one asks for 100.
+        expires_at: issued + SignedDuration::from_hours(HOURS_PER_DAY * 100),
+        approvals: vec![sandboxpolicy_api::Approval {
+            role: Role::PlatformOwner,
+            reference: "x".into(),
+        }],
+    };
+    assert_eq!(codes(&lint_grant(&hardened.knobs, &spec, issued)), ["L012"]);
+    // Eleven days on, the grant is no shorter: issued is still the same instant.
+    let later_issued = issued + SignedDuration::from_hours(HOURS_PER_DAY * 11);
+    assert!(lint_grant(&hardened.knobs, &spec, later_issued).is_empty());
 }

@@ -338,7 +338,12 @@ to `deploy/crds/`. What each kind is for is in [Concepts](../concepts/index.md).
 // ---- Metrics ----------------------------------------------------------------------------------
 
 /// A snapshot with one object in every state the gauges report, so every metric shows its labels.
-type Sample = (Vec<Arc<SandboxPolicy>>, Vec<Arc<KnobGrant>>);
+type Sample = (
+    Vec<Arc<SandboxPolicy>>,
+    Vec<Arc<KnobGrant>>,
+    Vec<Arc<SandboxAudience>>,
+    Vec<Arc<SandboxTrapCatalogue>>,
+);
 
 fn sample_snapshot() -> Option<Sample> {
     let ready = json!([{ "type": "Ready", "status": "True", "reason": "Published",
@@ -359,12 +364,37 @@ fn sample_snapshot() -> Option<Sample> {
         "status": { "phase": "Active" },
     }))
     .ok()?;
-    Some((vec![Arc::new(policy)], vec![Arc::new(grant)]))
+    let published = json!({ "bundleVersion": 1, "bundleNotAfter": "2026-01-01T01:00:00Z" });
+    let audience: SandboxAudience = serde_json::from_value(json!({
+        "apiVersion": "sandbox.firestoned.io/v1alpha2", "kind": "SandboxAudience",
+        "metadata": { "name": "a", "namespace": "n" },
+        "spec": {
+            "credential": { "backend": "secret", "placement": "gateway", "format": "bearer",
+                            "source": { "secretRef": { "name": "s", "tokenKey": "token" } } },
+            "endpoints": ["git.foo.io:443"], "rules": [{ "method": "GET", "path": "/r" }],
+            "maxTtlSeconds": 300
+        },
+        "status": published,
+    }))
+    .ok()?;
+    let catalogue: SandboxTrapCatalogue = serde_json::from_value(json!({
+        "apiVersion": "sandbox.firestoned.io/v1alpha2", "kind": "SandboxTrapCatalogue",
+        "metadata": { "name": "c", "namespace": "n" },
+        "spec": { "ports": [47311] },
+        "status": published,
+    }))
+    .ok()?;
+    Some((
+        vec![Arc::new(policy)],
+        vec![Arc::new(grant)],
+        vec![Arc::new(audience)],
+        vec![Arc::new(catalogue)],
+    ))
 }
 
 /// `(name as served, type, help, label names)` for every metric `/metrics` serves.
 fn metric_rows() -> Vec<(String, String, String, BTreeSet<String>)> {
-    let (policies, grants) = sample_snapshot().unwrap_or_default();
+    let (policies, grants, audiences, trap_catalogues) = sample_snapshot().unwrap_or_default();
     let now: Timestamp = "2026-01-01T00:30:00Z".parse().unwrap_or_default();
     let text = metrics::render(
         &Counters::default(),
@@ -372,6 +402,8 @@ fn metric_rows() -> Vec<(String, String, String, BTreeSet<String>)> {
             policies: &policies,
             profiles: &[],
             grants: &grants,
+            audiences: &audiences,
+            trap_catalogues: &trap_catalogues,
             now,
             bundle_lifetime: SignedDuration::from_hours(1),
         },

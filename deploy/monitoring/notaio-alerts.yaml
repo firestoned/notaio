@@ -1,0 +1,134 @@
+# Copyright (c) 2026 Erick Bourgeois, notaio
+# SPDX-License-Identifier: Apache-2.0
+#
+# notaio's alert rules, as a Prometheus Operator PrometheusRule. Optional: apply it where the
+# monitoring.coreos.com CRDs are installed,
+#
+#   kubectl apply -f deploy/monitoring/notaio-alerts.yaml
+#
+# and make sure your Prometheus selects it (kube-prometheus-stack selects PrometheusRules by the
+# `release` label of its Helm release unless `ruleSelectorNilUsesHelmValues` is false; add that
+# label here if yours needs it). Without the operator, copy `spec.groups` into a Prometheus rule
+# file. It is not part of the install manifest or of `kubectl apply -k deploy/monitoring`, so a
+# cluster without the operator installs notaio unchanged.
+#
+# Every metric these rules read is one notaio serves; `cargo test -p notaio --test monitoring`
+# fails when a rule names one that does not exist. See docs/src/guides/observability.md.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: notaio
+  namespace: notaio-system
+  labels:
+    app.kubernetes.io/name: notaio
+spec:
+  groups:
+    - name: notaio
+      rules:
+        - alert: NotaioFailOpenRefused
+          expr: increase(notaio_fail_open_total[1h]) > 0
+          labels:
+            severity: critical
+          annotations:
+            summary: "notaio refused to sign a bundle the evaluator produced ({{ $labels.check }}): a bug"
+        - alert: NotaioRelaxationPastExpiry
+          expr: notaio_relaxations_past_expiry > 0
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "An active relaxation is past its expiry"
+        - alert: NotaioSigningFailing
+          expr: sum by (kind) (increase(notaio_signing_failures_total[15m])) > 0
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "notaio cannot sign {{ $labels.kind }} bundles: is OpenBao sealed or unreachable?"
+        - alert: NotaioBundleNearExpiry
+          expr: >
+            notaio_bundle_expires_in_seconds
+              < on (pod) group_left () (0.25 * notaio_bundle_lifetime_seconds)
+          for: 1m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Bundle for {{ $labels.namespace }}/{{ $labels.policy }} has under a quarter of its lifetime left"
+        - alert: NotaioAudienceBundleNearExpiry
+          expr: >
+            notaio_audience_bundle_expires_in_seconds
+              < on (pod) group_left () (0.25 * notaio_bundle_lifetime_seconds)
+          for: 1m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Audience bundle for {{ $labels.namespace }}/{{ $labels.audience }} has under a quarter of its lifetime left"
+        - alert: NotaioTrapCatalogueBundleNearExpiry
+          expr: >
+            notaio_trap_catalogue_bundle_expires_in_seconds
+              < on (pod) group_left () (0.25 * notaio_bundle_lifetime_seconds)
+          for: 1m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Trap catalogue bundle {{ $labels.namespace }}/{{ $labels.catalogue }} has under a quarter of its lifetime left"
+        - alert: NotaioBundleRepublished
+          expr: sum by (kind) (increase(notaio_bundles_republished_total[15m])) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: "A published {{ $labels.kind }} bundle was missing or changed and was written again: something outside notaio deleted or edited it"
+        - alert: NotaioPoliciesNotPublished
+          expr: sum(notaio_policies{reason!="Published"}) > 0
+          for: 30m
+          labels:
+            severity: info
+          annotations:
+            summary: "Some sandbox policies are not published: see their Ready condition"
+        - alert: NotaioUndecodableObject
+          expr: increase(notaio_undecodable_objects_total[15m]) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: "A {{ $labels.kind }} does not decode and is skipped: see the controller log for its name"
+        - alert: NotaioVersionAnnotationIgnored
+          expr: increase(notaio_version_annotation_ignored_total[15m]) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: "A {{ $labels.kind }} bundle carried a version annotation no signed envelope backed: see the Warning Event on the object"
+        - alert: NotaioNoLeader
+          expr: sum(notaio_leader) != 1
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "notaio has {{ $value }} leaders: nothing is being signed, or two replicas both lead"
+        - alert: NotaioAdmissionNotInstalled
+          expr: min by (policy) (notaio_admission_installed) < 1
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Admission policy {{ $labels.policy }} is not installed or not enforcing: policy objects or their status can be changed outside GitOps"
+        - alert: NotaioDevelopmentSigner
+          expr: max(notaio_signer_configured{kind="development"}) == 1
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "notaio signs with a development key read from disk: for local experiments only, never production"
+        - alert: NotaioNoSigner
+          expr: max(notaio_signer_configured{kind="none"}) == 1
+          for: 30m
+          labels:
+            severity: info
+          annotations:
+            summary: "notaio has no signing key configured: policies are validated but no bundle is published"
+        - alert: NotaioDown
+          expr: absent(up{job=~".*notaio.*"} == 1)
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "No notaio replica is being scraped"

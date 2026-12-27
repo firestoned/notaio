@@ -79,7 +79,9 @@ spec:
             # Audience definitions (ADR-0020) are off while this is unset: SandboxAudience is not
             # reconciled and policies are checked as before. Set it to the platform audience
             # namespace, the same name the consumers are configured with, to turn them on; the
-            # namespace also needs the notaio-bundles Role (deploy/policy-namespace/).
+            # namespace also needs the notaio-bundles Role (deploy/policy-namespace/). Once any
+            # SandboxAudience exists, keep it set: unset while one exists, the controller refuses to
+            # start rather than check policies without their definitions.
             # - name: NOTAIO_AUDIENCE_PLATFORM_NAMESPACE
             #   value: sandbox-platform
             # The deployment's trap catalogue (ADR-0033) is off. Name the one SandboxTrapCatalogue

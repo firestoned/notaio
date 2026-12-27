@@ -210,16 +210,45 @@ pub async fn reconcile_audience(
     }
 
     let stale = refresh::is_stale(prev.bundle_not_after, ctx.bundle_lifetime, now);
+    // A published object deleted or changed under the controller is written again now, not at the
+    // next refresh (ADR-0051). Only when this reconcile would publish anyway.
+    let publishes = out.bundle.is_some() && ctx.signer.is_some() && !name_taken;
+    let found = published.as_ref().map(|c| refresh::Found {
+        version: cm_version,
+        digest: c
+            .metadata
+            .annotations
+            .as_ref()
+            .and_then(|a| a.get(ANN_DIGEST))
+            .map(String::as_str),
+        has_bundle: c
+            .data
+            .as_ref()
+            .is_some_and(|d| d.contains_key(AUDIENCE_BUNDLE_KEY)),
+    });
+    let republish = publishes
+        && refresh::needs_republish(
+            prev.bundle_version,
+            prev.bundle_digest.as_deref(),
+            found.as_ref(),
+        );
     let unchanged = same_modulo_expiry(&prev, &status)
-        && !(stale && status.bundle_not_after != prev.bundle_not_after);
+        && !(stale && status.bundle_not_after != prev.bundle_not_after)
+        && !republish;
     if unchanged {
-        let wait = refresh::next_check(
+        let mut wait = refresh::next_check(
             out.requeue_after,
             prev.bundle_not_after,
             ctx.bundle_lifetime,
             now,
         );
+        if publishes {
+            wait = wait.min(refresh::PUBLISHED_CHECK_EVERY);
+        }
         return Ok(Action::requeue(std_dur(wait)));
+    }
+    if republish {
+        tracing::warn!(audience = %name, namespace = %ns, configmap = %cm_name, "the published bundle is missing or does not match status: publishing it again");
     }
 
     if let (Some(bundle), Some(signer)) = (&out.bundle, &ctx.signer) {
@@ -244,6 +273,7 @@ pub async fn reconcile_audience(
             &Evaluated {
                 not_after: bundle.meta.not_after,
                 has_ceiling: true,
+                coverage: None,
                 findings: &out.findings,
                 active_grant_expiries: &[],
                 // An audience bundle signs no groups, and has none to sign.
@@ -277,7 +307,7 @@ pub async fn reconcile_audience(
             Ok(e) => e,
             Err(e) => {
                 // Fail closed: the previous bundle is still what consumers hold.
-                ctx.counters.signing_failures.inc();
+                ctx.counters.signing_failure(KIND_AUDIENCE);
                 refuse(
                     ctx,
                     &audience,
@@ -333,6 +363,9 @@ pub async fn reconcile_audience(
         )
         .await?;
         ctx.counters.bundles_published.inc();
+        if republish {
+            ctx.counters.republished(KIND_AUDIENCE);
+        }
     }
 
     Api::<SandboxAudience>::namespaced(ctx.client.clone(), &ns)

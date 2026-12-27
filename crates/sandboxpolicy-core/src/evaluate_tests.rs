@@ -45,6 +45,7 @@ fn ceiling() -> ExposureCeiling {
             audiences: vec![],
             egress_hosts: vec![],
             tools: vec![],
+            profiles: vec![],
             max_lease_seconds: u32::MAX,
             approvals: vec![Approval {
                 role: Role::Security,
@@ -246,4 +247,95 @@ fn a_raised_record_survives_a_ceiling_that_does_not_cover_the_policy() {
     assert!(o.bundle.is_none());
     assert_eq!(ready_reason(&o), "ExposureAboveCeiling");
     assert_eq!(o.status.ceiling_serial, Some(3));
+}
+
+// ADR-0047: a grant's lifetime is measured from its creation.
+
+/// A K2.3 R1 grant on `agent-default`, created at `created` and expiring `days` after `now()`.
+fn long_grant(created: Option<Timestamp>, days: i64) -> sandboxpolicy_api::KnobGrant {
+    let mut g = sandboxpolicy_api::KnobGrant::new(
+        "long",
+        sandboxpolicy_api::KnobGrantSpec {
+            policy_ref: "agent-default".into(),
+            knob: KnobId::new("K2.3"),
+            step: Step::R1,
+            owner: "o".into(),
+            reason: "r".into(),
+            expires_at: now() + SignedDuration::from_hours(24 * days),
+            approvals: vec![Approval {
+                role: Role::PlatformOwner,
+                reference: "x".into(),
+            }],
+        },
+    );
+    // The core crate does not name k8s-openapi's `Time`; it is read as the API server writes it.
+    g.metadata.creation_timestamp =
+        serde_json::from_value(serde_json::json!(created.map(|t| t.to_string()))).unwrap();
+    g
+}
+
+fn grant_at(at: Timestamp, g: &sandboxpolicy_api::KnobGrant) -> GrantResult {
+    let p = policy();
+    let mut profile = SandboxProfile::new("hardened", builtin::profile("hardened").unwrap());
+    profile.metadata.generation = Some(1);
+    let c = ceiling();
+    let ceilings = Ceilings::default();
+    let out = evaluate(&EvalInput {
+        now: at,
+        policy: &p,
+        profile: Some(&profile),
+        exposure_ceiling: Some(&c),
+        grants: std::slice::from_ref(g),
+        prev_version: None,
+        prev_digest: None,
+        prev_conditions: &[],
+        bundle_lifetime: SignedDuration::from_hours(1),
+        ceilings: &ceilings,
+        audiences: None,
+        includes: &[],
+        prev_ceiling_serial: None,
+    });
+    out.grants.into_iter().next().expect("one grant")
+}
+
+#[test]
+fn a_grant_rejected_for_l012_stays_rejected_as_time_passes() {
+    // R1 grants may last 90 days; this one, created now, asks for 100.
+    let g = long_grant(Some(now()), 100);
+    for days_on in [0, 11, 50, 99] {
+        let at = now() + SignedDuration::from_hours(24 * days_on);
+        let r = grant_at(at, &g);
+        assert_eq!(
+            r.phase,
+            GrantPhase::Rejected,
+            "day {days_on}: {}",
+            r.message
+        );
+        assert!(r.message.contains("L012"), "day {days_on}: {}", r.message);
+    }
+    // Inside the cap from creation, it applies.
+    assert_eq!(
+        grant_at(now(), &long_grant(Some(now()), 90)).phase,
+        GrantPhase::Active
+    );
+}
+
+#[test]
+fn a_creation_time_in_the_future_is_not_trusted() {
+    // Created "30 days from now" would allow an expiry 120 days out; it is measured from now.
+    let g = long_grant(Some(now() + SignedDuration::from_hours(24 * 30)), 100);
+    let r = grant_at(now(), &g);
+    assert_eq!(r.phase, GrantPhase::Rejected, "{}", r.message);
+    assert!(r.message.contains("L012"), "{}", r.message);
+}
+
+#[test]
+fn a_grant_with_no_creation_time_is_measured_from_now() {
+    assert_eq!(
+        grant_issued_at(&long_grant(None, 100), now()),
+        now(),
+        "no creationTimestamp: notaio lint, measured from the check"
+    );
+    let r = grant_at(now(), &long_grant(None, 100));
+    assert_eq!(r.phase, GrantPhase::Rejected, "{}", r.message);
 }

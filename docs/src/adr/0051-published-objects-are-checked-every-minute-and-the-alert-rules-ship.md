@@ -1,0 +1,1 @@
+--8<-- "adr/0051-published-objects-are-checked-every-minute-and-the-alert-rules-ship.md"

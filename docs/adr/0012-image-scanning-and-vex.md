@@ -3,7 +3,8 @@
 - **Status:** Accepted
 - **Date:** 2026-10-29
 - **Deciders:** Erick Bourgeois
-- **Amended:** 2026-12-05 (Decision #6, the review of statements against the current scan)
+- **Amended:** 2026-12-05 (Decision #6, the review of statements against the current scan);
+  2026-12-26 (Decision #6: a stale statement fails a release, ADR-0046)
 - **Related:** ADR-0009 (release images and their supply chain), whose follow-up this is; banlieue
   ADR-0006 (Grype, OpenVEX), whose curated VEX this follows; the threat-model mapping's gap "known
   vulnerabilities in notaio's image"
@@ -46,6 +47,12 @@ say-so is worse.
    covering a finding that has a fix, which wait only for a base image that carries it. The Build
    workflow shows both as warnings and does not fail on them; the rule and the manual steps are in
    `.claude/rules/vex-review.md`.
+
+   *Amended 2026-12-26 ([ADR-0046](0046-nothing-is-published-before-its-gates.md)):* on a
+   release the review runs with `VEX_REVIEW_STRICT=stale`, so a statement no finding matches fails
+   the release. A statement covering a finding with a fix still only warns: the fix may wait on a
+   rebuilt base, and the image gate fails on any fixable High or Critical a statement does not
+   cover.
 
 ## Consequences
 

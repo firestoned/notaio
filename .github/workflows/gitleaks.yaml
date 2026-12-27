@@ -38,5 +38,10 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # On a pull request the allowlist and the ignore list come from the base branch
+      # (ADR-0046): a pull request cannot allowlist its own finding. An allowlist change
+      # takes effect from the commit after it merges.
       - name: Scan the git history for secrets
+        env:
+          GITLEAKS_CONFIG_REF: ${{ github.event.pull_request.base.sha }}
         run: make gitleaks

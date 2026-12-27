@@ -1,0 +1,1 @@
+--8<-- "adr/0048-the-ceiling-names-the-profiles-it-approves.md"

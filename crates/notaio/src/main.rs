@@ -36,7 +36,7 @@ use notaio::decode;
 use notaio::http::Observed;
 use notaio::include::related;
 use notaio::leader::{wait_for_cache, while_holding, Elector, LeadError, CACHE_FILL_TIMEOUT};
-use notaio::metrics::{Counters, Snapshot};
+use notaio::metrics::{Counters, Snapshot, SIGNER_DEVELOPMENT, SIGNER_NONE};
 use notaio::watch::deserves_warning;
 use sandboxpolicy_api::{
     ExposureCeiling, KnobGrant, SandboxAudience, SandboxPolicy, SandboxProfile,
@@ -52,6 +52,11 @@ use traps::{error_trap_catalogue, reconcile_trap_catalogue, trap_catalogue_secre
 /// `notaio lint` exit codes (ADR-0006, decision 6). 0 is success.
 const EXIT_FINDINGS: u8 = 1;
 const EXIT_INPUT: u8 = 2;
+
+/// The longest a Kubernetes API response may stall before the request is given up (ADR-0050).
+/// Above a watch's server-side timeout (290 s) and the watcher's 5 s idle margin, so an idle watch
+/// is closed by the server or the watcher, never by this.
+const API_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
 
 fn main() -> ExitCode {
     // A bare `notaio` or a bad flag prints usage and exits 2, from clap.
@@ -74,6 +79,10 @@ struct Observer {
     policies: Store<SandboxPolicy>,
     profiles: Store<SandboxProfile>,
     grants: Store<KnobGrant>,
+    /// Only when audiences are on.
+    audiences: Option<Store<SandboxAudience>>,
+    /// Only when a trap catalogue is named.
+    trap_catalogues: Option<Store<SandboxTrapCatalogue>>,
     counters: Counters,
     bundle_lifetime: SignedDuration,
     ready: AtomicBool,
@@ -88,12 +97,24 @@ impl Observed for Observer {
         self.counters
             .leader
             .set(i64::from(self.leading.load(Ordering::Acquire)));
+        let audiences = self
+            .audiences
+            .as_ref()
+            .map(Store::state)
+            .unwrap_or_default();
+        let trap_catalogues = self
+            .trap_catalogues
+            .as_ref()
+            .map(Store::state)
+            .unwrap_or_default();
         notaio::metrics::render(
             &self.counters,
             &Snapshot {
                 policies: &self.policies.state(),
                 profiles: &self.profiles.state(),
                 grants: &self.grants.state(),
+                audiences: &audiences,
+                trap_catalogues: &trap_catalogues,
                 now: Timestamp::now(),
                 bundle_lifetime: self.bundle_lifetime,
             },
@@ -124,20 +145,16 @@ impl<K> Watched for K where
 {
 }
 
-/// A cache of every `K` `api` sees, and the watch that fills it. Watch errors are retried with
-/// backoff; an object that does not decode is skipped and counted (ADR-0037).
+/// A cache of every `K` `api` sees under `config`, and the watch that fills it. Watch errors are
+/// retried with backoff; an object that does not decode is skipped and counted (ADR-0037).
 fn cache<K: Watched>(
     api: Api<DynamicObject>,
+    config: watcher::Config,
     kind: &'static str,
     counters: &Counters,
 ) -> (Store<K>, impl std::future::Future<Output = ()>) {
     let (store, writer) = reflector::store();
-    let events = decode::watch(
-        api,
-        watcher::Config::default(),
-        Some(store.clone()),
-        counters.clone(),
-    );
+    let events = decode::watch(api, config, Some(store.clone()), counters.clone());
     let task = reflector::reflector(writer, events)
         .default_backoff()
         .touched_objects()
@@ -172,6 +189,22 @@ fn triggers<K: Watched>(
 ) -> impl futures::Stream<Item = Result<K, watcher::Error>> + Send {
     decode::watch::<K>(api, watcher::Config::default(), None, counters.clone()).touched_objects()
 }
+
+/// Whether the cluster holds any `SandboxAudience`, read with one list of at most one item. A
+/// cluster without the CRD holds none.
+async fn audiences_exist(api: &Api<DynamicObject>) -> anyhow::Result<bool> {
+    match api
+        .list_metadata(&kube::api::ListParams::default().limit(1))
+        .await
+    {
+        Ok(list) => Ok(!list.items.is_empty()),
+        Err(kube::Error::Api(e)) if e.code == HTTP_NOT_FOUND => Ok(false),
+        Err(e) => Err(anyhow::anyhow!("listing SandboxAudience objects: {e}")),
+    }
+}
+
+/// The status of a list for a resource the API server does not serve.
+const HTTP_NOT_FOUND: u16 = 404;
 
 fn run_lint(args: &LintArgs) -> ExitCode {
     let now = args.now.unwrap_or_else(Timestamp::now);
@@ -248,14 +281,24 @@ async fn run_controller() -> anyhow::Result<()> {
     )?;
     match &platform_namespace {
         Some(ns) => tracing::info!(platform_namespace = %ns, "audience definitions on (ADR-0020)"),
-        None => tracing::info!(
-            "{ENV_AUDIENCE_PLATFORM_NAMESPACE} unset: SandboxAudience is not reconciled"
+        None => tracing::warn!(
+            "{ENV_AUDIENCE_PLATFORM_NAMESPACE} unset: SandboxAudience is not reconciled, and no \
+             policy grant is checked against an audience definition (L027, L028, L014)"
         ),
     }
     let trap_catalogue =
         notaio::cli::trap_catalogue_name(std::env::var(ENV_TRAP_CATALOGUE).ok().as_deref())?;
     let signer = signer::from_env()?;
+    let counters = Counters::default();
+    // The signer kind is a gauge, so a development signer left in place is visible to an alert,
+    // not only to whoever reads the startup log (ADR-0051).
+    counters.set_signer(signer.as_ref().map_or(SIGNER_NONE, |s| s.kind()));
     match &signer {
+        Some(s) if s.kind() == SIGNER_DEVELOPMENT => tracing::warn!(
+            signer = %s.describe(),
+            "signing bundles with a DEVELOPMENT key read from disk: anyone who can read its Secret \
+             can sign; for local experiments only, never production (ADR-0004)"
+        ),
         Some(s) => tracing::info!(
             signer = %s.describe(),
             "signing bundles"
@@ -284,15 +327,38 @@ async fn run_controller() -> anyhow::Result<()> {
         }
     }
 
-    let kube_config = kube::Config::infer().await?;
+    let mut kube_config = kube::Config::infer().await?;
+    // A client that does not check the API server's certificate is refused (ADR-0050).
+    if let Some(warning) = notaio::tls::check_api_server(
+        kube_config.accept_invalid_certs,
+        kube_config.cluster_url.scheme_str(),
+    )? {
+        tracing::warn!("{warning}");
+    }
+    // Bound how long a response may stall, above the watches' own idle timeout, so a request that
+    // never answers is given up (ADR-0050). The Lease's requests have their own, shorter bound.
+    kube_config.read_timeout = Some(API_READ_TIMEOUT);
+    kube_config.reset_reader_on_write = true;
     spawn_tls_probes(&kube_config, signer.clone());
     let client = Client::try_from(kube_config)?;
     // Every audience definition, cached for both controllers, only when audiences are on.
-    let counters = Counters::default();
     let audiences_api = decode::api_all::<SandboxAudience>(client.clone());
-    let audience_cache = platform_namespace
-        .as_ref()
-        .map(|_| cache::<SandboxAudience>(audiences_api.clone(), "audience", &counters));
+    // Unset with audiences in the cluster is a dropped setting, not a choice (ADR-0020 decision 2,
+    // amended): refuse to start rather than check every policy without its definitions.
+    if platform_namespace.is_none() {
+        notaio::cli::audience_catalog_check(None, audiences_exist(&audiences_api).await?)?;
+    }
+    counters
+        .audience_catalog_enabled
+        .set(i64::from(platform_namespace.is_some()));
+    let audience_cache = platform_namespace.as_ref().map(|_| {
+        cache::<SandboxAudience>(
+            audiences_api.clone(),
+            watcher::Config::default(),
+            "audience",
+            &counters,
+        )
+    });
     let audience_store = audience_cache.as_ref().map(|(store, _)| store.clone());
     let elector = Elector::new(client.clone(), &namespace, &identity);
     // Whether the admission policies are installed (ADR-0040): a report on every replica, never a
@@ -328,9 +394,24 @@ async fn run_controller() -> anyhow::Result<()> {
     // The listener's own caches, one per kind, for readiness and the gauges. Not the
     // controllers' stores: a store's readiness wakes only one waiter, and the controller is
     // already waiting on its own, so a second waiter there could stall either of them.
-    let (policy_cache, policy_cache_task) = cache(policies.clone(), "policy", &counters);
-    let (profile_cache, profile_cache_task) = cache(profiles.clone(), "profile", &counters);
-    let (grant_cache, grant_cache_task) = cache(grants.clone(), "grant", &counters);
+    let (policy_cache, policy_cache_task) = cache(
+        policies.clone(),
+        watcher::Config::default(),
+        "policy",
+        &counters,
+    );
+    let (profile_cache, profile_cache_task) = cache(
+        profiles.clone(),
+        watcher::Config::default(),
+        "profile",
+        &counters,
+    );
+    let (grant_cache, grant_cache_task) = cache(
+        grants.clone(),
+        watcher::Config::default(),
+        "grant",
+        &counters,
+    );
     let exposure_ceilings = decode::api_all::<ExposureCeiling>(client.clone());
 
     let mut policy_controller =
@@ -449,6 +530,16 @@ async fn run_controller() -> anyhow::Result<()> {
 
     // The trap catalogue controller (ADR-0033), only when one is named: that object alone, in the
     // controller's own namespace. A catalogue anywhere else is never read.
+    // The listener's own cache of it too, for the expiry gauge on every replica (ADR-0051).
+    let trap_cache = trap_catalogue.as_deref().map(|name| {
+        cache::<SandboxTrapCatalogue>(
+            decode::api_namespaced::<SandboxTrapCatalogue>(client.clone(), &namespace),
+            watcher::Config::default().fields(&format!("metadata.name={name}")),
+            "trap catalogue",
+            &counters,
+        )
+    });
+    let trap_store = trap_cache.as_ref().map(|(store, _)| store.clone());
     let traps_task: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> =
         match trap_catalogue.as_deref() {
             Some(name) => {
@@ -484,6 +575,8 @@ async fn run_controller() -> anyhow::Result<()> {
         policies: policy_cache,
         profiles: profile_cache,
         grants: grant_cache,
+        audiences: audience_store.clone(),
+        trap_catalogues: trap_store,
         counters,
         bundle_lifetime: ctx.bundle_lifetime,
         ready: AtomicBool::new(false),
@@ -522,26 +615,32 @@ async fn run_controller() -> anyhow::Result<()> {
             task.await;
         }
     };
+    let trap_cache_task = async move {
+        if let Some((_, task)) = trap_cache {
+            task.await;
+        }
+    };
     let caches = tokio::spawn(async move {
         futures::join!(
             policy_cache_task,
             profile_cache_task,
             grant_cache_task,
-            audience_cache_task
+            audience_cache_task,
+            trap_cache_task
         );
     });
 
     // Only the Lease holder reconciles, signs and publishes (ADR-0011). The controllers are lazy
     // streams: nothing watches or reconciles until they are polled below.
     tracing::info!(%identity, %namespace, "notaio started: contending for the Lease");
-    tokio::select! {
-        () = elector.acquire() => {}
+    let since = tokio::select! {
+        at = elector.acquire() => at,
         () = shutdown_signal() => {
             server.abort();
             caches.abort();
             return Ok(());
         }
-    }
+    };
     // From here the Lease is renewed while the leader waits for its caches and while it works: the
     // wait must never stop the renewals (ADR-0011 decision 3, ADR-0037).
     let lead = async {
@@ -560,7 +659,7 @@ async fn run_controller() -> anyhow::Result<()> {
         Ok(())
     };
     // Losing the Lease ends the process; the pod restarts as a follower.
-    let outcome = while_holding(elector.hold(), lead).await;
+    let outcome = while_holding(elector.hold(since), lead).await;
     // A lost Lease is already someone else's. Otherwise (a clean shutdown, or a cache that never
     // filled) give it up, so the other replica takes over at once.
     if !matches!(outcome, Err(LeadError::Lost(_))) {

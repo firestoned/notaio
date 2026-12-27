@@ -6,6 +6,8 @@
 - **Deciders:** Erick Bourgeois
 - **Amended:** 2026-11-21 (decision 6: an audience that was never published refuses nothing, and
   the platform wins a tie between two changed audiences; decision 7: header values are checked);
+  2026-12-26 (decision 2: unset with SandboxAudience objects present, the controller refuses to
+  start; a warning and `notaio_audience_catalog_enabled` say which mode it runs in);
   2026-12-26 (decision 9: the verifier checks the content as signed, by ADR-0053)
 - **Related:** ADR-0002 (the bundle contract); ADR-0003 (distribution through a ConfigMap);
   ADR-0004 (signing key custody); ADR-0007 (the ExposureCeiling and Security's approval);
@@ -112,6 +114,14 @@ definition belongs beside them, delivered and signed the same way.
    definition half of `L014`: policies behave exactly as before this ADR. Setting it turns all of
    them on together. This is what lets an existing installation upgrade, and a consumer run its
    shadow period (mediatore ADR-0055), before any definition exists.
+
+   *Amended 2026-12-26:* opt-in means before any definition exists, not after. If the variable is
+   unset and the cluster holds any `SandboxAudience`, the controller refuses to start and says
+   why: a variable dropped in an upgrade or a Deployment patch would otherwise switch `L027`,
+   `L028` and the definition half of `L014` off for every policy, with an `info` line. Unset with
+   none present, it starts, logs a warning, and `notaio_audience_catalog_enabled` is 0. The check
+   runs once at start; an audience created later, with the variable still unset, is not reconciled
+   and is caught at the next start. To turn audiences off, delete every `SandboxAudience` first.
 
 3. **A team audience is locked to its namespace.** It is usable only by a sandbox in the same
    namespace, and granted only by a `SandboxPolicy` in the same namespace. Nothing extends it:

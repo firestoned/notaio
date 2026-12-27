@@ -2,6 +2,207 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-26 22:00] - Bounded Lease and API requests, published objects restored, alert rules shipped (ADR-0050, ADR-0051)
+
+**Author:** Erick Bourgeois
+
+### Added
+- `docs/adr/0050-the-leader-and-the-api-server-connection-trust-no-value-they-cannot-bound.md` and
+  `docs/adr/0051-published-objects-are-checked-every-minute-and-the-alert-rules-ship.md`, with
+  site stubs, index rows and nav entries. ADR-0050 amends ADR-0011 (decisions 2 to 4) and ADR-0031
+  (decision 1); ADR-0051 amends ADR-0010 (decision 4). CALM step deferred; `docs/architecture.md`
+  records both.
+- `deploy/monitoring/notaio-alerts.yaml`: the alert rules as an optional Prometheus Operator
+  `PrometheusRule`, outside the install manifest and the dashboard's kustomization; new alerts
+  `NotaioAudienceBundleNearExpiry`, `NotaioTrapCatalogueBundleNearExpiry`,
+  `NotaioBundleRepublished`, `NotaioVersionAnnotationIgnored`, `NotaioDevelopmentSigner`,
+  `NotaioNoSigner`. `crates/notaio/tests/monitoring.rs` parses it in `make test` and fails when a
+  rule reads a metric the controller does not serve. Checked once with `promtool check rules`
+  (Prometheus v3.5.0): 15 rules.
+- Metrics: `notaio_audience_bundle_expires_in_seconds{namespace,audience}`,
+  `notaio_trap_catalogue_bundle_expires_in_seconds{namespace,catalogue}` (from a listener cache of
+  the one named catalogue, so every replica reports it), `notaio_bundles_republished_total{kind}`,
+  `notaio_signer_configured{kind}`.
+- `leader.rs`: `MAX_LEASE_SECONDS`, `MAX_RENEW_AHEAD`, `effective_duration`, `lease_problem`,
+  `keep_renewed` (the renewal loop, testable with a stalled renewal), `Elector::observe`.
+- `refresh.rs`: `PUBLISHED_CHECK_EVERY` (60 s) and `needs_republish`.
+- `tls.rs`: `check_api_server`.
+- Tests: `leader_tests` (`a_lease_renewed_in_year_9999_does_not_panic`,
+  `an_absurd_lease_duration_is_capped`, `a_zero_or_negative_lease_duration_counts_as_ours`,
+  `a_renew_time_ahead_by_less_than_the_skew_allowance_is_taken_as_written`,
+  `hold_gives_up_when_a_renew_request_hangs`, `the_deadline_counts_from_when_the_lease_was_won`,
+  and others); `metrics_tests` (`audience_and_catalogue_expiry_are_exported`,
+  `the_signer_kind_is_exported`, `signing_failures_are_counted_by_kind_from_zero`,
+  `republished_objects_are_counted_by_kind_from_zero`); `refresh_tests` (`needs_republish`);
+  `tls_tests` (`the_provider_carries_tls13_suites_only`,
+  `a_client_with_default_versions_refuses_a_tls12_server`, `insecure_skip_tls_verify_is_refused`);
+  e2e `e2e_leader::a_lease_with_values_out_of_range_is_taken_over`,
+  `e2e_bundle::a_deleted_bundle_configmap_is_republished_within_a_minute`,
+  `e2e_install::the_signer_kind_and_the_per_kind_series_are_served`.
+
+### Changed
+- The elector bounds a Lease's duration (1 to 150 s, otherwise 15 s) and renew time (more than
+  15 s ahead counts from when the replica first saw the Lease), with checked arithmetic, so no
+  Lease value can panic a replica or park it. Each renewal is bounded by what is left of the 10 s
+  deadline since the last successful renewal was sent; `acquire` returns when its winning write
+  was sent, and `hold` takes it. `acquire` attempts and the release are bounded by 10 s too. A
+  change of holder is logged once (`warn` when it took the Lease from this replica), and a Lease
+  whose values are not taken as written is logged at `warn` with its holder.
+- The kube client gets a 300 s read timeout, reset on each write, above the watches' 290 s.
+- The crypto provider keeps TLS 1.3 cipher suites only, so every client, the kube client included,
+  is TLS 1.3 only with or without `NOTAIO_TLS_REQUIRE_PQ`.
+- A kubeconfig with `insecure-skip-tls-verify` stops the controller at startup; a plain `http` API
+  server URL logs a warning.
+- Policy, audience and trap catalogue reconciles requeue an unchanged published object after at most
+  60 s, and sign and write it again when it is missing, has no bundle, or carries a version or
+  digest other than status records. No RBAC change: the reconcile already `get`s the object.
+- `notaio_signing_failures_total` carries `kind`, every kind present from 0.
+- A development signer logs its startup line at `warn`.
+- Docs: `docs/src/guides/observability.md` (includes the shipped rules instead of copying them),
+  `docs/src/guides/troubleshooting.md`, `docs/architecture.md`, ADR-0010, ADR-0011, ADR-0031,
+  `docs/src/reference/metrics.md` (generated).
+- Threat model pass: stamp bumped to ADR-0050 and ADR-0051; the T8.2 signing key, post-quantum key
+  exchange, metrics and "notaio's own record" rows changed; the two monitoring rows under "Not
+  covered yet" merged and narrowed; every other row walked, unchanged; no AIR control moved.
+
+### Why
+A value written into the Lease, or a request that never answers, must not decide how long the
+controller stops signing or whether two replicas lead. A bundle object removed under the
+controller should come back in a minute, not half a lifetime later, and every published kind, and
+the signer in use, should be visible to an alert that ships with notaio.
+
+### Impact
+- [ ] Breaking change: no for in-cluster installs. Running the controller with a kubeconfig that sets
+  `insecure-skip-tls-verify` no longer starts. A PromQL query that matched the bare
+  `notaio_signing_failures_total` series without aggregating now sees one series per kind.
+- [x] Requires cluster rollout: the new image. Applying `deploy/monitoring/notaio-alerts.yaml` is
+  optional.
+- API load: one reconcile a minute per published object while nothing changes (reads only).
+
+## [2026-12-26 21:00] - Grant lifetime from creation; ceilings name profiles; one spelling per endpoint host (ADR-0047, ADR-0048, ADR-0049)
+
+**Author:** Erick Bourgeois
+
+### Added
+- ADR-0047 (a grant's lifetime is measured from its creation, and re-activation is an Event),
+  ADR-0048 (the ceiling names the profiles it approves), ADR-0049 (an endpoint host has one
+  spelling, and a numeric one is an IP literal), each with its site stub, index row and nav entry.
+  ADR-0010 amended (decision 4: the fail-open guard's `grant-clamp` and `ceiling-coverage` checks,
+  `notaio_audience_catalog_enabled`; decision 5: the `Applied` grant Event). ADR-0020 amended
+  (decision 2: unset with audiences present, the controller refuses to start). CALM step deferred;
+  `docs/architecture.md` records the changes.
+- `ExposureCeilingSpec.profiles` (at most 16, `MAX_CEILING_PROFILES`, L043) and lint rule L046
+  (`lint_ceiling_profile`): a policy whose profile the ceiling does not list publishes nothing; with
+  none listed, a `LabOnly` profile publishes nothing and any other publishes with a warning, named on
+  the policy's `Valid` condition and in `notaio lint`. CRDs regenerated.
+- The fail-open guard (`crates/notaio/src/guard.rs`) recomputes ceiling coverage from the compiled
+  content alone (`ceiling-coverage`) and checks `notAfter` against every applied grant's expiry
+  (`grant-clamp`); both are `notaio_fail_open_total{check}` labels from the start.
+- `KnobGrant` Event `Applied` (Normal) when a grant applies after being `Rejected` or `Expired`.
+- `notaio_audience_catalog_enabled` gauge; `cli::audience_catalog_check`.
+- Tests: `lint_tests` (`inet_aton_shorthand_is_an_ip_literal`,
+  `an_endpoint_with_a_control_character_is_refused`, the L046 cases, the L043 profile bound,
+  `l012_is_measured_from_the_issued_instant_not_from_the_check`), `evaluate_tests`
+  (`a_grant_rejected_for_l012_stays_rejected_as_time_passes`,
+  `a_creation_time_in_the_future_is_not_trusted`), `tests/evaluate.rs`
+  (`a_profile_the_ceiling_does_not_list_publishes_nothing` and two more), `guard_tests`
+  (`exposure_above_the_ceiling_is_refused_even_if_evaluate_missed_it` and three more),
+  `events_tests::rejected_to_active_records_an_event`,
+  `cli_tests::audiences_present_but_catalog_unset_is_refused`, `metrics_tests`, and
+  `tests/lint.rs::text_output_escapes_control_characters`. Each was checked to fail when its rule
+  is weakened.
+
+### Changed
+- L012 measures a grant's lifetime from its `creationTimestamp`, no later than now (`now` when it
+  has none, as in `notaio lint`): a grant refused for its lifetime stays refused as time passes, and
+  moving `expiresAt` out cannot extend one past its step's cap. `lint_grant` takes the issued
+  instant; `evaluate::grant_issued_at` supplies it.
+- L007 and L017: an endpoint host is a lowercase name (a-z, 0-9, `-`, `_`, labels of 1 to 63 bytes
+  between single dots, at most 253 bytes; no upper case, trailing dot, whitespace or control
+  character), and a host whose last label is numeric (decimal or `0x` hex) is an IP literal, which
+  covers every `inet_aton` shorthand.
+- `notaio lint` text output escapes control characters and the Unicode line and paragraph
+  separators in every field.
+- The controller logs a warning, not an info line, when `NOTAIO_AUDIENCE_PLATFORM_NAMESPACE` is
+  unset, and refuses to start when it is unset and any `SandboxAudience` exists.
+- `make kind-e2e-audience` deletes every `SandboxAudience` before it unsets the namespace.
+- Examples: both ExposureCeilings list their profile. Docs: concepts (ceilings, grants, policies,
+  audiences), guides (install upgrade warning, grant a relaxation, platform audiences,
+  observability, troubleshooting), `deploy/controller/20-deployment.yaml` comment,
+  `docs/architecture.md`, generated reference pages.
+
+### Threat model pass
+- Full pass over `docs/threat-model-mapping.md`, stamp extended to ADR-0047 to ADR-0049. Rows
+  changed: per-step lifetime caps, toxic combinations, egress and direct IP, the ceiling comparison
+  (it now names the profile), the fail-open guard, the audience definition. Every other row walked
+  and unchanged; no RBAC change. AIR `mi-6` gains L046; `make air` regenerated.
+
+### Before upgrading
+- A grant renewed by editing `expiresAt` past its cap from creation turns `Rejected` (L012): replace
+  it with a new grant. An endpoint with an upper-case letter, a trailing dot or a numeric last
+  label stops its policy or audience (L017, L007). A policy on a `LabOnly` profile stops until its
+  ceiling lists the profile. With audiences in the cluster, keep the namespace variable set.
+
+## [2026-12-26 20:00] - Nothing is published before its gates; the inputs to a build are pinned (ADR-0046)
+
+**Author:** Erick Bourgeois
+
+### Added
+- `docs/adr/0046-nothing-is-published-before-its-gates.md`, with its site stub, index row and nav
+  entry. Amends ADR-0009 (decisions 2 and 3: tags and the signature after the scan) and ADR-0012
+  (decision 6: a stale statement fails a release). CALM step deferred; `docs/architecture.md`
+  ("Building and publishing notaio") records it.
+- `build.yaml` job `publish`: needs `scan`; signs the image by digest (`make image-sign`) and points
+  `main-<date>`, `latest`, `vX.Y.Z` and `vX.Y` at it (`make image-tag`, which reads each tag back and
+  fails on any other digest).
+- `make workflow-gates-check` / `workflow-gates-test` (`scripts/check_workflow_gates.py`): every
+  `build.yaml` job with a write permission needs `verify-commits`, `lint`, `test`, `security` and
+  `cargo-deny`; a job that signs, tags or uploads a release needs `scan`; no job before `scan` sets a
+  pulled tag or signs.
+- `rust-toolchain.toml` (1.101.0, clippy, rustfmt) and `make toolchain-pinned-check` /
+  `toolchain-pinned-test` (`scripts/check_toolchain_pin.py`): the channel is an exact release and
+  every `dtolnay/rust-toolchain` step passes the same `toolchain:`.
+- `make sast-gate` / `sast-gate-test` (`scripts/check_sarif_gate.py`) and a `gate` job in
+  `sast.yaml`: fails on an unsuppressed error-level Semgrep result.
+- `make ci-code-changed-test`: fixture paths for the CI filter (`.cargo/config.toml`,
+  `rust-toolchain.toml`, every workflow, `docs/air/`, `docs/src/reference/` run the build).
+- `fuzz/`: cargo-fuzz targets `verify_envelope`, `verify_signed_payload`, `jcs_canonicalize`
+  (canonical form is a fixed point) and `floor_file`; `make fuzz-smoke` (`FUZZ_SECONDS`, nightly
+  toolchain, `cargo-fuzz`). Its own workspace, not in CI; `Cargo.lock` not tracked. New dependency
+  for that crate only: `libfuzzer-sys` 0.4 (MIT OR Apache-2.0 OR NCSA).
+- `deny.toml` `[bans] deny`: `ring`, `openssl`, `openssl-sys`, `native-tls`.
+
+### Changed
+- `make ci-code-changed`: a pull request runs every build job unless every path it touches is
+  documentation (`CI_DOCS_ONLY_RE`, minus `CI_DOCS_EXCEPT_RE`); renames count both paths.
+  `e2e.yaml`'s `paths:` is the same allowlist, negated.
+- `build.yaml`: `docker` needs `lint`, `test`, `security` and `cargo-deny`, pushes `sha-<commit>`
+  only, and no longer signs; `release-binaries` needs the same gates; `upload-release-assets`
+  needs `publish`. The test job runs the new checks and gets PyYAML from `make python-tools`
+  (hash-pinned) instead of `pip install pyyaml`. Every toolchain step passes `toolchain: 1.101.0`
+  (also `e2e.yaml`).
+- `build.yaml` scan: the VEX review runs with `VEX_REVIEW_STRICT=stale` on a release, and the image
+  gate runs even when the review failed. `scripts/check_vex_review.py` takes `--strict=stale`;
+  `make vex-review VEX_REVIEW_STRICT=stale`. `.claude/rules/vex-review.md` updated.
+- `scripts/dependabot_classify.py`: holds an update to a crypto or TLS crate (`SENSITIVE_CRATES`,
+  `SENSITIVE_PREFIXES`) and any 0.x minor or 0.0.x patch, for every dependency of a group
+  (`UPDATED_DEPENDENCIES_JSON` from fetch-metadata's `updated-dependencies-json`); a writer's
+  approval releases it.
+- `dependabot-auto-merge.yaml`: a review that is not an approval runs in its own concurrency group,
+  so it no longer cancels a running gate.
+- `sast.yaml`: Semgrep runs without `--error || true`, so a failed scan fails the job.
+- `make gitleaks`: `GITLEAKS_CONFIG_REF` reads `.gitleaks.toml` and `.gitleaksignore` from a ref;
+  `gitleaks.yaml` sets it to a pull request's base.
+- `make kind-install`: checks the download against `KIND_SHA256_<os>_<arch>` pinned in the
+  Makefile, not a checksum file from the same release.
+- `.claude/rules/github-workflows.md`: "Nothing Publishes Before Its Gates".
+
+### Threat model pass
+- Full pass over `docs/threat-model-mapping.md`, stamp bumped to ADR-0046. Rows changed: the
+  integrity of notaio's own image, known vulnerabilities, T5.4 (fuzz targets), the controller's
+  post-quantum TLS (`ring` banned). One "Not covered yet" row added: budget ceilings. Every other row
+  walked and unchanged; no RBAC, admission or listener change; no AIR control moved.
+
 ## [2026-12-26 20:00] - OpenBao custody keeps no standing root token; the audience verifier checks content as signed (ADR-0052, ADR-0053)
 
 **Author:** Erick Bourgeois

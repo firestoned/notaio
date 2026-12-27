@@ -18,6 +18,10 @@ pub const MAX_CEILING_EGRESS_HOSTS: usize = MAX_EGRESS * (1 + MAX_INCLUDES);
 /// The most tools a ceiling lists (ADR-0039), on the same reasoning.
 pub const MAX_CEILING_TOOLS: usize = MAX_TOOLS * (1 + MAX_INCLUDES);
 
+/// The most profiles a ceiling names (ADR-0048, L043). A policy names one profile; the list is for
+/// the few a ceiling lets it move between, and a long one approves nothing in particular.
+pub const MAX_CEILING_PROFILES: usize = 16;
+
 /// The annotation that carries an ExposureCeiling's serial (ADR-0043): a decimal integer from 1 to
 /// 2^53 - 1, raised by the policy repository on every change to the ceiling. It is in the object, so
 /// it is in whatever Security signs. notaio refuses a ceiling whose serial is below the highest it
@@ -79,6 +83,12 @@ pub struct ExposureCeilingSpec {
     #[serde(default)]
     #[schemars(length(max = MAX_CEILING_TOOLS))]
     pub tools: Vec<String>,
+    /// The `SandboxProfile` names the policy may use (ADR-0048), at most 16 (L043). A policy whose
+    /// `profileRef` is not listed publishes nothing (lint L046). Empty approves no `LabOnly`
+    /// profile, and any other with an L046 warning, until every ceiling lists its profiles.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(length(max = MAX_CEILING_PROFILES))]
+    pub profiles: Vec<String>,
     /// The longest lease, in seconds.
     pub max_lease_seconds: u32,
     /// Must include one from the `Security` role (lint L016), at most 16 (L043).

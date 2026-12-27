@@ -4,7 +4,13 @@
 - **Date:** 2026-10-23
 - **Deciders:** Erick Bourgeois
 - **Amended:** 2026-12-21 (Decisions 4 and 6: `notaio_admission_installed{policy}`, and a named
-  `get` on the two admission policies and their bindings, ADR-0040)
+  `get` on the two admission policies and their bindings, ADR-0040); 2026-12-26 (Decision 4: the
+  fail-open guard rechecks ceiling coverage and the grant clamp, ADR-0048; `notaio_audience_catalog_enabled`,
+  ADR-0020; decision 5: a grant re-activated records `Applied`, ADR-0047)
+  `get` on the two admission policies and their bindings, ADR-0040); 2026-12-26 (Decision 4:
+  expiry gauges for audiences and the trap catalogue, `kind` on signing failures,
+  `notaio_bundles_republished_total{kind}`, `notaio_signer_configured{kind}`, shipped alert rules,
+  [ADR-0051](0051-published-objects-are-checked-every-minute-and-the-alert-rules-ship.md))
 - **Related:** ROADMAP M2 ("health endpoints, Prometheus metrics, Kubernetes Events"); the
   threat model's metric "relaxations past their expiry: 0" and its relaxation dashboard;
   ADR-0004 (the signer, whose failures these report); ADR-0007 (exposure ceilings)
@@ -73,11 +79,30 @@ write that cannot reach a policy object.
    `notaio_admission_installed{policy}`: 1 when the admission policy and its binding are installed
    and enforcing, 0 otherwise. **Must be 1.** Not computed from a cache: each replica reads the two
    policies at startup and every five minutes.
+   *Amended 2026-12-26:* the fail-open guard also recomputes, from the compiled bundle alone, that
+   the ceiling covers it (`ceiling-coverage`: a Security approval; the profile listed, or with none
+   listed not `LabOnly`, [ADR-0048](0048-the-ceiling-names-the-profiles-it-approves.md); every
+   audience in the ceiling with no more access, no longer a token, only approved endpoints, a
+   `LabOnly` classification under a `LabOnly` profile, and read rules only under an approved
+   `Read`; every egress host and tool approved; the lease no longer) and that `notAfter` is no later
+   than the earliest expiry of a grant it applies (`grant-clamp`). It does not repeat the checks
+   that need an audience's definition (the definition half of L014, L044 on an empty `rules`).
+   `notaio_audience_catalog_enabled`: 1 when the platform audience namespace is set, 0 when it is
+   not ([ADR-0020](0020-sandbox-audience.md), decision 2, amended).
+   *Amended 2026-12-26 ([ADR-0051](0051-published-objects-are-checked-every-minute-and-the-alert-rules-ship.md)):*
+   `notaio_audience_bundle_expires_in_seconds{namespace,audience}` and
+   `notaio_trap_catalogue_bundle_expires_in_seconds{namespace,catalogue}`;
+   `notaio_signing_failures_total{kind}`; `notaio_bundles_republished_total{kind}`, published
+   objects found missing or changed and written again; `notaio_signer_configured{kind}`. The
+   alert rules ship as `deploy/monitoring/notaio-alerts.yaml`.
 5. **Events.** notaio records `events.k8s.io/v1` Events on transitions only, never on every
    reconcile: a new bundle version (`Published`), a `Ready` reason change to a failure
    (`SigningFailed`, `FailOpenRefused`, or the evaluator's reason), a grant becoming `Expired` or
    `Rejected`, and a profile becoming invalid. A failure to record an Event is logged and never
    fails a reconcile.
+   *Amended 2026-12-26 ([ADR-0047](0047-a-grant-lifetime-is-measured-from-its-creation.md)):* a
+   grant that becomes `Active` after being `Rejected` or `Expired` records a Normal Event, reason
+   `Applied`.
 6. **RBAC.** The ClusterRole gains `create` and `patch` on `events.k8s.io` `events`, which is what
    the event recorder needs, and nothing else: no `update`, `delete`, `get` or `list`, and no
    core-group events. Policy objects stay read plus status.

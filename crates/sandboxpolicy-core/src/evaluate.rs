@@ -154,6 +154,17 @@ pub fn condition(
     }
 }
 
+/// The instant a grant was issued, for L012 (ADR-0047): its `creationTimestamp`, which the API
+/// server sets, and never later than `now`, so a creation time in the future (clock skew, or one
+/// written into a file `notaio lint` reads) buys no lifetime. Without one, as in `notaio lint`,
+/// `now`.
+pub fn grant_issued_at(g: &KnobGrant, now: Timestamp) -> Timestamp {
+    g.metadata
+        .creation_timestamp
+        .as_ref()
+        .map_or(now, |t| t.0.min(now))
+}
+
 fn full_knobs(effective: &BTreeMap<KnobId, Step>) -> BTreeMap<KnobId, Step> {
     REGISTRY
         .iter()
@@ -404,7 +415,7 @@ pub fn evaluate(input: &EvalInput<'_>) -> EvalOutput {
             });
             continue;
         }
-        let mut f = lint::lint_grant(&profile.spec.knobs, &g.spec, now);
+        let mut f = lint::lint_grant(&profile.spec.knobs, &g.spec, grant_issued_at(g, now));
         if let Some(other) = granted.get(&g.spec.knob) {
             f.push(Finding {
                 code: "L011",
@@ -698,6 +709,12 @@ pub fn evaluate(input: &EvalInput<'_>) -> EvalOutput {
         input.exposure_ceiling.map(|c| &c.spec),
         profile.spec.data_scope,
     ));
+    // The profile is part of what the ceiling approves (ADR-0048, L046).
+    gate.extend(lint::lint_ceiling_profile(
+        input.exposure_ceiling.map(|c| &c.spec),
+        &content.profile.name,
+        profile.spec.data_scope,
+    ));
     // A definition opens nothing on its own: its endpoints and lifetime need the ceiling too.
     if let Some(catalog) = input.audiences {
         gate.extend(lint_definitions_against_ceiling(
@@ -731,6 +748,9 @@ pub fn evaluate(input: &EvalInput<'_>) -> EvalOutput {
             requeue_after: requeue,
         };
     }
+    // The gate's warnings (L046 with no profiles listed) publish, and are named like the policy's.
+    findings.extend(gate);
+    let valid_msg = lint::valid_message("policy", &findings);
 
     let refused = |e: &BundleError| {
         vec![

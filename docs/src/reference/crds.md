@@ -168,6 +168,7 @@ The approved maximum exposure of the SandboxPolicy with the same name and namesp
 | `audiences[].traps.body` | string: `match`, `skip` |  | `match` (the default) or `skip`. |
 | `egressHosts` | array of string |  | `host:port`, as in `status.maxExposure.egressHosts`, at most 320 (L043). |
 | `maxLeaseSeconds` | integer | yes | The longest lease, in seconds. |
+| `profiles` | array of string |  | The `SandboxProfile` names the policy may use (ADR-0048), at most 16 (L043). A policy whose `profileRef` is not listed publishes nothing (lint L046). Empty approves no `LabOnly` profile, and any other with an L046 warning, until every ceiling lists its profiles. |
 | `tools` | array of string |  | Tool names, at most 320 (L043). |
 
 ## SandboxAudience

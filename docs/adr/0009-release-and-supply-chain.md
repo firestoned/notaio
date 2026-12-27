@@ -4,7 +4,8 @@
 - **Date:** 2026-10-23
 - **Deciders:** Erick Bourgeois
 - **Amended:** 2026-12-21 (Decision 6: a patch release does not bump `Cargo.toml`); 2026-12-21
-  (Decision 5: the admission policies are a signed release asset, ADR-0040)
+  (Decision 5: the admission policies are a signed release asset, ADR-0040); 2026-12-26
+  (Decisions 2 and 3: tags and the signature only after the gates and the scan, ADR-0046)
 - **Related:** banlieue ADR-0006 (release and supply-chain pipeline), whose core this ports; ROADMAP
   M2 ("image build, signing and provenance; pin the deployment by digest")
 
@@ -33,8 +34,13 @@ does not need yet.
    so a fork's pull request needs no write access. A push to `main` publishes `sha-<short sha>`,
    `main-<date>` and `latest`. A published GitHub Release publishes `v<X.Y.Z>` and `v<X.Y>`, built
    with the workspace version set to the tag's.
+
+   *Amended 2026-12-26 ([ADR-0046](0046-nothing-is-published-before-its-gates.md)):* the image
+   job needs lint, the tests, the audit and cargo-deny, and pushes `sha-<short sha>` only. The
+   other tags are set by a `publish` job that needs the image scan, pointed at the scanned digest.
 3. **Every published image is signed and attested by digest:**
-   - a keyless Cosign signature (GitHub's OIDC identity for this workflow, no key to hold);
+   - a keyless Cosign signature (GitHub's OIDC identity for this workflow, no key to hold),
+     made by the `publish` job once the scan passed (amended 2026-12-26, ADR-0046);
    - BuildKit's SBOM and provenance attestations, attached to the image;
    - a GitHub build-provenance attestation (`actions/attest-build-provenance`);
    - a CycloneDX SBOM of the image, kept as a workflow artifact and, for a release, a release

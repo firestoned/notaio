@@ -69,6 +69,11 @@ Each valid audience is published to `<audience>-audience` beside it:
 kubectl get sandboxaudiences -A
 ```
 
+Once any `SandboxAudience` exists, the variable has to stay set: a controller started without it
+while audiences exist refuses to start and says why, since it would otherwise check every policy
+without its audiences' definitions. To turn audience definitions off, delete every
+`SandboxAudience` first, then unset the variable.
+
 Then configure each consumer with the same namespace and the same trusted signing keys, Ed25519
 and ML-DSA-65 (mediatore's
 documentation has its side, including a shadow period that compares the bundles with its file).
