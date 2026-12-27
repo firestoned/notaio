@@ -30,6 +30,16 @@ allow = [
 
 [bans]
 multiple-versions = "warn"
+# Crypto and TLS providers notaio does not use, banned so that one arriving through a new
+# dependency or feature fails here instead of going unnoticed (ADR-0046). The controller's TLS
+# provider is aws-lc-rs (ADR-0031); mediatore bans ring outright, and `make bundle-deps-check`
+# keeps all of these out of the bundle crate's own tree. Lifting one needs an ADR.
+deny = [
+  { crate = "ring", reason = "not the TLS provider (aws-lc-rs is); mediatore bans it (ADR-0046)" },
+  { crate = "openssl", reason = "a second, C, TLS stack beside rustls (ADR-0046)" },
+  { crate = "openssl-sys", reason = "a second, C, TLS stack beside rustls (ADR-0046)" },
+  { crate = "native-tls", reason = "a second TLS stack beside rustls (ADR-0046)" },
+]
 
 [sources]
 unknown-registry = "deny"

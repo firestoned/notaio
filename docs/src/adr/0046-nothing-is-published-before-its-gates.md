@@ -1,0 +1,1 @@
+--8<-- "adr/0046-nothing-is-published-before-its-gates.md"

@@ -5,7 +5,8 @@
 # On every Dependabot pull request, run the e2e gate (via the reusable
 # e2e.yaml). If it passes:
 #   - patch / minor updates  -> enable auto-merge (squash).
-#   - major updates          -> leave the PR OPEN and comment, for manual review.
+#   - major updates, and any update to a crypto or TLS crate or a 0.x minor
+#                            -> leave the PR OPEN and comment, for manual review.
 # If the e2e gate fails (or anything errors), nothing is merged, the PR is
 # left open with a comment, which is the desired "leave open for me to
 # investigate" fallback. This workflow is fail-safe: it can only ever ENABLE
@@ -32,8 +33,13 @@ on:
 permissions:
   contents: read
 
+# A review that is not an approval does nothing (the `metadata` condition), so it runs in a
+# group of its own: in the shared group it would cancel a gate already running for the PR.
 concurrency:
-  group: dependabot-automerge-${{ github.event.pull_request.number }}
+  group: >-
+    dependabot-automerge-${{ github.event.pull_request.number }}${{
+    github.event_name == 'pull_request_review' && github.event.review.state != 'approved'
+    && format('-review-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 jobs:
@@ -85,6 +91,9 @@ jobs:
       # auto-merge and hold-major jobs branch on its one output so they cannot drift into
       # overlapping or contradictory conditions.
       #
+      #   crypto / 0.x    -> no, unless a writer approved. An update touching a crate the
+      #                      signatures, digests or TLS rest on, or a 0.x minor (breaking in
+      #                      Cargo, "minor" to Dependabot), in any one dependency of a group.
       #   patch / minor   -> yes.
       #   writer approval -> yes. A maintainer approving a held PR is the manual review the
       #                      hold was waiting for. Only an approval from an account that can
@@ -102,6 +111,7 @@ jobs:
         env:
           UPDATE_TYPE: ${{ steps.meta.outputs.update-type }}
           NEW_VERSION: ${{ steps.meta.outputs.new-version }}
+          UPDATED_DEPENDENCIES_JSON: ${{ steps.meta.outputs.updated-dependencies-json }}
           DIRECTORY: ${{ steps.meta.outputs.directory }}
           REVIEW_STATE: ${{ github.event.review.state }}
           REVIEWER: ${{ github.event.review.user.login }}

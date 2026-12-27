@@ -20,7 +20,8 @@ RUST_LOG         ?= info
         kind-e2e-install kind-e2e-bundle kind-e2e-rbac kind-e2e-admission kind-e2e-leader kind-e2e-compose kind-e2e-schema-v4 kind-e2e-traps kind-e2e-openbao \
         kind-cert-manager kind-openbao cluster-deploy cluster-undeploy cluster-smoke openbao-e2e \
         docs docs-serve docs-clean docs-linkcheck docs-reference docs-reference-check policy-lint openbao-dev openbao-dev-check \
-        license-check bundle-deps-check conformance conformance-check cargo-auditable release-binary release-version sbom-check grype-install vexctl-install python-tools vex-evidence vex-evidence-test vex-assemble vex-review vex-review-test dependabot-classify dependabot-classify-test image-scan image-gate release-manifest release-manifest-sign release-manifest-test release-tests release-binary-assets release-binary-sign release-binary-assets-test set-version set-version-test release-version-test release-assets-check release-assets-check-test admission-manifest admission-manifest-test
+        license-check bundle-deps-check conformance conformance-check cargo-auditable release-binary release-version sbom-check grype-install vexctl-install python-tools vex-evidence vex-evidence-test vex-assemble vex-review vex-review-test dependabot-classify dependabot-classify-test image-scan image-gate release-manifest release-manifest-sign release-manifest-test release-tests release-binary-assets release-binary-sign release-binary-assets-test set-version set-version-test release-version-test release-assets-check release-assets-check-test admission-manifest admission-manifest-test \
+        ci-code-changed-test workflow-gates-check workflow-gates-test toolchain-pinned-check toolchain-pinned-test sast-gate sast-gate-test image-sign image-tag fuzz-smoke
 
 help: ## Show this help
 	@echo 'Usage: make [target] [VAR=value ...]'
@@ -264,11 +265,12 @@ vex-assemble: vexctl-install ## Merge .vex/*.json into VEX_OUT, one OpenVEX docu
 
 # A statement is a standing claim (`.claude/rules/vex-review.md`): this names the ones no finding
 # matches any more, and the ones covering a finding that now has a fix. Warnings, since a statement
-# may wait on a rebuilt base; VEX_REVIEW_STRICT=1 fails on either.
+# may wait on a rebuilt base. VEX_REVIEW_STRICT=stale fails on a stale statement only (what a
+# release runs, ADR-0046); VEX_REVIEW_STRICT=1 fails on either.
 vex-review: grype-install ## Compare .vex with a scan of IMAGE that applies no VEX: stale statements, and statements hiding a fix
 	@test -n "$(IMAGE)" || { echo "set IMAGE=<image@digest>"; exit 1; }
 	@$(TOOLS_BIN)/grype "$(IMAGE)" -o json --file $(VEX_SCAN)
-	@python3 scripts/check_vex_review.py $(VEX_SCAN) $(if $(VEX_REVIEW_STRICT),--strict)
+	@python3 scripts/check_vex_review.py $(VEX_SCAN) $(if $(VEX_REVIEW_STRICT),$(if $(filter stale,$(VEX_REVIEW_STRICT)),--strict=stale,--strict))
 
 vex-review-test: ## Tests for the VEX review: a stale statement and one hiding a fix are named, an unusable scan fails
 	@cd scripts && python3 -m unittest -q test_check_vex_review
@@ -295,6 +297,27 @@ image-scan: grype-install ## Scan IMAGE with VEX_OUT applied; every finding to S
 image-gate: grype-install ## Fail on a High or Critical finding in IMAGE that has a fix, VEX_OUT applied
 	@test -n "$(IMAGE)" || { echo "set IMAGE=<image@digest>"; exit 1; }
 	$(TOOLS_BIN)/grype "$(IMAGE)" --vex $(VEX_OUT) --only-fixed --fail-on high -o table
+
+# The Build workflow pushes an image under its `sha-<commit>` tag only. It signs it and gives it
+# the tags people pull (`latest`, `vX.Y.Z`) only after the scan and the gate passed, in a job that
+# needs them (ADR-0046), so a tag or a signature never names an image a gate refused.
+image-sign: ## Cosign-sign IMAGE (<repo>@sha256:<digest>) keyless, by digest
+	@case "$(IMAGE)" in *@sha256:*) ;; *) echo "set IMAGE=<repo>@sha256:<digest>: sign by digest, never by tag"; exit 1 ;; esac
+	cosign sign --yes "$(IMAGE)"
+
+# TAGS: whitespace-separated <repo>:<tag> references (docker/metadata-action's `tags` output). With
+# one source and no annotations, `imagetools create` copies the index as it is, so the digest is
+# unchanged; each tag is read back and the target fails if it names any other digest.
+image-tag: ## Point each of TAGS at IMAGE (<repo>@sha256:<digest>), and check each now resolves to that digest
+	@case "$(IMAGE)" in *@sha256:*) ;; *) echo "set IMAGE=<repo>@sha256:<digest>"; exit 1 ;; esac
+	@test -n "$(strip $(TAGS))" || { echo "set TAGS=<repo>:<tag> ..."; exit 1; }
+	@want="$(lastword $(subst @, ,$(IMAGE)))"; \
+	  for t in $(TAGS); do \
+	    docker buildx imagetools create --tag "$$t" "$(IMAGE)" || exit 1; \
+	    got=$$(docker buildx imagetools inspect "$$t" --format '{{json .Manifest}}' | jq -r .digest); \
+	    [ "$$got" = "$$want" ] || { echo "image-tag: $$t resolves to $$got, not $$want"; exit 1; }; \
+	    echo "image-tag: $$t -> $$want"; \
+	  done
 
 # An image SBOM that does not list notaio's own crates hides most of what it ships. Each
 # required name is a workspace crate or a direct dependency, so every release must contain it.
@@ -568,27 +591,129 @@ release-version-test: ## Prove release-version stamps a patch release without a 
 # triggers reports no status at all, so a required check would stay pending
 # forever. The path filter lives here instead and the `changes` job applies it
 # per job, so a docs-only PR skips the expensive jobs and still reports.
-CI_CODE_PATHS_RE ?= ^(crates/|deploy/|docs/air/|scripts/|Cargo\.toml$$|Cargo\.lock$$|deny\.toml$$|clippy\.toml$$|Makefile$$|Dockerfile|\.github/workflows/build\.yaml$$|\.github/actions/|\.vex/)
+#
+# The filter is an allowlist of what cannot change a build (ADR-0046): a pull request runs every
+# job unless EVERY path it touches is documentation. A list of build paths missed `.cargo/`, the
+# toolchain file and the other workflows, and a path nobody thought of is the one that matters.
+# docs/air, docs/framework-mapping.md and docs/src/reference are checked by the test job, so
+# they are not documentation here. Renames count both paths (`--no-renames`).
+CI_DOCS_ONLY_RE   ?= ^(docs/|[^/]+\.md$$|\.claude/|\.wolf/|\.opencode/|\.github/community/|LICENSE$$)
+CI_DOCS_EXCEPT_RE ?= ^docs/(air/|src/reference/|framework-mapping\.md$$)
+# A shell function: needs_build "<newline-separated paths>" succeeds when one of them is not
+# documentation. No paths at all needs no build.
+CI_NEEDS_BUILD = needs_build() { \
+	  paths=$$(printf '%s\n' "$$1" | grep -v '^$$'); \
+	  [ -n "$$paths" ] || return 1; \
+	  printf '%s\n' "$$paths" | grep -Evq '$(CI_DOCS_ONLY_RE)' && return 0; \
+	  printf '%s\n' "$$paths" | grep -Eq '$(CI_DOCS_EXCEPT_RE)'; \
+	}
 
-ci-code-changed: ## Print true/false: does the diff against BASE_REF touch build-relevant paths?
-	@base="$${BASE_REF:-origin/main}"; \
+ci-code-changed: ## Print true/false: does the diff against BASE_REF touch anything but documentation?
+	@$(CI_NEEDS_BUILD); \
+	base="$${BASE_REF:-origin/main}"; \
 	if ! git rev-parse --verify --quiet "$$base" >/dev/null; then \
 	  echo "true"; \
 	  exit 0; \
 	fi; \
-	if ! changed="$$(git diff --name-only "$$base...HEAD" 2>/dev/null)"; then \
+	if ! changed="$$(git diff --no-renames --name-only "$$base...HEAD" 2>/dev/null)"; then \
 	  echo "true"; \
 	  exit 0; \
 	fi; \
-	if printf '%s\n' "$$changed" | grep -Eq '$(CI_CODE_PATHS_RE)'; then \
+	if needs_build "$$changed"; then \
 	  echo "true"; \
 	else \
 	  echo "false"; \
 	fi
 
+ci-code-changed-test: ## Tests for the CI path filter: a path that can change a build always runs the build jobs
+	@$(CI_NEEDS_BUILD); fail=0; \
+	  expect() { want=$$1; shift; got=false; \
+	    if needs_build "$$(printf '%s\n' "$$@")"; then got=true; fi; \
+	    [ "$$got" = "$$want" ] || { echo "ci-code-changed-test: [$$*] -> $$got, want $$want"; fail=1; }; }; \
+	  expect true .cargo/config.toml; \
+	  expect true rust-toolchain.toml; \
+	  expect true rust-toolchain; \
+	  expect true .github/workflows/sast.yaml; \
+	  expect true .github/workflows/build.yaml; \
+	  expect true .github/codeql/codeql-config.yml; \
+	  expect true .github/requirements/scripts.txt; \
+	  expect true .gitleaks.toml; \
+	  expect true .gitleaksignore; \
+	  expect true crates/notaio/src/main.rs; \
+	  expect true crates/sandboxpolicy-bundle/README.md; \
+	  expect true fuzz/Cargo.toml; \
+	  expect true deny.toml; \
+	  expect true docs/air/mapping.yaml; \
+	  expect true docs/framework-mapping.md; \
+	  expect true docs/src/reference/knobs.md; \
+	  expect true README.md Cargo.lock; \
+	  expect true docs/architecture.md examples/basic.yaml; \
+	  expect false README.md; \
+	  expect false docs/architecture.md; \
+	  expect false docs/adr/0001-signed-bundles.md docs/src/adr/index.md; \
+	  expect false .claude/CHANGELOG.md .wolf/anatomy.md; \
+	  expect false .github/community/00-roadmap.md ROADMAPS.md; \
+	  expect false; \
+	  [ "$$fail" = 0 ] || exit 1; \
+	  echo "ci-code-changed-test: ok"
+
+# Every job of build.yaml that can publish (push, sign, attest, release) needs the lint, test,
+# audit and cargo-deny jobs; a job that signs the image, tags it for people to pull or uploads a
+# release also needs the image scan (ADR-0046). The check reads the workflow, so a later edit
+# that drops a `needs:` fails here before it merges.
+workflow-gates-check: python-tools ## Fail unless every publishing job in build.yaml needs the gates, and every signing or tagging one the scan
+	@$(PYTHON) scripts/check_workflow_gates.py .github/workflows/build.yaml
+
+workflow-gates-test: python-tools workflow-gates-check ## Tests for the workflow gate checker, then the check on build.yaml
+	@cd scripts && $(PYTHON) -m unittest -q test_check_workflow_gates
+
+# The Rust toolchain is one exact version (ADR-0046): rust-toolchain.toml names it, and every
+# dtolnay/rust-toolchain step in a workflow installs that version, never `stable`.
+toolchain-pinned-check: python-tools ## Fail unless rust-toolchain.toml pins an exact version and every workflow installs it
+	@$(PYTHON) scripts/check_toolchain_pin.py rust-toolchain.toml .github/workflows
+
+toolchain-pinned-test: python-tools toolchain-pinned-check ## Tests for the toolchain pin checker, then the check
+	@cd scripts && $(PYTHON) -m unittest -q test_check_toolchain_pin
+
+# Semgrep's SARIF (sast.yaml): fail on a result at SAST_FAIL_LEVEL that no `nosemgrep` comment
+# suppresses. Only `error` blocks (ADR-0046): the registry rulesets move, and a new warning-level
+# rule must not turn every pull request red with no code change. Every result still goes to
+# Code Scanning.
+SAST_SARIF      ?= semgrep.sarif
+SAST_FAIL_LEVEL ?= error
+
+sast-gate: ## Fail on an unsuppressed Semgrep result at SAST_FAIL_LEVEL in SAST_SARIF
+	@python3 scripts/check_sarif_gate.py "$(SAST_SARIF)" --fail-level "$(SAST_FAIL_LEVEL)"
+
+sast-gate-test: ## Tests for the SARIF gate: an error-level result fails, a warning or a suppressed result does not
+	@cd scripts && python3 -m unittest -q test_check_sarif_gate
+
+# ----- Fuzzing (ADR-0046) --------------------------------------------------------
+#
+# cargo-fuzz targets for what reads untrusted bytes: the envelope parser and verifier, the
+# payload checks behind a valid signature, JCS, and the floor file. fuzz/ is its own crate,
+# outside the workspace, and needs a nightly toolchain (libFuzzer's sanitizer flags) and
+# `cargo install cargo-fuzz`. A short smoke run of each target:
+FUZZ_TARGETS ?= verify_envelope verify_signed_payload jcs_canonicalize floor_file
+FUZZ_SECONDS ?= 30
+FUZZ_TOOLCHAIN ?= nightly
+
+fuzz-smoke: ## Run each cargo-fuzz target for FUZZ_SECONDS (needs a nightly toolchain and cargo-fuzz)
+	@command -v cargo-fuzz >/dev/null || { echo "fuzz-smoke: cargo install cargo-fuzz first"; exit 1; }
+	@cd fuzz && for t in $(FUZZ_TARGETS); do \
+	  echo "fuzz-smoke: $$t for $(FUZZ_SECONDS)s"; \
+	  cargo +$(FUZZ_TOOLCHAIN) fuzz run "$$t" -- -max_total_time=$(FUZZ_SECONDS) || exit 1; \
+	done
+
 # ----- kind ------------------------------------------------------------------
 
 KIND_VERSION       ?= 0.33.0
+# The SHA-256 of each platform's download, pinned here rather than read from the same release
+# page the binary comes from. Bump them with the version.
+KIND_SHA256_linux_amd64  ?= aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+KIND_SHA256_linux_arm64  ?= 20022bee6cfcd5086cb7234d218e3454e6090022f2a8f55d1fa7fcf42c3867a2
+KIND_SHA256_darwin_amd64 ?= 5a99f26f57246dc9319dd294803313197a0f34d33c525b3ea8b655db5916ece0
+KIND_SHA256_darwin_arm64 ?= 0c8c7dbe5e23594a198b786c4bc13dacc101fa6196b0cb0b23a1ca44e61f4b4f
 KIND_CLUSTER_NAME  ?= notaio-dev
 KIND_NODE_IMAGE    ?= kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed
 KIND_IMAGE          = $(REGISTRY)/$(ORG)/$(BINARY):local-dev
@@ -602,7 +727,7 @@ KIND_KUBECONFIG = $(CURDIR)/.kind-kubeconfig-$(KIND_CLUSTER_NAME)
 # your own kubeconfig as a side effect of running the e2e.
 KIND_KUBECTL = kubectl --kubeconfig $(KIND_KUBECONFIG) --context kind-$(KIND_CLUSTER_NAME)
 
-kind-install: ## Install the kind CLI if missing (checksum verified)
+kind-install: ## Install the kind CLI if missing (checked against the pinned KIND_SHA256_<os>_<arch>)
 	@if command -v kind >/dev/null 2>&1; then \
 		echo "✓ kind already installed: $$(kind version)"; \
 	else \
@@ -613,9 +738,12 @@ kind-install: ## Install the kind CLI if missing (checksum verified)
 		BIN="kind-$${OS}-$${ARCH}"; \
 		BASE_URL="https://github.com/kubernetes-sigs/kind/releases/download/v$(KIND_VERSION)"; \
 		TMP=$$(mktemp -d); \
+		case "$$OS-$$ARCH" in \
+		  linux-amd64) EXPECTED=$(KIND_SHA256_linux_amd64) ;; linux-arm64) EXPECTED=$(KIND_SHA256_linux_arm64) ;; \
+		  darwin-amd64) EXPECTED=$(KIND_SHA256_darwin_amd64) ;; darwin-arm64) EXPECTED=$(KIND_SHA256_darwin_arm64) ;; \
+		  *) echo "ERROR: no pinned kind checksum for $$OS-$$ARCH"; exit 1 ;; \
+		esac; \
 		$(CURL) -o $$TMP/$$BIN "$$BASE_URL/$$BIN"; \
-		$(CURL) -o $$TMP/$$BIN.sha256sum "$$BASE_URL/$$BIN.sha256sum"; \
-		EXPECTED=$$(awk '{print $$1}' $$TMP/$$BIN.sha256sum); \
 		if command -v sha256sum >/dev/null 2>&1; then \
 			ACTUAL=$$(sha256sum $$TMP/$$BIN | awk '{print $$1}'); \
 		else \
@@ -1051,7 +1179,14 @@ GITLEAKS_SHA256_darwin_arm64 ?= b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607
 GITLEAKS_DIR      ?= $(CURDIR)/target/tools
 GITLEAKS_PLATFORM := $(shell uname -s | tr '[:upper:]' '[:lower:]')_$(patsubst x86_64,x64,$(patsubst aarch64,arm64,$(shell uname -m)))
 GITLEAKS          ?= $(GITLEAKS_DIR)/gitleaks-$(GITLEAKS_VERSION)
-GITLEAKS_FLAGS    ?= --no-banner --redact --verbose --config .gitleaks.toml --gitleaks-ignore-path .gitleaksignore
+# GITLEAKS_CONFIG_REF: take .gitleaks.toml and .gitleaksignore from this git ref instead of the
+# working tree. The workflow sets it to a pull request's base (ADR-0046), so a pull request
+# cannot allowlist its own finding; an allowlist change applies from the commit after it merges.
+GITLEAKS_CONFIG_REF ?=
+GITLEAKS_CONFIG_DIR  = $(GITLEAKS_DIR)/config
+GITLEAKS_CONFIG      = $(if $(GITLEAKS_CONFIG_REF),$(GITLEAKS_CONFIG_DIR)/gitleaks.toml,.gitleaks.toml)
+GITLEAKS_IGNORE      = $(if $(GITLEAKS_CONFIG_REF),$(GITLEAKS_CONFIG_DIR)/gitleaksignore,.gitleaksignore)
+GITLEAKS_FLAGS    ?= --no-banner --redact --verbose --config $(GITLEAKS_CONFIG) --gitleaks-ignore-path $(GITLEAKS_IGNORE)
 
 .PHONY: gitleaks gitleaks-install gitleaks-staged install-git-hooks
 
@@ -1069,7 +1204,13 @@ gitleaks-install: ## Install gitleaks GITLEAKS_VERSION into GITLEAKS_DIR, checke
 	  mkdir -p "$(GITLEAKS_DIR)" && install -m 0755 "$$tmp/gitleaks" "$(GITLEAKS)" && \
 	  echo "gitleaks $(GITLEAKS_VERSION) installed in $(GITLEAKS_DIR)"; }
 
-gitleaks: gitleaks-install ## Scan the whole git history for secrets (.gitleaks.toml, .gitleaksignore)
+gitleaks: gitleaks-install ## Scan the whole git history for secrets (.gitleaks.toml, .gitleaksignore; from GITLEAKS_CONFIG_REF when set)
+	@if [ -n "$(GITLEAKS_CONFIG_REF)" ]; then \
+	  mkdir -p "$(GITLEAKS_CONFIG_DIR)" && \
+	  git show "$(GITLEAKS_CONFIG_REF):.gitleaks.toml" > "$(GITLEAKS_CONFIG)" && \
+	  { git show "$(GITLEAKS_CONFIG_REF):.gitleaksignore" 2>/dev/null || true; } > "$(GITLEAKS_IGNORE)" && \
+	  echo "gitleaks: configuration and ignore list from $(GITLEAKS_CONFIG_REF)" || exit 1; \
+	fi
 	@$(GITLEAKS) git $(GITLEAKS_FLAGS) .
 
 gitleaks-staged: gitleaks-install ## Scan only the staged changes for secrets (what the pre-commit hook runs)

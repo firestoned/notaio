@@ -66,6 +66,66 @@ Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
   label stops its policy or audience (L017, L007). A policy on a `LabOnly` profile stops until its
   ceiling lists the profile. With audiences in the cluster, keep the namespace variable set.
 
+## [2026-12-26 20:00] - Nothing is published before its gates; the inputs to a build are pinned (ADR-0046)
+
+**Author:** Erick Bourgeois
+
+### Added
+- `docs/adr/0046-nothing-is-published-before-its-gates.md`, with its site stub, index row and nav
+  entry. Amends ADR-0009 (decisions 2 and 3: tags and the signature after the scan) and ADR-0012
+  (decision 6: a stale statement fails a release). CALM step deferred; `docs/architecture.md`
+  ("Building and publishing notaio") records it.
+- `build.yaml` job `publish`: needs `scan`; signs the image by digest (`make image-sign`) and points
+  `main-<date>`, `latest`, `vX.Y.Z` and `vX.Y` at it (`make image-tag`, which reads each tag back and
+  fails on any other digest).
+- `make workflow-gates-check` / `workflow-gates-test` (`scripts/check_workflow_gates.py`): every
+  `build.yaml` job with a write permission needs `verify-commits`, `lint`, `test`, `security` and
+  `cargo-deny`; a job that signs, tags or uploads a release needs `scan`; no job before `scan` sets a
+  pulled tag or signs.
+- `rust-toolchain.toml` (1.101.0, clippy, rustfmt) and `make toolchain-pinned-check` /
+  `toolchain-pinned-test` (`scripts/check_toolchain_pin.py`): the channel is an exact release and
+  every `dtolnay/rust-toolchain` step passes the same `toolchain:`.
+- `make sast-gate` / `sast-gate-test` (`scripts/check_sarif_gate.py`) and a `gate` job in
+  `sast.yaml`: fails on an unsuppressed error-level Semgrep result.
+- `make ci-code-changed-test`: fixture paths for the CI filter (`.cargo/config.toml`,
+  `rust-toolchain.toml`, every workflow, `docs/air/`, `docs/src/reference/` run the build).
+- `fuzz/`: cargo-fuzz targets `verify_envelope`, `verify_signed_payload`, `jcs_canonicalize`
+  (canonical form is a fixed point) and `floor_file`; `make fuzz-smoke` (`FUZZ_SECONDS`, nightly
+  toolchain, `cargo-fuzz`). Its own workspace, not in CI; `Cargo.lock` not tracked. New dependency
+  for that crate only: `libfuzzer-sys` 0.4 (MIT OR Apache-2.0 OR NCSA).
+- `deny.toml` `[bans] deny`: `ring`, `openssl`, `openssl-sys`, `native-tls`.
+
+### Changed
+- `make ci-code-changed`: a pull request runs every build job unless every path it touches is
+  documentation (`CI_DOCS_ONLY_RE`, minus `CI_DOCS_EXCEPT_RE`); renames count both paths.
+  `e2e.yaml`'s `paths:` is the same allowlist, negated.
+- `build.yaml`: `docker` needs `lint`, `test`, `security` and `cargo-deny`, pushes `sha-<commit>`
+  only, and no longer signs; `release-binaries` needs the same gates; `upload-release-assets`
+  needs `publish`. The test job runs the new checks and gets PyYAML from `make python-tools`
+  (hash-pinned) instead of `pip install pyyaml`. Every toolchain step passes `toolchain: 1.101.0`
+  (also `e2e.yaml`).
+- `build.yaml` scan: the VEX review runs with `VEX_REVIEW_STRICT=stale` on a release, and the image
+  gate runs even when the review failed. `scripts/check_vex_review.py` takes `--strict=stale`;
+  `make vex-review VEX_REVIEW_STRICT=stale`. `.claude/rules/vex-review.md` updated.
+- `scripts/dependabot_classify.py`: holds an update to a crypto or TLS crate (`SENSITIVE_CRATES`,
+  `SENSITIVE_PREFIXES`) and any 0.x minor or 0.0.x patch, for every dependency of a group
+  (`UPDATED_DEPENDENCIES_JSON` from fetch-metadata's `updated-dependencies-json`); a writer's
+  approval releases it.
+- `dependabot-auto-merge.yaml`: a review that is not an approval runs in its own concurrency group,
+  so it no longer cancels a running gate.
+- `sast.yaml`: Semgrep runs without `--error || true`, so a failed scan fails the job.
+- `make gitleaks`: `GITLEAKS_CONFIG_REF` reads `.gitleaks.toml` and `.gitleaksignore` from a ref;
+  `gitleaks.yaml` sets it to a pull request's base.
+- `make kind-install`: checks the download against `KIND_SHA256_<os>_<arch>` pinned in the
+  Makefile, not a checksum file from the same release.
+- `.claude/rules/github-workflows.md`: "Nothing Publishes Before Its Gates".
+
+### Threat model pass
+- Full pass over `docs/threat-model-mapping.md`, stamp bumped to ADR-0046. Rows changed: the
+  integrity of notaio's own image, known vulnerabilities, T5.4 (fuzz targets), the controller's
+  post-quantum TLS (`ring` banned). One "Not covered yet" row added: budget ceilings. Every other row
+  walked and unchanged; no RBAC, admission or listener change; no AIR control moved.
+
 ## [2026-12-26 18:00] - Each delivery identity admitted for its own kinds; notaio's ServiceAccount runs only from its Deployment (ADR-0041)
 
 **Author:** Erick Bourgeois
