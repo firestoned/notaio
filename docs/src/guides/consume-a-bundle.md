@@ -13,7 +13,7 @@ Pin a release tag:
 
 ```toml
 [dependencies]
-sandboxpolicy-bundle = { git = "https://github.com/firestoned/notaio", tag = "v0.16.0" }
+sandboxpolicy-bundle = { git = "https://github.com/firestoned/notaio", tag = "v0.17.0" }
 ```
 
 and allow the source in your `deny.toml`:
@@ -407,6 +407,26 @@ struct literal adds `key_exchange: Default::default()` (or `KeyExchange::HybridO
 `BundlePayload::new` writes the schema the content calls for. The v4, `v1` and `v2` schema files
 are unchanged and do not carry `keyExchange`. `vectors.json` gains seven vectors and
 `audience-vectors.json` eight.
+
+## Floor content and API changes in v0.17.0
+
+From v0.17.0 the floor records the content digest it accepted at each version, so a second,
+different bundle signed at the version a consumer already holds is refused as
+`ConflictingContent` (see [Verify, record, then act](#verify-record-then-act)). A floor file written by an older release
+loads, and learns each policy's digest from the next bundle accepted for it. Bundle versions
+follow the clock: a changed policy's next version is at least the current Unix time in seconds,
+so expect one large step forward per policy after the controller upgrades. The JSON Schemas beside
+the conformance vectors now describe what the verifier accepts, not merely what parses, and
+`envelope.schema.json` is new. No signed byte changes, and no bundle notaio signs is refused.
+
+**API changes in v0.17.0.** `FloorEntry` gains a public field, `content_digest`
+(`contentDigest` in JSON, optional when read), so a struct literal needs it; take it from the
+payload as `next_floor` does, or write `None` for an entry you have no digest for. `BundleError`
+gains `ConflictingContent { version }`, so an exhaustive `match` on it gains an arm
+(`conformance::error_name` names it). If you store the floor yourself, store `content_digest` with
+the rest of the entry. `vectors.json` and `audience-vectors.json` gain vectors for the conflicting
+content rule, the exact bounds and the canonical forms, and a vector's floor entries now carry
+`contentDigest`: a runner that compares the floor after a vector compares it too.
 
 ## Envelope bounds and API changes in v0.16.0
 
