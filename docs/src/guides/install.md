@@ -307,6 +307,23 @@ ConfigMap's annotation.
     [Move to hybrid, and back](consume-a-bundle.md#move-to-hybrid-and-back): consumers first,
     then notaio.
 
+!!! warning "Upgrading past v0.15.1: four checks first"
+    1. **Grant lifetimes count from creation.** A `KnobGrant` whose `expiresAt` is further from its
+       `creationTimestamp` than its step allows (R1 90 days, R2 30, R3 7) turns `Rejected` (`L012`)
+       and its relaxation stops. A grant renewed earlier by moving `expiresAt` out is the usual
+       case. Compare the two with
+       `kubectl get knobgrants -A -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name,STEP:.spec.step,CREATED:.metadata.creationTimestamp,EXPIRES:.spec.expiresAt`
+       and replace any such grant with a new one under a new name.
+    2. **Ceilings name their profiles.** The CRDs gain `profiles` on `ExposureCeiling`. A ceiling
+       without it keeps working for a profile that is not `LabOnly`, with an `L046` warning; a
+       policy on a `LabOnly` profile stops publishing until its ceiling lists it. Upgrade first,
+       then add `profiles` to every ceiling: an older CRD drops the field.
+    3. **Endpoint hosts are lowercase names.** An endpoint with an upper-case letter, a trailing
+       dot, whitespace, or a numeric last label (`127.1`) is refused (`L017`, `L007`). Run the new
+       `notaio lint` over the policy repository before upgrading.
+    4. **The audience namespace stays set once audiences exist.** With any `SandboxAudience` in the
+       cluster and `NOTAIO_AUDIENCE_PLATFORM_NAMESPACE` unset, the controller refuses to start.
+
 !!! note "Upgrading to v0.15.1"
     A patch release: no CRD, bundle or public API change, so apply the release manifest as usual
     and leave consumer pins where they are. It carries dependency updates (two RustSec advisories

@@ -51,6 +51,9 @@ code that implements it, and every implemented ADR ends with a full pass over th
 | [ADR-0043](0043-a-ceiling-serial-never-goes-backwards.md) | A ceiling carries a serial, and notaio never lets it go backwards |
 | [ADR-0044](0044-the-verifier-bounds-an-envelope-before-it-decodes-it.md) | The verifier bounds an envelope before it decodes it |
 | [ADR-0045](0045-a-signed-envelope-is-verified-before-it-is-published.md) | A signed envelope is verified under the signer's own keys before it is published |
+| [ADR-0047](0047-a-grant-lifetime-is-measured-from-its-creation.md) | A grant's lifetime is measured from its creation, and its activation is an Event |
+| [ADR-0048](0048-the-ceiling-names-the-profiles-it-approves.md) | The ceiling names the profiles it approves |
+| [ADR-0049](0049-an-endpoint-host-has-one-spelling.md) | An endpoint host has one spelling, and a numeric one is an IP literal |
 
 ADRs live in [`docs/adr/`](https://github.com/firestoned/notaio/tree/main/docs/adr) in the
 repository and are never renumbered.

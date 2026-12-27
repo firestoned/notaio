@@ -821,10 +821,12 @@ kind-e2e-audience: kind-deploy ## e2e: SandboxAudience published, verified, kept
 	@$(KIND_KUBECTL) -n $(NAMESPACE) rollout status deployment/notaio --timeout=180s
 	@# Always turn audiences off again, pass or fail: with them on, every policy
 	@# that grants an undefined audience stops publishing (L027), which would
-	@# break any suite run after this one.
+	@# break any suite run after this one. Delete every SandboxAudience first:
+	@# the controller refuses to start without the namespace while any exists.
 	@$(E2E_ENV) \
 	 cargo test -p notaio --test e2e_audience -- --ignored --nocapture --test-threads=1; \
 	 rc=$$?; \
+	 $(KIND_KUBECTL) delete sandboxaudiences --all --all-namespaces --wait=true; \
 	 $(KIND_KUBECTL) -n $(NAMESPACE) set env deployment/notaio NOTAIO_AUDIENCE_PLATFORM_NAMESPACE-; \
 	 $(KIND_KUBECTL) -n $(NAMESPACE) rollout status deployment/notaio --timeout=180s; \
 	 exit $$rc

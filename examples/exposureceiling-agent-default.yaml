@@ -25,6 +25,9 @@ spec:
       # What data it serves (ADR-0017). Only a LabOnly audience may be exposed by a policy on a
       # LabOnly profile; unset means Internal.
       dataScope: Internal
+  # The profiles the policy may use (ADR-0048). Moving the policy to another profile, a looser
+  # one above all, needs this widened, with its own Security approval.
+  profiles: [hardened]
   egressHosts: []
   tools: []
   maxLeaseSeconds: 14400

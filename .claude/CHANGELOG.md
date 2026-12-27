@@ -2,6 +2,70 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-26 21:00] - Grant lifetime from creation; ceilings name profiles; one spelling per endpoint host (ADR-0047, ADR-0048, ADR-0049)
+
+**Author:** Erick Bourgeois
+
+### Added
+- ADR-0047 (a grant's lifetime is measured from its creation, and re-activation is an Event),
+  ADR-0048 (the ceiling names the profiles it approves), ADR-0049 (an endpoint host has one
+  spelling, and a numeric one is an IP literal), each with its site stub, index row and nav entry.
+  ADR-0010 amended (decision 4: the fail-open guard's `grant-clamp` and `ceiling-coverage` checks,
+  `notaio_audience_catalog_enabled`; decision 5: the `Applied` grant Event). ADR-0020 amended
+  (decision 2: unset with audiences present, the controller refuses to start). CALM step deferred;
+  `docs/architecture.md` records the changes.
+- `ExposureCeilingSpec.profiles` (at most 16, `MAX_CEILING_PROFILES`, L043) and lint rule L046
+  (`lint_ceiling_profile`): a policy whose profile the ceiling does not list publishes nothing; with
+  none listed, a `LabOnly` profile publishes nothing and any other publishes with a warning, named on
+  the policy's `Valid` condition and in `notaio lint`. CRDs regenerated.
+- The fail-open guard (`crates/notaio/src/guard.rs`) recomputes ceiling coverage from the compiled
+  content alone (`ceiling-coverage`) and checks `notAfter` against every applied grant's expiry
+  (`grant-clamp`); both are `notaio_fail_open_total{check}` labels from the start.
+- `KnobGrant` Event `Applied` (Normal) when a grant applies after being `Rejected` or `Expired`.
+- `notaio_audience_catalog_enabled` gauge; `cli::audience_catalog_check`.
+- Tests: `lint_tests` (`inet_aton_shorthand_is_an_ip_literal`,
+  `an_endpoint_with_a_control_character_is_refused`, the L046 cases, the L043 profile bound,
+  `l012_is_measured_from_the_issued_instant_not_from_the_check`), `evaluate_tests`
+  (`a_grant_rejected_for_l012_stays_rejected_as_time_passes`,
+  `a_creation_time_in_the_future_is_not_trusted`), `tests/evaluate.rs`
+  (`a_profile_the_ceiling_does_not_list_publishes_nothing` and two more), `guard_tests`
+  (`exposure_above_the_ceiling_is_refused_even_if_evaluate_missed_it` and three more),
+  `events_tests::rejected_to_active_records_an_event`,
+  `cli_tests::audiences_present_but_catalog_unset_is_refused`, `metrics_tests`, and
+  `tests/lint.rs::text_output_escapes_control_characters`. Each was checked to fail when its rule
+  is weakened.
+
+### Changed
+- L012 measures a grant's lifetime from its `creationTimestamp`, no later than now (`now` when it
+  has none, as in `notaio lint`): a grant refused for its lifetime stays refused as time passes, and
+  moving `expiresAt` out cannot extend one past its step's cap. `lint_grant` takes the issued
+  instant; `evaluate::grant_issued_at` supplies it.
+- L007 and L017: an endpoint host is a lowercase name (a-z, 0-9, `-`, `_`, labels of 1 to 63 bytes
+  between single dots, at most 253 bytes; no upper case, trailing dot, whitespace or control
+  character), and a host whose last label is numeric (decimal or `0x` hex) is an IP literal, which
+  covers every `inet_aton` shorthand.
+- `notaio lint` text output escapes control characters and the Unicode line and paragraph
+  separators in every field.
+- The controller logs a warning, not an info line, when `NOTAIO_AUDIENCE_PLATFORM_NAMESPACE` is
+  unset, and refuses to start when it is unset and any `SandboxAudience` exists.
+- `make kind-e2e-audience` deletes every `SandboxAudience` before it unsets the namespace.
+- Examples: both ExposureCeilings list their profile. Docs: concepts (ceilings, grants, policies,
+  audiences), guides (install upgrade warning, grant a relaxation, platform audiences,
+  observability, troubleshooting), `deploy/controller/20-deployment.yaml` comment,
+  `docs/architecture.md`, generated reference pages.
+
+### Threat model pass
+- Full pass over `docs/threat-model-mapping.md`, stamp extended to ADR-0047 to ADR-0049. Rows
+  changed: per-step lifetime caps, toxic combinations, egress and direct IP, the ceiling comparison
+  (it now names the profile), the fail-open guard, the audience definition. Every other row walked
+  and unchanged; no RBAC change. AIR `mi-6` gains L046; `make air` regenerated.
+
+### Before upgrading
+- A grant renewed by editing `expiresAt` past its cap from creation turns `Rejected` (L012): replace
+  it with a new grant. An endpoint with an upper-case letter, a trailing dot or a numeric last
+  label stops its policy or audience (L017, L007). A policy on a `LabOnly` profile stops until its
+  ceiling lists the profile. With audiences in the cluster, keep the namespace variable set.
+
 ## [2026-12-26 18:00] - Each delivery identity admitted for its own kinds; notaio's ServiceAccount runs only from its Deployment (ADR-0041)
 
 **Author:** Erick Bourgeois

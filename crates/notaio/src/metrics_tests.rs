@@ -265,3 +265,11 @@ fn admission_gauge_is_zero_for_both_policies_until_a_check_finds_them() {
         "a policy removed after it was found must go back to 0: {text}"
     );
 }
+
+#[test]
+fn the_audience_catalog_mode_is_a_series() {
+    let c = Counters::default();
+    has(&scrape(&[], &[], &c), "notaio_audience_catalog_enabled 0");
+    c.audience_catalog_enabled.set(1);
+    has(&scrape(&[], &[], &c), "notaio_audience_catalog_enabled 1");
+}

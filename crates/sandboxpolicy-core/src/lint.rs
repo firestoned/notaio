@@ -10,7 +10,7 @@
 //! | L004 | Lab-only knob relaxed on a profile that is not `LabOnly` |
 //! | L005 | Audience set does not fit K5.3, or an audience is malformed or a wildcard |
 //! | L006 | Write access without K5.2, or token TTL above the K5.1 ceiling |
-//! | L007 | Egress entry does not fit K4.1 |
+//! | L007 | Egress entry does not fit K4.1, or its host is not a lowercase name or is an IP literal in any spelling |
 //! | L008 | Tool entry does not fit K1.3, or is not pinned by digest |
 //! | L009 | Lease or budget above the K7.3 or K4.3 ceiling |
 //! | L010 | Policy binds no subjects |
@@ -20,7 +20,7 @@
 //! | L014 | The policy's exposure is not covered by its approved ceiling |
 //! | L015 | The policy has no approved ceiling |
 //! | L016 | The ceiling lacks an approval from the `Security` role |
-//! | L017 | An audience endpoint or rule is malformed, a rule path past its bounds included (more than one `**`, 64 segments or 1024 bytes) |
+//! | L017 | An audience endpoint or rule is malformed (a host that is not a lowercase name, or is an IP literal in any spelling, included), a rule path past its bounds included (more than one `**`, 64 segments or 1024 bytes) |
 //! | L018 | An endpoint is reachable two ways: in two audiences, or in an audience and direct egress |
 //! | L019 | A direct egress entry the gateway cannot enforce: method and path rules, or a wildcard host |
 //! | L020 | A policy on a `LabOnly` profile exposes an audience its ceiling does not classify `LabOnly` |
@@ -43,9 +43,10 @@
 //! | L032 | An include that has includes of its own, more than four includes, one named twice, or includes on a policy with `publish: false` |
 //! | L033 | The including policy's groups are not all in an included policy's groups |
 //! | L034 | A subject group that is empty, has leading or trailing whitespace, holds a pattern character (`*?[]{}`), or repeats another |
-//! | L043 | A policy, audience, grant or ceiling list longer than its bound: 32 audiences or rules, 16 endpoints, headers or approvals, 32 scopes, 64 groups, egress entries or tools; a ceiling's audiences, egress hosts and tools five times the policy's |
+//! | L043 | A policy, audience, grant or ceiling list longer than its bound: 32 audiences or rules, 16 endpoints, headers or approvals, 32 scopes, 64 groups, egress entries or tools; a ceiling's audiences, egress hosts and tools five times the policy's, and 16 profiles |
 //! | L044 | A grant with `access: Read` and a rule that does not read (`GET`, `HEAD`, or `POST` to a path ending in `/git-upload-pack`, a git fetch), or with no rules where they do not resolve to such rules of its definition |
 //! | L045 | A ceiling serial (`sandbox.firestoned.io/ceiling-serial`) that is not a decimal integer from 1 to 2^53 - 1 |
+//! | L046 | A policy whose profile its ceiling does not list, or a `LabOnly` profile under a ceiling that lists none (with none listed, any other profile is a warning, it publishes) |
 //!
 //! L022 to L029 and the definition half of L014 are ADR-0020's, and apply only once the platform
 //! audience namespace is configured (`crate::audience`). L031 to L033 are ADR-0023's and are found
@@ -56,7 +57,9 @@
 //! (`crate::traps`). L043 is ADR-0039's, which also bounds a rule's path under L017 (one `**`,
 //! 64 segments, 1024 bytes). L044 is ADR-0042's, found by `evaluate`, where a grant's definition is
 //! known. L045 is ADR-0043's, on the ceiling's serial; the comparison with the recorded serial has
-//! no code, since it needs history a lint run does not have. The next free code is L046.
+//! no code, since it needs history a lint run does not have. L046 is ADR-0048's, checked with the
+//! ceiling. ADR-0049 tightens L007 and L017: an endpoint host is a lowercase name, and one whose
+//! last label is numeric is an IP literal. The next free code is L047.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -64,7 +67,7 @@ use jiff::{SignedDuration, Timestamp};
 use sandboxpolicy_api::{
     CeilingAudience, ExposureCeiling, ExposureCeilingSpec, KnobGrantSpec, MaxExposure,
     SandboxPolicySpec, ANN_CEILING_SERIAL, MAX_CEILING_AUDIENCES, MAX_CEILING_EGRESS_HOSTS,
-    MAX_CEILING_TOOLS,
+    MAX_CEILING_PROFILES, MAX_CEILING_TOOLS,
 };
 use sandboxpolicy_bundle::jcs::MAX_SAFE_INTEGER;
 use sandboxpolicy_types::{
@@ -101,7 +104,7 @@ pub const RULES: &[(&str, &str)] = &[
         "L006",
         "Write access without K5.2, or token TTL above the K5.1 ceiling",
     ),
-    ("L007", "Egress entry does not fit K4.1"),
+    ("L007", "Egress entry does not fit K4.1, or its host is not a lowercase name or is an IP literal in any spelling"),
     (
         "L008",
         "Tool entry does not fit K1.3, or is not pinned by digest",
@@ -128,7 +131,7 @@ pub const RULES: &[(&str, &str)] = &[
     ),
     (
         "L017",
-        "An audience endpoint or rule is malformed, a rule path past its bounds included (more than one `**`, 64 segments or 1024 bytes)",
+        "An audience endpoint or rule is malformed (a host that is not a lowercase name, or is an IP literal in any spelling, included), a rule path past its bounds included (more than one `**`, 64 segments or 1024 bytes)",
     ),
     (
         "L018",
@@ -217,7 +220,7 @@ pub const RULES: &[(&str, &str)] = &[
     ),
     (
         "L043",
-        "A policy, audience, grant or ceiling list longer than its bound: 32 audiences or rules, 16 endpoints, headers or approvals, 32 scopes, 64 groups, egress entries or tools; a ceiling's audiences, egress hosts and tools five times the policy's",
+        "A policy, audience, grant or ceiling list longer than its bound: 32 audiences or rules, 16 endpoints, headers or approvals, 32 scopes, 64 groups, egress entries or tools; a ceiling's audiences, egress hosts and tools five times the policy's, and 16 profiles",
     ),
     (
         "L044",
@@ -226,6 +229,10 @@ pub const RULES: &[(&str, &str)] = &[
     (
         "L045",
         "A ceiling serial (`sandbox.firestoned.io/ceiling-serial`) that is not a decimal integer from 1 to 2^53 - 1",
+    ),
+    (
+        "L046",
+        "A policy whose profile its ceiling does not list, or a LabOnly profile under a ceiling that lists none (with none listed, any other profile is a warning, it publishes)",
     ),
 ];
 
@@ -374,8 +381,56 @@ pub fn lint_knobs(scope: DataScope, knobs: &BTreeMap<KnobId, Step>) -> Vec<Findi
     out
 }
 
-fn is_ip_literal(host: &str) -> bool {
-    host.parse::<std::net::IpAddr>().is_ok()
+/// Whether `host` is an IP literal in any spelling a resolver reads as one (ADR-0049): what parses
+/// as an `IpAddr`, or a host whose last label is numeric, all decimal digits or `0x` and hex
+/// digits. That covers every `inet_aton` shorthand (`2130706433`, `127.1`, `0x7f.0.0.1`,
+/// `0177.0.0.1`), since `inet_aton` needs every part to be a number, and a DNS top-level label
+/// is never numeric.
+pub(crate) fn is_ip_literal(host: &str) -> bool {
+    if host.parse::<std::net::IpAddr>().is_ok() {
+        return true;
+    }
+    let last = host.rsplit_once('.').map_or(host, |(_, last)| last);
+    is_numeric_part(last)
+}
+
+/// One part of an `inet_aton` address: decimal (octal with a leading zero) or `0x` hex.
+fn is_numeric_part(part: &str) -> bool {
+    if let Some(hex) = part.strip_prefix("0x").or_else(|| part.strip_prefix("0X")) {
+        return hex.bytes().all(|b| b.is_ascii_hexdigit());
+    }
+    !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// The longest DNS name, in bytes (RFC 1035).
+const MAX_HOST_BYTES: usize = 253;
+/// The longest DNS label, in bytes (RFC 1035).
+const MAX_LABEL_BYTES: usize = 63;
+
+/// Why `host` is not a lowercase name, if it is not (ADR-0049): ASCII lowercase letters, digits,
+/// `-`, `_` and `*` (which the wildcard rules judge), labels of 1 to 63 bytes between single
+/// dots, at most 253 bytes. Refused rather than normalised, so every endpoint comparison (L014,
+/// L018, L025, L028) compares one spelling, and nothing a terminal or a CI log would read as a
+/// control reaches a message.
+pub(crate) fn host_problem(host: &str) -> Option<&'static str> {
+    let allowed = |b: u8| {
+        b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_' | b'*' | b'.')
+    };
+    if !host.bytes().all(allowed) {
+        return Some(
+            "a host is a lowercase name: a-z, 0-9, - and _, no upper case, space or control character",
+        );
+    }
+    if host.len() > MAX_HOST_BYTES
+        || host
+            .split('.')
+            .any(|label| label.is_empty() || label.len() > MAX_LABEL_BYTES)
+    {
+        return Some(
+            "a host is labels of 1 to 63 bytes between single dots, at most 253 bytes, with no leading or trailing dot",
+        );
+    }
+    None
 }
 
 /// The host and port of an endpoint, `host:port` with a port from 1 to 65535 and a non-empty host
@@ -401,7 +456,7 @@ pub(crate) fn endpoint_problem(e: &str) -> Option<&'static str> {
         Some((host, _)) if endpoint_is_ip(host) => {
             Some("an audience endpoint is a name, never an IP literal")
         }
-        Some(_) => None,
+        Some((host, _)) => host_problem(host),
     }
 }
 
@@ -597,6 +652,7 @@ fn ceiling_bounds(c: &ExposureCeilingSpec) -> Vec<Finding> {
             MAX_CEILING_EGRESS_HOSTS,
         ),
         list_bound("tools", c.tools.len(), MAX_CEILING_TOOLS),
+        list_bound("profiles", c.profiles.len(), MAX_CEILING_PROFILES),
         list_bound("approvals", c.approvals.len(), MAX_APPROVALS),
     ]
     .into_iter()
@@ -725,6 +781,8 @@ pub fn lint_policy(
                         &path,
                         "direct-IP egress is never allowed, use a name",
                     ));
+                } else if let Some(why) = host_problem(host) {
+                    out.push(Finding::err("L007", &path, why));
                 }
                 if host.contains('*') && k41 < Step::R3 {
                     out.push(Finding::err(
@@ -884,10 +942,14 @@ pub fn lint_policy(
 
 /// Grant rules against the profile's own knob steps: L001, L002, L011, L012, L013. The caller
 /// handles expiry and the combined knob lint (L003, L004) when it applies the grant.
+///
+/// L012 measures the grant's lifetime from `issued_at`, the instant it was created (ADR-0047),
+/// never from the instant it is checked: a grant refused for outliving its step stays refused as
+/// time passes. The evaluator passes the grant's `creationTimestamp`, no later than `now`.
 pub fn lint_grant(
     profile_knobs: &BTreeMap<KnobId, Step>,
     spec: &KnobGrantSpec,
-    now: Timestamp,
+    issued_at: Timestamp,
 ) -> Vec<Finding> {
     let mut out = Vec::new();
     let Some(def) = registry::knob(spec.knob.as_str()) else {
@@ -914,11 +976,14 @@ pub fn lint_grant(
     }
     if spec.step > Step::R0 {
         let max_days = registry::max_grant_lifetime_days(spec.step);
-        if spec.expires_at > now + SignedDuration::from_hours(HOURS_PER_DAY * max_days) {
+        if spec.expires_at > issued_at + SignedDuration::from_hours(HOURS_PER_DAY * max_days) {
             out.push(Finding::err(
                 "L012",
                 "expiresAt",
-                format!("{} grants may last at most {max_days} days", spec.step),
+                format!(
+                    "{} grants may last at most {max_days} days from their creation ({issued_at})",
+                    spec.step
+                ),
             ));
         }
     }
@@ -1108,6 +1173,49 @@ pub fn ceiling_serial(ceiling: &ExposureCeiling) -> Result<Option<u64>, Finding>
                 ),
             )
         })
+}
+
+/// L046 (ADR-0048): does the approved `ceiling` approve the policy's `profile`, whose data scope is
+/// `scope`? Listed, the profile must be in the list. With none listed, a `LabOnly` profile is
+/// refused, since it turns the sensitive-data leg of L003 off and only Security naming it may do
+/// that, and any other profile is a warning that asks for the list. `None` is L015's.
+pub fn lint_ceiling_profile(
+    ceiling: Option<&ExposureCeilingSpec>,
+    profile: &str,
+    scope: DataScope,
+) -> Vec<Finding> {
+    let Some(c) = ceiling else {
+        return Vec::new();
+    };
+    if !c.profiles.is_empty() {
+        if c.profiles.iter().any(|p| p == profile) {
+            return Vec::new();
+        }
+        return vec![Finding::err(
+            "L046",
+            "profiles",
+            format!(
+                "the ceiling does not approve profile {profile:?}: it lists {}",
+                c.profiles.join(", ")
+            ),
+        )];
+    }
+    if scope == DataScope::LabOnly {
+        return vec![Finding::err(
+            "L046",
+            "profiles",
+            format!(
+                "profile {profile:?} is LabOnly, and the ceiling lists no profiles: a LabOnly profile needs the ceiling to name it"
+            ),
+        )];
+    }
+    vec![Finding::warn(
+        "L046",
+        "profiles",
+        format!(
+            "the ceiling lists no profiles, so it approves {profile:?} without naming it: list the profiles it approves"
+        ),
+    )]
 }
 
 /// Is `exposure` covered by the approved `ceiling` (ADR-0007)? Every exposed audience must be in

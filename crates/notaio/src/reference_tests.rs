@@ -81,6 +81,7 @@ fn every_kind_and_its_fields_are_documented() {
         "| `knobs` | map of string: `R0`, `R1`, `R2`, `R3` |",
         "| `expiresAt` | string | yes |",
         "| `maxLeaseSeconds` | integer | yes |",
+        "| `profiles` | array of string |",
         "| `maxExposure.writeCapable` |",
         "| `credential.backend` | string: `sts`, `secret`, `delegated`, `entra-obo`, `none` | yes |",
     ] {
@@ -100,11 +101,12 @@ fn every_metric_is_documented_with_its_labels() {
         "| `notaio_undecodable_objects_total` | counter | `kind` |",
         "| `notaio_version_annotation_ignored_total` | counter | `kind` |",
         "| `notaio_admission_installed` | gauge | `policy` |",
+        "| `notaio_audience_catalog_enabled` | gauge |  |",
     ] {
         assert!(p.contains(row), "{row} missing from:\n{p}");
     }
     // Every family the renderer serves has a row.
-    assert_eq!(metric_rows().len(), 17, "{p}");
+    assert_eq!(metric_rows().len(), 18, "{p}");
     assert!(
         p.contains("| `notaio_bundle_lifetime_seconds` | gauge |  |"),
         "{p}"

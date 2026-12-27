@@ -650,13 +650,28 @@ fn with_field(d: &Diagnostic) -> String {
     }
 }
 
-/// One line per finding, then a summary line.
+/// `s` with every control character, and the Unicode line and paragraph separators, written as
+/// an escape (`\n`, `\u{1b}`), so a field from the inputs cannot end a line or drive a terminal
+/// (ADR-0049). Everything else is kept as it is.
+pub fn escape_controls(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') {
+            out.extend(c.escape_default());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// One line per finding, then a summary line. Every field is passed through [`escape_controls`],
+/// so one finding is always one line, whatever the inputs hold.
 pub fn render_text(report: &Report) -> String {
     let mut out = String::new();
     // Writing to a String cannot fail.
     for d in &report.diagnostics {
-        let _ = writeln!(
-            out,
+        let line = format!(
             "{}: {}: {} {}{}: {}",
             d.path.display(),
             d.object,
@@ -665,6 +680,7 @@ pub fn render_text(report: &Report) -> String {
             with_field(d),
             d.message
         );
+        let _ = writeln!(out, "{}", escape_controls(&line));
     }
     let errors = report
         .diagnostics

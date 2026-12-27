@@ -244,6 +244,7 @@ pub async fn reconcile_audience(
             &Evaluated {
                 not_after: bundle.meta.not_after,
                 has_ceiling: true,
+                coverage: None,
                 findings: &out.findings,
                 active_grant_expiries: &[],
                 // An audience bundle signs no groups, and has none to sign.

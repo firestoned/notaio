@@ -1,0 +1,1 @@
+--8<-- "adr/0049-an-endpoint-host-has-one-spelling.md"

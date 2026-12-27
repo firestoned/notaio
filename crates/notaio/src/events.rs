@@ -95,8 +95,13 @@ pub fn policy(prev: &SandboxPolicyStatus, next: &SandboxPolicyStatus) -> Option<
     })
 }
 
-/// The Event for a grant whose phase goes from `prev` to `next`, if any: it lapsed, or it was
-/// refused.
+/// The `reason` of the Event for a grant that applies again after it was refused or lapsed
+/// (ADR-0047).
+pub const REASON_GRANT_APPLIED: &str = "Applied";
+
+/// The Event for a grant whose phase goes from `prev` to `next`, if any: it lapsed, it was
+/// refused, or it applies after being refused or lapsed (ADR-0047). A new grant that applies from
+/// `Pending` records none: the policy's `Published` Event marks it.
 pub fn grant(prev: GrantPhase, next: GrantPhase, message: &str) -> Option<Note> {
     if prev == next {
         return None;
@@ -104,6 +109,7 @@ pub fn grant(prev: GrantPhase, next: GrantPhase, message: &str) -> Option<Note> 
     let (warning, reason) = match next {
         GrantPhase::Expired => (false, "Expired"),
         GrantPhase::Rejected => (true, "Rejected"),
+        GrantPhase::Active if prev != GrantPhase::Pending => (false, REASON_GRANT_APPLIED),
         GrantPhase::Pending | GrantPhase::Active => return None,
     };
     Some(Note {

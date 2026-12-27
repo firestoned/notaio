@@ -743,6 +743,7 @@ fn ceiling(endpoints: &[&str], max_ttl: u32) -> ExposureCeilingSpec {
         }],
         egress_hosts: vec![],
         tools: vec![],
+        profiles: vec![],
         max_lease_seconds: 3600,
         approvals: vec![Approval {
             role: Role::Security,

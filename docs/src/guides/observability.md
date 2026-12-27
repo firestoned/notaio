@@ -36,7 +36,8 @@ keeping pods labelled `app.kubernetes.io/name=notaio` and port name `http`, does
 Every metric, its labels and its meaning are in the [Metrics reference](../reference/metrics.md),
 generated from what notaio serves. Two must stay at 0: `notaio_relaxations_past_expiry` and
 `notaio_fail_open_total`. One must stay at 1: `notaio_admission_installed`, for each of the two
-admission policies. Gauges are computed at scrape time, so a deleted object leaves no stale
+admission policies. `notaio_audience_catalog_enabled` says whether audience definitions are
+checked (1) or not (0). Gauges are computed at scrape time, so a deleted object leaves no stale
 series. Counters reset when the pod restarts. The must-be-zero series exist at 0 from the start,
 and the admission series at 0 until the first check finds the policies, so an alert compares a
 value, not an absence.
@@ -224,6 +225,7 @@ kubectl -n team-docs describe sandboxpolicy docs-agent    # Events at the bottom
 | SandboxPolicy | the `Ready` reason | Warning | `Ready` turns false, or its reason changes |
 | KnobGrant | `Expired` | Normal | the grant lapses |
 | KnobGrant | `Rejected` | Warning | the grant breaks a rule |
+| KnobGrant | `Applied` | Normal | the grant applies again after it was rejected or lapsed |
 | SandboxProfile | `Invalid` | Warning | the profile turns invalid, or its findings change |
 
 A steady state records nothing, so Events are a log of changes, not a heartbeat. Events for

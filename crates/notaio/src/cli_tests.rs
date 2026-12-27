@@ -137,3 +137,14 @@ fn an_unset_trap_catalogue_leaves_catalogues_off_and_a_set_one_is_a_short_label(
         assert!(err.contains(ENV_TRAP_CATALOGUE), "{raw}: {err}");
     }
 }
+
+#[test]
+fn audiences_present_but_catalog_unset_is_refused() {
+    let err = audience_catalog_check(None, true).unwrap_err().to_string();
+    assert!(err.contains(ENV_AUDIENCE_PLATFORM_NAMESPACE), "{err}");
+    assert!(err.contains("SandboxAudience"), "{err}");
+    // Set, the catalog is on whatever exists; unset with none present, nothing is dropped.
+    assert!(audience_catalog_check(Some("sandboxes"), true).is_ok());
+    assert!(audience_catalog_check(Some("sandboxes"), false).is_ok());
+    assert!(audience_catalog_check(None, false).is_ok());
+}
