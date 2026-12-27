@@ -20,7 +20,7 @@ RUST_LOG         ?= info
         kind-e2e-install kind-e2e-bundle kind-e2e-rbac kind-e2e-admission kind-e2e-leader kind-e2e-compose kind-e2e-schema-v4 kind-e2e-traps kind-e2e-openbao \
         kind-cert-manager kind-openbao cluster-deploy cluster-undeploy cluster-smoke openbao-e2e \
         docs docs-serve docs-clean docs-linkcheck docs-reference docs-reference-check policy-lint openbao-dev openbao-dev-check \
-        license-check scripts-secret-argv-check bundle-deps-check conformance conformance-check cargo-auditable release-binary release-version sbom-check grype-install vexctl-install python-tools vex-evidence vex-evidence-test vex-assemble vex-review vex-review-test dependabot-classify dependabot-classify-test image-scan image-gate release-manifest release-manifest-sign release-manifest-test release-tests release-binary-assets release-binary-sign release-binary-assets-test set-version set-version-test release-version-test release-assets-check release-assets-check-test admission-manifest admission-manifest-test \
+        license-check scripts-secret-argv-check bundle-deps-check conformance conformance-check cargo-auditable release-binary release-version sbom-check grype-install vexctl-install python-tools vex-evidence vex-evidence-test vex-assemble vex-review vex-review-test dependabot-classify dependabot-classify-test image-scan image-gate release-manifest release-manifest-sign release-manifest-test release-tests release-binary-assets release-binary-sign release-binary-assets-test set-version set-version-test release-version-test image-tag-test release-assets-check release-assets-check-test admission-manifest admission-manifest-test \
         ci-code-changed-test workflow-gates-check workflow-gates-test toolchain-pinned-check toolchain-pinned-test sast-gate sast-gate-test image-sign image-tag fuzz-smoke
 
 help: ## Show this help
@@ -317,14 +317,18 @@ image-sign: ## Cosign-sign IMAGE (<repo>@sha256:<digest>) keyless, by digest
 	@case "$(IMAGE)" in *@sha256:*) ;; *) echo "set IMAGE=<repo>@sha256:<digest>: sign by digest, never by tag"; exit 1 ;; esac
 	cosign sign --yes "$(IMAGE)"
 
-# TAGS: whitespace-separated <repo>:<tag> references (docker/metadata-action's `tags` output). With
-# one source and no annotations, `imagetools create` copies the index as it is, so the digest is
-# unchanged; each tag is read back and the target fails if it names any other digest.
+# TAGS: <repo>:<tag> references separated by spaces or newlines (docker/metadata-action's `tags`
+# output is one per line). The recipe reads TAGS from its environment and never expands it into the
+# command: a newline in a make expansion ends the shell line in the middle of the loop, which failed
+# every Build run from ADR-0046 until this fix (`make image-tag-test`). With one source and no
+# annotations, `imagetools create` copies the index as it is, so the digest is unchanged; each tag
+# is read back and the target fails if it names any other digest.
+image-tag: export TAGS := $(TAGS)
 image-tag: ## Point each of TAGS at IMAGE (<repo>@sha256:<digest>), and check each now resolves to that digest
 	@case "$(IMAGE)" in *@sha256:*) ;; *) echo "set IMAGE=<repo>@sha256:<digest>"; exit 1 ;; esac
-	@test -n "$(strip $(TAGS))" || { echo "set TAGS=<repo>:<tag> ..."; exit 1; }
+	@set -- $$TAGS; [ $$# -gt 0 ] || { echo "set TAGS=<repo>:<tag> ..."; exit 1; }
 	@want="$(lastword $(subst @, ,$(IMAGE)))"; \
-	  for t in $(TAGS); do \
+	  for t in $$TAGS; do \
 	    docker buildx imagetools create --tag "$$t" "$(IMAGE)" || exit 1; \
 	    got=$$(docker buildx imagetools inspect "$$t" --format '{{json .Manifest}}' | jq -r .digest); \
 	    [ "$$got" = "$$want" ] || { echo "image-tag: $$t resolves to $$got, not $$want"; exit 1; }; \
@@ -512,7 +516,7 @@ set-version: check-version ## Set [workspace.package] version in VERSION_FILE to
 # Everything the Build workflow tests about the release path that needs no cluster, image or
 # registry. Run it after a change to deploy/, a CRD type or the release targets: `make test` does
 # not cover these, and a failure here stops a release build before it publishes anything.
-release-tests: release-manifest-test release-assets-check-test admission-manifest-test release-binary-assets-test check-version-test set-version-test release-version-test ## Every offline test of the release path, as the Build workflow runs them
+release-tests: release-manifest-test release-assets-check-test admission-manifest-test release-binary-assets-test check-version-test set-version-test release-version-test image-tag-test ## Every offline test of the release path, as the Build workflow runs them
 
 release-manifest-test: python-tools ## Prove release-manifest pins the image by digest, once, keeps every kind, and ships admission policies that match every CRD, split the ceilings' identity and guard notaio's ServiceAccount
 	@tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
@@ -577,6 +581,9 @@ set-version-test: ## Prove set-version changes the workspace version, and only i
 	    && cargo metadata --locked --format-version 1 >/dev/null 2>>"$$tmp/metadata.err" ) || \
 	    { cat "$$tmp/metadata.err"; echo "the release path fails at a new version: the lock is not matched, or an internal dependency pins one"; exit 1; }; \
 	  echo "set-version-test: ok"
+
+image-tag-test: ## Prove image-tag takes one tag per line, as the Build workflow passes them, and refuses no tags, another digest or a tag in place of a digest
+	@scripts/test_image_tag.sh $(SELF)
 
 release-version-test: ## Prove release-version stamps a patch release without a warning, warns on a major or minor the tree does not say, and leaves a --locked build holding
 	@tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
