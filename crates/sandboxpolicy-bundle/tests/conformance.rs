@@ -194,6 +194,27 @@ fn the_audience_suite_covers_every_case_a_consumer_can_see() {
     assert_eq!(schema["title"], "AudienceBundlePayload");
 }
 
+/// ADR-0053: the audience verifier digests the content as signed and refuses content its schema
+/// does not model, with the verdicts the policy suite gives for the same shapes.
+#[test]
+fn the_audience_suite_refuses_content_its_schema_does_not_model() {
+    let s = audience_suite().unwrap();
+    for (name, error) in [
+        ("refused-null-member", "DigestMismatch"),
+        ("refused-unmodelled-member", "DigestMismatch"),
+        ("refused-unmodelled-member-digested", "Malformed"),
+    ] {
+        let v = s.vectors.iter().find(|v| v.name == name);
+        assert_eq!(
+            v.map(|v| v.expect.clone()),
+            Some(Expect::Refused {
+                error: error.into()
+            }),
+            "{name}"
+        );
+    }
+}
+
 /// ADR-0027, decision 2: the schemas carry `caSha256` as an optional top-level field, with its
 /// form, and no new audience schema is published for it.
 #[test]
@@ -481,10 +502,8 @@ fn the_key_exchange_vectors_cover_adr_0034() {
     }
     for (name, error) in [
         ("refused-key-exchange-unknown", "Malformed"),
-        (
-            "refused-key-exchange-hybrid-first-written",
-            "DigestMismatch",
-        ),
+        // Digested with the member written out: the content is not what v1 models (ADR-0053).
+        ("refused-key-exchange-hybrid-first-written", "Malformed"),
         ("refused-v1-with-key-exchange", "Schema"),
         ("refused-v2-with-key-exchange", "Schema"),
         ("refused-v3-without-key-exchange", "Schema"),

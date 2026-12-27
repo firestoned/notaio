@@ -4,7 +4,7 @@
 - **Date:** 2026-10-16
 - **Deciders:** Erick Bourgeois
 - **Amended:** 2026-12-05 (decision 1: a second transit key, type `mldsa-65`, with the same
-  custody, by ADR-0030); 2026-12-21 (decision 2: `read` on the keys' public halves, by ADR-0038); 2026-12-26 (decision 2: that `read` is required, every envelope is verified under the keys before publishing, by ADR-0045)
+  custody, by ADR-0030); 2026-12-21 (decision 2: `read` on the keys' public halves, by ADR-0038); 2026-12-26 (decision 2: that `read` is required, every envelope is verified under the keys before publishing, by ADR-0045); 2026-12-26 (decisions 2, 4 and 6 and the accepted risks: no standing root token, errors bounded, unpinned versions reported, custody stated for what the seal gives, by ADR-0052)
 - **Resolves:** [ADR-0002](0002-bundle-contract.md) open decision 2 (signing key custody)
 - **Related:** threat model T8.2 and scenario S6; mediatore's STS key, which uses the same
   OpenBao transit backend (mediatore threat model, asset A-1)
@@ -62,6 +62,12 @@ Options considered:
    *Amended 2026-12-26 by [ADR-0045](0045-a-signed-envelope-is-verified-before-it-is-published.md):*
    the `read` is required. The controller verifies every envelope it signs under these public keys
    before it publishes it, so without the capability nothing is published (`SigningFailed`).
+
+   *Amended 2026-12-26 by [ADR-0052](0052-openbao-custody-keeps-no-standing-root-token.md):* the
+   policy also denies, by name and for every key, `transit/keys/+/config`, `transit/keys/+/rotate`,
+   `transit/export/*`, `transit/backup/*` and `transit/restore`, so a policy attached to the role
+   later cannot grant them. What OpenBao answers reaches a policy's status bounded to 256 bytes of
+   printable ASCII; the whole body goes to the controller's log only.
 3. **The key id names the key version,** `<key name>:v<N>`, so a rotation is visible in every
    envelope. Consumers are configured with a set of trusted public keys, taken from OpenBao by an
    operator and distributed out of band, which lets the old and new keys overlap during a rotation.
@@ -74,6 +80,10 @@ Options considered:
    is refused, so nothing is published under a key consumers were not given. A rotation is then
    staged: rotate, give consumers the new public key, move the pin. Unset, notaio signs with the
    latest, as before.
+
+   *Amended 2026-12-26 by [ADR-0052](0052-openbao-custody-keeps-no-standing-root-token.md):*
+   pinned is the production setting. The controller logs a `warn` at startup naming each version
+   variable left unset.
 5. **The development signer stays for development and the e2e only.** A production deployment does
    not set `NOTAIO_SIGNING_KEY_FILE`. Removing it from the default manifests is ROADMAP M2.
 6. *Added 2026-11-01 (roadmap 02):* **OpenBao unseals itself; the Shamir key becomes a recovery
@@ -85,6 +95,12 @@ Options considered:
    alone. The production shape is the `transit` seal against an OpenBao outside the cluster, or a
    KMS; the [signer guide](../guides/openbao-signer.md#unsealing-after-a-restart) compares them.
 
+   *Amended 2026-12-26 by [ADR-0052](0052-openbao-custody-keeps-no-standing-root-token.md):*
+   `dev/openbao` keeps no root token. Only the setup run that configures an instance holds one,
+   and revokes it when it exits; later runs verify with a read-only token. The recovery key, on the
+   operator's machine, is the break-glass credential. No token or key is ever an argument of
+   `kubectl exec`.
+
 ## Consequences
 
 - notaio gains one credential (a short-lived OpenBao token, obtained from its ServiceAccount) and
@@ -92,8 +108,12 @@ Options considered:
   rule. CLAUDE.md's "no hypervisor credentials" still holds.
 - **Accepted risk:** a cluster administrator who can act as notaio's ServiceAccount (mint its
   token, or run a pod as it) can request signatures for arbitrary payloads while that access lasts.
-  They cannot take the key away with them, every request is in OpenBao's audit log outside the
-  cluster, and the auth role binds the ServiceAccount, namespace and token audience. *Revisit
+  Every request is in OpenBao's audit log outside the cluster, and the auth role binds the
+  ServiceAccount, namespace and token audience. *Amended 2026-12-26 by
+  [ADR-0052](0052-openbao-custody-keeps-no-standing-root-token.md):* they cannot take the key away
+  with them only where OpenBao's seal key and storage are outside the cluster administrator's reach
+  (a `transit` seal against an OpenBao outside the cluster, a KMS or an HSM) and no root token is
+  kept. With the `static` seal below, they can. *Revisit
   when* the platform needs protection from a malicious cluster administrator rather than a careless
   or compromised one: that means signing outside the cluster (the CI option above).
 - **Accepted risk (decision 6, the `static` seal):** the seal key sits in the cluster's datastore

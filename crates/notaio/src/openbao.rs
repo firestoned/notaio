@@ -89,17 +89,47 @@ pub const ML_DSA_65_KEY_TYPE: &str = "mldsa-65";
 const REFRESH_NUMERATOR: u64 = 4;
 const REFRESH_DENOMINATOR: u64 = 5;
 
+/// The most of a text that came from OpenBao, or from the connection to it, that an error message
+/// carries. The message becomes a policy's `Ready` condition, readable by whoever can read the
+/// policy, so it is bounded and printable; the whole response body goes to the controller's log
+/// only (ADR-0004 decision 4, as amended by ADR-0052).
+pub const MAX_DETAIL_BYTES: usize = 256;
+/// Ends a detail cut at [`MAX_DETAIL_BYTES`].
+const TRUNCATED: &str = "...";
+
+/// `raw`, trimmed, with whitespace as spaces and every other character that is not printable ASCII
+/// as `?`, cut to at most [`MAX_DETAIL_BYTES`] bytes, the last three `...` when it was cut.
+pub fn bounded_detail(raw: &str) -> String {
+    let mut out = String::with_capacity(MAX_DETAIL_BYTES);
+    for c in raw.trim().chars() {
+        if out.len() == MAX_DETAIL_BYTES {
+            out.truncate(MAX_DETAIL_BYTES - TRUNCATED.len());
+            out.push_str(TRUNCATED);
+            return out;
+        }
+        let printable = match c {
+            c if c.is_ascii_whitespace() => ' ',
+            c if c.is_ascii_graphic() => c,
+            _ => '?',
+        };
+        out.push(printable);
+    }
+    out
+}
+
+/// Why signing through OpenBao failed. Every text that came from OpenBao or the connection to it
+/// is shown through [`bounded_detail`]: these messages reach a policy's status.
 #[derive(Debug, thiserror::Error)]
 pub enum SignError {
     #[error("signer configuration: {0}")]
     Config(String),
-    #[error("cannot reach OpenBao: {0}")]
+    #[error("cannot reach OpenBao: {}", bounded_detail(.0))]
     Transport(String),
-    #[error("OpenBao answered {status}: {body}")]
+    #[error("OpenBao answered {status}: {}", bounded_detail(.body))]
     Status { status: u16, body: String },
     #[error("OpenBao refused the token")]
     Forbidden,
-    #[error("unexpected response from OpenBao: {0}")]
+    #[error("unexpected response from OpenBao: {}", bounded_detail(.0))]
     Response(String),
 }
 
@@ -241,6 +271,21 @@ fn ed25519_alone(missing: &str) -> SignError {
         "{missing} is required: notaio signs hybrid, Ed25519 and ML-DSA-65, never with an \
          Ed25519 key alone (ADR-0030)"
     ))
+}
+
+/// The variables that would pin a transit key version and are unset, Ed25519 first. Unpinned,
+/// notaio signs with the key's latest version, so a rotation in OpenBao changes the key it signs
+/// with before consumers are given the new public key; the controller warns at startup
+/// (ADR-0004 decision 4, as amended by ADR-0052). Pinned is the production setting.
+pub fn unpinned_key_versions(cfg: &TransitConfig) -> Vec<&'static str> {
+    let mut unpinned = Vec::new();
+    if cfg.key_version.is_none() {
+        unpinned.push(ENV_KEY_VERSION);
+    }
+    if cfg.ml_dsa.version.is_none() {
+        unpinned.push(ENV_ML_DSA_KEY_VERSION);
+    }
+    unpinned
 }
 
 /// A key version from `env`: unset is None, anything but a whole number of 1 or more is refused.
@@ -746,10 +791,15 @@ impl TransitSigner {
 }
 
 /// A non-2xx answer. The body is OpenBao's error list, never a secret.
+/// The error for a refusal from OpenBao. The whole body (already bounded by the response limit)
+/// goes to the controller's log; the error's message, which reaches status, shows it through
+/// [`bounded_detail`] (ADR-0052).
 fn status_error(status: StatusCode, body: &[u8]) -> SignError {
+    let body = String::from_utf8_lossy(body).trim().to_string();
+    tracing::warn!(status = status.as_u16(), %body, "OpenBao refused a request");
     SignError::Status {
         status: status.as_u16(),
-        body: String::from_utf8_lossy(body).trim().to_string(),
+        body,
     }
 }
 

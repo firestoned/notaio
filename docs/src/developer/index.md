@@ -86,16 +86,30 @@ make openbao-dev-check OPENBAO_KUBECONFIG=<kubeconfig> OPENBAO_STATE=<same dir>
 
 `openbao-dev-check` checks it from the outside, the way the signer will use it: the storage
 backend, each key's type and exportability, that `notaio-system/notaio` can sign and can do
-nothing else, that another ServiceAccount cannot log in, that another namespace cannot reach it,
-and that the audit log records the signature. It exits non-zero on any surprise and removes what
-it creates.
+nothing else (no export, rotation or configuration of either key), that no root token is kept,
+that another ServiceAccount cannot log in, that another namespace cannot reach it, and that the
+audit log records the signature. It exits non-zero on any surprise and removes what it creates.
+`make kind-e2e-openbao` runs it after the suite.
 
-It needs cert-manager and a default StorageClass. The recovery key and root token go to
-`$OPENBAO_STATE/init.json` (mode 600), the public keys consumers trust to
+It needs cert-manager and a default StorageClass. The recovery key goes to
+`$OPENBAO_STATE/init.json` (mode 600) with `openbao-dev-audit`, a read-only token. No root token
+is kept: the run that initialises OpenBao configures it with the root token and revokes it on
+exit, and a root token an earlier version left in `init.json` is used once the same way, then
+revoked and removed. Later runs, and `openbao-dev-check`, only verify, with the audit token: if
+the policy or role differs from what `setup.sh` writes, the run fails. To change a configured
+instance, recreate it, or take a root token from the recovery key, the break-glass credential:
+OpenBao refuses its unauthenticated generate-root endpoints by default, so set
+`disable_unauthed_generate_root_endpoints = false` in the listener of
+`dev/openbao/openbao.yaml`, restart OpenBao, run `bao operator generate-root` with the recovery
+key, make the change, revoke the token, and set the option back. No token or key is ever an argument of `kubectl exec`, whose arguments travel in the
+request URI; they go on stdin (`make scripts-secret-argv-check` holds every script to that). The
+public keys consumers trust go to
 `$OPENBAO_STATE/notaio-public-key.txt` and `$OPENBAO_STATE/notaio-mldsa-public-key.txt`. It unseals itself after a restart, with the `static` seal
 and its key in Secret `openbao-seal` (roadmap 02); running the target against an instance set up
 before that migrates it, with its old unseal key, which becomes the recovery key. It is a test
-instance: one replica, one recovery share, and the seal key in the cluster beside the storage.
+instance: one replica, one recovery share, and the seal key in the cluster beside the storage, so
+whoever reads Secrets in namespace `openbao` can bring up a copy and use the keys. It does not
+give the custody a production OpenBao needs: see the signer guide's custody section.
 
 ## Signing with OpenBao
 

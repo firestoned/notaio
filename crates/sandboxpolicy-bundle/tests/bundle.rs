@@ -231,6 +231,30 @@ fn a_consumer_may_lower_the_maximum_lifetime() {
 }
 
 #[test]
+fn max_lifetime_is_honoured_below_the_default() {
+    // A consumer aligned with the controller's default lifetime, 900 seconds
+    // (NOTAIO_BUNDLE_LIFETIME_SECONDS): a bundle signed for longer is refused, however far below the
+    // one-day default maximum, and one signed for exactly that long is accepted (ADR-0002, decision
+    // 5, as amended by ADR-0053).
+    let aligned = SignedDuration::from_secs(900);
+    let opts = any_at(now()).with_max_lifetime(aligned);
+    assert_eq!(opts.max_lifetime, aligned);
+    assert_eq!(
+        verify_bundle(
+            &lasting(aligned + SignedDuration::from_secs(1)),
+            &trusted(&signer()),
+            &opts
+        )
+        .unwrap_err(),
+        BundleError::LifetimeTooLong {
+            lifetime_seconds: 901,
+            max_seconds: 900,
+        }
+    );
+    verify_bundle(&lasting(aligned), &trusted(&signer()), &opts).unwrap();
+}
+
+#[test]
 fn future_bundle_is_rejected() {
     let s = signer();
     let env = sign_bundle_with(&payload(3), &[&s]).unwrap();

@@ -239,7 +239,8 @@ pub struct VerifyOptions {
     /// Reject a bundle whose `notAfter` is further than this from its `issuedAt`. Expiry is what
     /// ends a relaxation on its own (ADR-0002, decision 4); a bundle signed with a far `notAfter`,
     /// by a compromised or misconfigured signer, would otherwise stay valid for as long as it says.
-    /// A consumer may lower it, never usefully raise it past what notaio signs.
+    /// A consumer may lower it, never usefully raise it past what notaio signs, and should lower
+    /// it to the lifetime its controller signs ([`VerifyOptions::with_max_lifetime`]).
     pub max_lifetime: SignedDuration,
     /// Which signatures must verify (ADR-0030, decision 5). `Hybrid` from [`VerifyOptions::at`]
     /// since release N+1: an Ed25519-only envelope is refused unless the consumer asks for `Any`.
@@ -257,6 +258,17 @@ impl VerifyOptions {
             max_lifetime: SignedDuration::from_secs(MAX_BUNDLE_LIFETIME_SECONDS),
             signatures: SignatureRequirement::Hybrid,
         }
+    }
+
+    /// These options with another longest accepted lifetime. A consumer sets it to the lifetime
+    /// its controller signs (`NOTAIO_BUNDLE_LIFETIME_SECONDS`, 900 seconds by default), so that a
+    /// bundle signed to last longer, by a misconfigured or compromised signer, is refused well
+    /// before the one-day default allows (ADR-0002 decision 5, as amended by ADR-0053). Raising it
+    /// past [`MAX_BUNDLE_LIFETIME_SECONDS`] accepts nothing notaio signs that the default refuses.
+    #[must_use]
+    pub fn with_max_lifetime(mut self, max_lifetime: SignedDuration) -> Self {
+        self.max_lifetime = max_lifetime;
+        self
     }
 
     /// These options with another signature requirement. `Any` is the downgrade a consumer takes
@@ -325,14 +337,36 @@ fn check_content_schema(
 /// and the content must be exactly what its schema models (ADR-0026 decision 8): a member written
 /// `null`, or one the types do not have, is refused rather than silently read as absent.
 fn check_digest(raw: &serde_json::Value, payload: &BundlePayload) -> Result<(), BundleError> {
+    check_content_as_signed(
+        raw,
+        &payload.content_digest,
+        &payload.content.canonical_bytes()?,
+    )
+}
+
+/// `contentDigest` is the digest of `raw.content` exactly as signed, and `modelled`, the canonical
+/// bytes of the content as the types read it, are those same bytes: a member written `null`, or
+/// one the types do not have, is refused rather than silently dropped. Shared by the policy and
+/// audience verifiers (ADR-0026 decision 8, ADR-0053), so a verifier in another language, which
+/// digests what was signed, reaches the same verdict.
+///
+/// # Errors
+/// `Malformed` for a payload without `content`, `DigestMismatch` when the digest of the signed
+/// content is not `content_digest`, `Malformed` when the content holds members its schema does
+/// not model.
+pub(crate) fn check_content_as_signed(
+    raw: &serde_json::Value,
+    content_digest: &str,
+    modelled: &[u8],
+) -> Result<(), BundleError> {
     let signed = raw
         .get("content")
         .ok_or_else(|| BundleError::Malformed("payload has no content".to_string()))?;
     let signed_bytes = jcs::canonicalize(signed)?;
-    if sha256_digest(&signed_bytes) != payload.content_digest {
+    if sha256_digest(&signed_bytes) != content_digest {
         return Err(BundleError::DigestMismatch);
     }
-    if payload.content.canonical_bytes()? != signed_bytes {
+    if modelled != signed_bytes.as_slice() {
         return Err(BundleError::Malformed(
             "content holds members its schema does not model".to_string(),
         ));

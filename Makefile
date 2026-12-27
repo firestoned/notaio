@@ -20,7 +20,7 @@ RUST_LOG         ?= info
         kind-e2e-install kind-e2e-bundle kind-e2e-rbac kind-e2e-admission kind-e2e-leader kind-e2e-compose kind-e2e-schema-v4 kind-e2e-traps kind-e2e-openbao \
         kind-cert-manager kind-openbao cluster-deploy cluster-undeploy cluster-smoke openbao-e2e \
         docs docs-serve docs-clean docs-linkcheck docs-reference docs-reference-check policy-lint openbao-dev openbao-dev-check \
-        license-check bundle-deps-check conformance conformance-check cargo-auditable release-binary release-version sbom-check grype-install vexctl-install python-tools vex-evidence vex-evidence-test vex-assemble vex-review vex-review-test dependabot-classify dependabot-classify-test image-scan image-gate release-manifest release-manifest-sign release-manifest-test release-tests release-binary-assets release-binary-sign release-binary-assets-test set-version set-version-test release-version-test release-assets-check release-assets-check-test admission-manifest admission-manifest-test \
+        license-check scripts-secret-argv-check bundle-deps-check conformance conformance-check cargo-auditable release-binary release-version sbom-check grype-install vexctl-install python-tools vex-evidence vex-evidence-test vex-assemble vex-review vex-review-test dependabot-classify dependabot-classify-test image-scan image-gate release-manifest release-manifest-sign release-manifest-test release-tests release-binary-assets release-binary-sign release-binary-assets-test set-version set-version-test release-version-test release-assets-check release-assets-check-test admission-manifest admission-manifest-test \
         ci-code-changed-test workflow-gates-check workflow-gates-test toolchain-pinned-check toolchain-pinned-test sast-gate sast-gate-test image-sign image-tag fuzz-smoke
 
 help: ## Show this help
@@ -201,6 +201,18 @@ conformance-check: ## Fail if the checked-in conformance kit differs from what t
 	    diff -u "crates/sandboxpolicy-bundle/conformance/$$(basename "$$f")" "$$f" || { echo "the conformance kit is stale: run make conformance"; exit 1; }; \
 	  done; \
 	  echo "conformance-check: $$(jq '.vectors | length' crates/sandboxpolicy-bundle/conformance/vectors.json) vectors and the payload schema are current"
+
+# A token in the arguments of `kubectl exec` travels in the exec request URI, where audit and proxy
+# logs record it (ADR-0052). The pattern is proved to match a bad line before it is trusted to find
+# none in dev/ and scripts/.
+SECRET_ARGV_PATTERN = exec .*(BAO|VAULT)_TOKEN=
+
+scripts-secret-argv-check: ## Fail if a script under dev/ or scripts/ puts an OpenBao or Vault token in kubectl exec arguments
+	@printf '%s\n' 'kubectl exec deploy/openbao -- env BAO_TOKEN="$$ROOT" bao status' \
+	  | grep -qE '$(SECRET_ARGV_PATTERN)' || { echo "scripts-secret-argv-check: the pattern misses a known bad line"; exit 1; }
+	@! grep -rnE '$(SECRET_ARGV_PATTERN)' dev/ scripts/ \
+	  || { echo "scripts-secret-argv-check: a token in kubectl exec arguments; pass it on stdin (dev/openbao/lib.sh)"; exit 1; }
+	@echo "scripts-secret-argv-check: no token in exec arguments under dev/ or scripts/"
 
 license-check: ## Every tracked Rust, shell, Python, Makefile, Dockerfile and workflow file carries the SPDX header
 	@scripts/check_license_headers.sh
@@ -1011,11 +1023,12 @@ kind-cert-manager: kind-create ## Install cert-manager $(CERT_MANAGER_VERSION) i
 kind-openbao: kind-cert-manager ## Stand up dev/openbao in kind (state in .kind-openbao-<cluster>)
 	@dev/openbao/setup.sh $(KIND_KUBECONFIG) $(KIND_OPENBAO_STATE)
 
-kind-e2e-openbao: kind-deploy ## e2e: bundles signed by the OpenBao transit key; nothing published without it
+kind-e2e-openbao: kind-deploy ## e2e: bundles signed by the OpenBao transit key; nothing published without it; then openbao-dev-check
 	@$(E2E_ENV) \
 	 cargo test -p notaio --test e2e_openbao -- --ignored --nocapture --test-threads=1; \
 	 rc=$$?; \
 	 dev/openbao/setup.sh $(KIND_KUBECONFIG) $(KIND_OPENBAO_STATE) >/dev/null || true; \
+	 [ $$rc -ne 0 ] || dev/openbao/check.sh $(KIND_KUBECONFIG) $(KIND_OPENBAO_STATE) || rc=$$?; \
 	 exit $$rc
 	@echo "✓ e2e_openbao passed"
 

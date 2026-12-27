@@ -11,8 +11,10 @@
 #   - notaio-system/notaio logs in (a token of audience openbao) and can sign. The token comes
 #     from the TokenRequest API and the probe pod runs as another ServiceAccount: the admission
 #     policies refuse any Pod as notaio outside its Deployment (ADR-0041)
-#   - ...and cannot export or rotate the key, read its config, use another key, encrypt, or
-#     list policies
+#   - ...and cannot export, rotate or configure either key, use another key, encrypt, or list
+#     policies
+#   - no root token is kept (ADR-0052): init.json holds none, no token carries the root policy,
+#     and the audit token setup.sh created can neither write notaio's policy nor configure a key
 #   - another ServiceAccount cannot log in as role notaio
 #   - a pod in another namespace cannot reach OpenBao at all
 #   - the audit log records the signature request
@@ -53,11 +55,13 @@ expect() { # description wanted got
   fi
 }
 
-ROOT=$(jq -r .root_token "$STATE/init.json")
-bao_root() { kubectl -n openbao exec deploy/openbao -- env BAO_TOKEN="$ROOT" bao "$@"; }
+K=(kubectl -n openbao)
+# bao, bao_as, bao_as_stdin, root_tokens. No token is an argument of kubectl exec.
+# shellcheck source=lib.sh
+. "$(cd "$(dirname "$0")" && pwd)/lib.sh"
 
 echo "openbao"
-st=$(kubectl -n openbao exec deploy/openbao -- bao status -format=json 2>/dev/null || true)
+st=$(bao status -format=json 2>/dev/null || true)
 expect "initialised" true "$(jq -r .initialized <<<"$st")"
 expect "unsealed" false "$(jq -r .sealed <<<"$st")"
 expect "seal type" static "$(jq -r .type <<<"$st")"
@@ -65,12 +69,21 @@ expect "recovery seal" true "$(jq -r .recovery_seal <<<"$st")"
 expect "storage backend" postgresql "$(jq -r .storage_type <<<"$st")"
 rows=$(kubectl -n openbao exec statefulset/openbao-postgres -- psql -U openbao -d openbao -Atc 'select count(*) > 0 from openbao_kv_store')
 expect "data in PostgreSQL" t "$rows"
-key=$(bao_root read -format=json transit/keys/notaio)
-expect "transit key notaio type" ed25519 "$(jq -r .data.type <<<"$key")"
-expect "transit key notaio exportable" false "$(jq -r .data.exportable <<<"$key")"
-key=$(bao_root read -format=json transit/keys/notaio-mldsa)
-expect "transit key notaio-mldsa type" mldsa-65 "$(jq -r .data.type <<<"$key")"
-expect "transit key notaio-mldsa exportable" false "$(jq -r .data.exportable <<<"$key")"
+
+echo "root token"
+expect "init.json holds no root token" absent \
+  "$(jq -e 'has("root_token")' "$STATE/init.json" >/dev/null && echo present || echo absent)"
+# The read-only token setup.sh creates (ADR-0052): it counts root tokens, and changes nothing.
+AUDIT=$(jq -r '.audit_token // empty' "$STATE/init.json")
+expect "an audit token in init.json" yes "$([ -n "$AUDIT" ] && echo yes || echo no)"
+expect "root tokens kept" 0 "$( [ -n "$AUDIT" ] && root_tokens "$AUDIT" 2>/dev/null || echo unknown)"
+# Writes back the policy exactly as it stands, so the probe changes nothing even if it were allowed.
+expect "the audit token writes notaio's policy" denied \
+  "$( [ -n "$AUDIT" ] && bao_as "$AUDIT" read -field=policy sys/policies/acl/notaio-sign \
+      | bao_as_stdin "$AUDIT" policy write notaio-sign - >/dev/null 2>&1 && echo allowed || echo denied)"
+expect "the audit token configures a key" denied \
+  "$( [ -n "$AUDIT" ] && bao_as "$AUDIT" write transit/keys/notaio/config deletion_allowed=false >/dev/null 2>&1 && echo allowed || echo denied)"
+unset AUDIT
 
 if ! kubectl get namespace notaio-system >/dev/null 2>&1; then
   kubectl create namespace notaio-system >/dev/null
@@ -110,6 +123,14 @@ if login > /tmp/login; then
   cat /tmp/login
   echo "sign=$(r bao write transit/sign/notaio input=aGVsbG8=)"
   echo "sign-mldsa=$(r bao write transit/sign/notaio-mldsa input=aGVsbG8=)"
+  echo "type=$(bao read -field=type transit/keys/notaio 2>/dev/null)"
+  echo "exportable=$(bao read -field=exportable transit/keys/notaio 2>/dev/null)"
+  echo "type-mldsa=$(bao read -field=type transit/keys/notaio-mldsa 2>/dev/null)"
+  echo "exportable-mldsa=$(bao read -field=exportable transit/keys/notaio-mldsa 2>/dev/null)"
+  # deletion_allowed=false is the default, so the write would change nothing if it were allowed:
+  # never try exportable=true here, which cannot be undone.
+  echo "config=$(r bao write transit/keys/notaio/config deletion_allowed=false)"
+  echo "config-mldsa=$(r bao write transit/keys/notaio-mldsa/config deletion_allowed=false)"
   echo "export-mldsa=$(r bao read transit/export/signing-key/notaio-mldsa)"
   echo "rotate-mldsa=$(r bao write -f transit/keys/notaio-mldsa/rotate)"
   echo "export=$(r bao read transit/export/signing-key/notaio)"
@@ -200,7 +221,11 @@ expect "sign with transit/notaio-mldsa" allowed "$(field sign-mldsa "$out")"
 # them (ADR-0038).
 expect "read the public keys of transit/notaio" allowed "$(field read-key "$out")"
 expect "read the public keys of transit/notaio-mldsa" allowed "$(field read-key-mldsa "$out")"
-for op in export rotate read-other-key other-key encrypt list-policies export-mldsa rotate-mldsa; do
+expect "transit key notaio type" ed25519 "$(field type "$out")"
+expect "transit key notaio exportable" false "$(field exportable "$out")"
+expect "transit key notaio-mldsa type" mldsa-65 "$(field type-mldsa "$out")"
+expect "transit key notaio-mldsa exportable" false "$(field exportable-mldsa "$out")"
+for op in export rotate config read-other-key other-key encrypt list-policies export-mldsa rotate-mldsa config-mldsa; do
   expect "$op" denied "$(field "$op" "$out")"
 done
 echo "other identities"

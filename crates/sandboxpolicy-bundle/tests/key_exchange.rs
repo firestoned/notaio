@@ -415,15 +415,15 @@ fn an_audience_with_an_unknown_value_is_malformed() {
     ));
 }
 
-/// `hybrid-first` written out under `v1`: read as absent, the recomputed digest differs from the
-/// one signed.
+/// `hybrid-first` written out under `v1`, digested with it: the digest of the content as signed
+/// matches, but only absent is canonical, so the content is not what `v1` models (ADR-0053).
 #[test]
 fn an_audience_with_hybrid_first_written_out_is_refused() {
     let mut v = json_of(&audience(AudienceRole::Api, KeyExchange::HybridFirst));
     v["content"]["definition"]["keyExchange"] = json!("hybrid-first");
     let v = redigest(v);
-    assert_eq!(
+    assert!(matches!(
         verify_audience(&forge_audience(&v)),
-        Err(BundleError::DigestMismatch)
-    );
+        Err(BundleError::Malformed(_))
+    ));
 }

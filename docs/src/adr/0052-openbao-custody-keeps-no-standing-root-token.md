@@ -1,0 +1,1 @@
+--8<-- "adr/0052-openbao-custody-keeps-no-standing-root-token.md"

@@ -68,6 +68,10 @@ jobs:
       - name: Check license headers
         run: make license-check
 
+      # No token in kubectl exec arguments, which travel in the request URI (ADR-0052).
+      - name: No token in exec arguments
+        run: make scripts-secret-argv-check
+
   verify-commits:
     name: 🔐 Verify Signed Commits
     runs-on: ubuntu-latest

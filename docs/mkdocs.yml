@@ -227,6 +227,8 @@ nav:
       - "ADR-0049: An endpoint host has one spelling": adr/0049-an-endpoint-host-has-one-spelling.md
       - "ADR-0050: The leader and the API server connection trust no value they cannot bound": adr/0050-the-leader-and-the-api-server-connection-trust-no-value-they-cannot-bound.md
       - "ADR-0051: Published objects are checked every minute, and the alert rules ship": adr/0051-published-objects-are-checked-every-minute-and-the-alert-rules-ship.md
+      - "ADR-0052: OpenBao custody keeps no standing root token": adr/0052-openbao-custody-keeps-no-standing-root-token.md
+      - "ADR-0053: The audience verifier checks content as signed": adr/0053-the-audience-verifier-checks-content-as-signed.md
   - Reference:
       - Glossary: glossary.md
       - CRD API: reference/crds.md

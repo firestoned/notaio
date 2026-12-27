@@ -795,6 +795,15 @@ fn audience_suite() -> Result<AudienceSuite, String> {
     let mut v3_without_ke = good.clone();
     v3_without_ke.schema = AUDIENCE_SCHEMA_V3.into();
 
+    // ADR-0053: the digest is taken over the content as signed, and the content holds only what
+    // its schema models, as for a policy bundle (ADR-0026, decision 8).
+    let good_json = serde_json::to_value(&good).map_err(|e| e.to_string())?;
+    let mut null_member = good_json.clone();
+    null_member["content"]["definition"]["caRef"] = Value::Null;
+    let mut unmodelled = good_json.clone();
+    unmodelled["content"]["definition"]["upstreamOverride"] = json!("bar.foo.io:443");
+    let unmodelled_digested = redigest(unmodelled.clone())?;
+
     let vectors = vec![
         accepted("accepted-registry-v2", "A registry audience (role: registry) under audience-bundle/v2: accepted and becomes the floor.",
             None, &sign_audience(&registry_good, TRUSTED_SEED)?, entry(uid, 3, at(11, 0))),
@@ -824,8 +833,14 @@ fn audience_suite() -> Result<AudienceSuite, String> {
             None, &env, entry(uid, 3, at(11, 0))),
         refused("refused-key-exchange-unknown", "A v3 definition with keyExchange: classical-only, digested with it: refused, an unknown value is never read as the default (ADR-0034, decision 4).",
             at(12, 0), None, sign_audience_json(&ke_unknown)?, "Malformed"),
-        refused("refused-key-exchange-hybrid-first-written", "A v1 definition with keyExchange: hybrid-first written out, digested with it: refused, the digest of the content as read differs, only absent is canonical (ADR-0034, decision 3).",
-            at(12, 0), None, sign_audience_json(&ke_first_written)?, "DigestMismatch"),
+        refused("refused-key-exchange-hybrid-first-written", "A v1 definition with keyExchange: hybrid-first written out, digested with it: refused, only absent is canonical, so the content is not what v1 models (ADR-0034 decision 3, ADR-0053).",
+            at(12, 0), None, sign_audience_json(&ke_first_written)?, "Malformed"),
+        refused("refused-null-member", "A definition with caRef written null, under the digest of the content without it: refused, the digest is taken over the content as signed and only absent is canonical (ADR-0053).",
+            at(12, 0), None, sign_audience_json(&null_member)?, "DigestMismatch"),
+        refused("refused-unmodelled-member", "A definition with a member v1 does not have, under the digest of the content without it: refused, the digest is taken over the content as signed (ADR-0053).",
+            at(12, 0), None, sign_audience_json(&unmodelled)?, "DigestMismatch"),
+        refused("refused-unmodelled-member-digested", "A definition with a member v1 does not have, digested with it: refused rather than read without it (ADR-0053).",
+            at(12, 0), None, sign_audience_json(&unmodelled_digested)?, "Malformed"),
         refused("refused-v1-with-key-exchange", "Validly signed, a hybrid-only API definition under the v1 schema: refused, the schema and the content disagree (ADR-0034, decision 5).",
             at(12, 0), None, sign_audience(&v1_with_ke, TRUSTED_SEED)?, "Schema"),
         refused("refused-v2-with-key-exchange", "Validly signed, a hybrid-only registry definition under the v2 schema: refused, the schema and the content disagree (ADR-0034, decision 5).",

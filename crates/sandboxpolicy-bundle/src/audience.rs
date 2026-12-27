@@ -9,7 +9,7 @@ use sandboxpolicy_types::{AudienceDefinition, AudienceRole, AudienceTraps};
 use serde::{Deserialize, Serialize};
 
 use crate::dsse::{pae, sign_all, signed_envelope};
-use crate::verify::{check_bounds, check_signature, check_window};
+use crate::verify::{check_bounds, check_content_as_signed, check_signature, check_window};
 use crate::{
     content::sha256_digest, jcs, BundleError, BundleMeta, Envelope, Signer, SigningInput,
     TrustedKeys, VerifyOptions,
@@ -226,7 +226,9 @@ pub fn sign_audience_bundle_with(
 /// minimum version.
 ///
 /// Unknown top-level payload fields are ignored: they are signed, outside the content digest, and
-/// notaio adds one only when ignoring it fails closed (ADR-0027, decision 7).
+/// notaio adds one only when ignoring it fails closed (ADR-0027, decision 7). Inside the content
+/// nothing unknown is ignored: the digest is taken over the content exactly as signed, and content
+/// holding a member written `null`, or one the schema does not model, is refused (ADR-0053).
 ///
 /// # Errors
 /// `BundleError::PayloadType` for anything but [`AUDIENCE_PAYLOAD_TYPE`] (a policy bundle
@@ -234,7 +236,10 @@ pub fn sign_audience_bundle_with(
 /// [`AUDIENCE_SCHEMA_V2`] or [`AUDIENCE_SCHEMA_V3`], or that does not match the definition (a `v1`
 /// payload carrying `role`, a `v2` payload that is not `role: registry`, a `v1` or `v2` payload
 /// carrying `keyExchange`, a `v3` payload without it: ADR-0022 decision 3, ADR-0034 decision 5),
-/// `BundleError::Malformed` for a `keyExchange` value that does not parse, `BundleError::Malformed` for a
+/// `BundleError::Malformed` for a `keyExchange` value that does not parse,
+/// `BundleError::DigestMismatch` when `contentDigest` is not the digest of the content as signed,
+/// `BundleError::Malformed` for content with a member its schema does not model or written `null`
+/// (ADR-0053), `BundleError::Malformed` for a
 /// `caSha256` that is not 64 lowercase hexadecimal characters or that comes without a `caRef`
 /// (ADR-0027, decision 4), `BundleError::Malformed` for `traps.body: skip` on a registry
 /// definition or a `traps.body` that is neither `match` nor `skip` (ADR-0029, decisions 5 and 8),
@@ -252,14 +257,18 @@ pub fn verify_audience_bundle(
         .decode(&env.payload)
         .map_err(|e| BundleError::Malformed(e.to_string()))?;
     check_signature(env, &bytes, keys, opts.signatures)?;
-    let payload: AudienceBundlePayload =
+    let raw: serde_json::Value =
         serde_json::from_slice(&bytes).map_err(|e| BundleError::Malformed(e.to_string()))?;
+    let payload: AudienceBundlePayload =
+        serde_json::from_value(raw.clone()).map_err(|e| BundleError::Malformed(e.to_string()))?;
     if payload.schema != payload.content.schema() {
         return Err(BundleError::Schema(payload.schema));
     }
-    if payload.content.digest()? != payload.content_digest {
-        return Err(BundleError::DigestMismatch);
-    }
+    check_content_as_signed(
+        &raw,
+        &payload.content_digest,
+        &payload.content.canonical_bytes()?,
+    )?;
     if let Some(ca) = payload.ca_sha256.as_deref() {
         if let Some(why) = ca_sha256_problem(ca) {
             return Err(BundleError::Malformed(why.to_string()));

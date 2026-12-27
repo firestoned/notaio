@@ -80,6 +80,23 @@ publishes, and are verified under the default `Hybrid`, as `conformance::run` an
 `run_audience` do. Their `trustedKeys` list one key of each algorithm, each with an `algorithm`
 (`ed25519` when absent): load each key as its algorithm, never by its length.
 
+## Bound the lifetime to what your controller signs
+
+`VerifyOptions::at` accepts a bundle whose `notAfter` is up to one day after its `issuedAt`, the
+longest lifetime any notaio can be configured to sign. The controller signs 900 seconds by
+default (`NOTAIO_BUNDLE_LIFETIME_SECONDS`). Set the consumer's bound to the lifetime your
+controller signs, so a bundle signed to last longer, by a misconfigured or compromised signer, is
+refused at once rather than accepted for up to a day:
+
+```rust
+let opts = VerifyOptions::at(now)
+    .with_max_lifetime(SignedDuration::from_secs(900));      // NOTAIO_BUNDLE_LIFETIME_SECONDS
+```
+
+A longer bundle is refused with `BundleError::LifetimeTooLong`. When you raise
+`NOTAIO_BUNDLE_LIFETIME_SECONDS`, raise the consumers' bound first, or they refuse the new
+bundles until you do.
+
 ## Move to hybrid, and back
 
 **Forward.** A consumer that still verifies with `SignatureRequirement::Any` (a pin before
