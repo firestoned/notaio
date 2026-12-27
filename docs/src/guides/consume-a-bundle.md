@@ -13,7 +13,7 @@ Pin a release tag:
 
 ```toml
 [dependencies]
-sandboxpolicy-bundle = { git = "https://github.com/firestoned/notaio", tag = "v0.15.1" }
+sandboxpolicy-bundle = { git = "https://github.com/firestoned/notaio", tag = "v0.16.0" }
 ```
 
 and allow the source in your `deny.toml`:
@@ -348,6 +348,28 @@ struct literal adds `key_exchange: Default::default()` (or `KeyExchange::HybridO
 `BundlePayload::new` writes the schema the content calls for. The v4, `v1` and `v2` schema files
 are unchanged and do not carry `keyExchange`. `vectors.json` gains seven vectors and
 `audience-vectors.json` eight.
+
+## Envelope bounds and API changes in v0.16.0
+
+From v0.16.0 every verifier bounds what one envelope can cost before it decodes any of it: more
+than `MAX_SIGNATURES` (4) signature entries is refused as `TooManySignatures`, and more than
+`MAX_ENVELOPE_BYTES` (1 MiB) of payload type, payload, key ids and signatures as
+`EnvelopeTooLarge`. `Envelope::from_json` refuses JSON over 1 MiB before parsing it. Signature
+checking stops once the requirement is met. An Ed25519 key of small order is refused when it is
+added to `TrustedKeys`, and Ed25519 signatures are checked strictly. The verifier also refuses a
+`meta.version` above 2^53 - 1 (`VersionOutOfRange`) and a `notAfter` that is not after `issuedAt`
+(`InvertedWindow`), for every bundle kind. No bundle notaio signs is refused by any of these, and
+no signed byte changes: the schemas, payload types and canonical form are v0.15's.
+
+**API changes in v0.16.0.** `BundleError` gains four variants, `VersionOutOfRange`,
+`InvertedWindow`, `TooManySignatures` and `EnvelopeTooLarge`, so an exhaustive `match` on it gains
+four arms (`conformance::error_name` names them all). `TrustedKeys::insert` and `insert_key` return
+`Key` for a small-order Ed25519 key, so a consumer configured with one fails at startup. New:
+`MAX_SIGNATURES` and `MAX_ENVELOPE_BYTES` in `sandboxpolicy-bundle`, and the bounds an author's
+lists are held to in `sandboxpolicy-types` (`MAX_RULES`, `MAX_ENDPOINTS`, `MAX_AUDIENCES` and the
+rest). The payload schemas `bundle-v4.schema.json` and `bundle-v5.schema.json` gain the same
+`maxItems`. `vectors.json` gains two vectors, `audience-vectors.json` two and
+`hybrid-vectors.json` seven.
 
 ## What to enforce
 
