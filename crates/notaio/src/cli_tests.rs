@@ -148,3 +148,43 @@ fn audiences_present_but_catalog_unset_is_refused() {
     assert!(audience_catalog_check(Some("sandboxes"), false).is_ok());
     assert!(audience_catalog_check(None, false).is_ok());
 }
+
+// ADR-0056: the allowed approval reference prefixes.
+
+#[test]
+fn unset_or_empty_approval_reference_prefixes_check_the_shape_alone() {
+    assert!(approval_reference_prefixes_from_env(None)
+        .unwrap()
+        .is_empty());
+    assert!(approval_reference_prefixes_from_env(Some(" , "))
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn approval_reference_prefixes_are_a_comma_separated_list() {
+    let p = approval_reference_prefixes_from_env(Some(
+        "https://bar.foo.io/org/policy-repo/pull/, https://baz.foo.io/org/b/",
+    ))
+    .unwrap();
+    assert_eq!(
+        p,
+        [
+            "https://bar.foo.io/org/policy-repo/pull/",
+            "https://baz.foo.io/org/b/"
+        ]
+    );
+}
+
+#[test]
+fn a_malformed_approval_reference_prefix_is_an_error_naming_it() {
+    for raw in ["https://bar.foo.io/org", "http://bar.foo.io/org/", "org/"] {
+        let e = approval_reference_prefixes_from_env(Some(raw))
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains(ENV_APPROVAL_REFERENCE_PREFIXES), "{e}");
+        assert!(e.contains(raw), "{e}");
+    }
+    let e = approval_reference_prefixes(&["https://bar.foo.io/org".to_string()]).unwrap_err();
+    assert!(e.contains("https://bar.foo.io/org"), "{e}");
+}

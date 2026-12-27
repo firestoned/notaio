@@ -10,7 +10,13 @@ codes, same ceilings, no cluster needed.
 notaio lint policies/                                  # text; exit 1 on any error finding
 notaio lint --format sarif policies/ > notaio.sarif    # for inline review
 notaio lint --now 2026-10-20T00:00:00Z policies/       # pin the clock for a reproducible run
+notaio lint --approval-reference-prefix https://github.com/example-org/policy-repo/pull/ policies/
 ```
+
+`--approval-reference-prefix` (repeatable) makes every approval's `reference` start with one of
+the prefixes given, as the controller does with `NOTAIO_APPROVAL_REFERENCE_PREFIXES`. Pass the
+same list in CI as the controller has, so a reference the controller would refuse fails review
+first. Each prefix is an `https://` link ending in `/`.
 
 It reads every `.yaml` and `.yml` file under the paths given, picks out the six kinds, and
 ignores other documents. Policies may reference the built-in profiles without the files being

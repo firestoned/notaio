@@ -122,7 +122,7 @@ A time-boxed relaxation of one knob for one policy. Every relaxation has an owne
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `approvals` | array of object |  | One approval from every role the knob register names for this knob (lint L013), at most 16 (L043). |
-| `approvals[].reference` | string | yes | Where the approval was given: a link to the reviewed change. |
+| `approvals[].reference` | string | yes | Where the approval was given: an `https://` link to the reviewed change, with a lowercase host, a path and no `%` escape, under the operator's allowed prefixes when set (lint L048). notaio checks where it points, not that the review approved it: the approval is the author's record. |
 | `approvals[].role` | string: `Security`, `PlatformOwner`, `DataOwner`, `Compliance`, `ToolOwner`, `RiskOwner` | yes | Approver roles named in the knob register. |
 | `expiresAt` | string | yes | When it ends. At most 90, 30 or 7 days away for R1, R2 or R3 (lint L012). |
 | `knob` | string | yes | Identifier of a knob in the register, for example `K4.1`. Validated against the registry by the linter, not at deserialisation time, so an unknown id produces a finding instead of a parse error. |
@@ -156,7 +156,7 @@ The approved maximum exposure of the SandboxPolicy with the same name and namesp
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `approvals` | array of object | yes | Must include one from the `Security` role (lint L016), at most 16 (L043). |
-| `approvals[].reference` | string | yes | Where the approval was given: a link to the reviewed change. |
+| `approvals[].reference` | string | yes | Where the approval was given: an `https://` link to the reviewed change, with a lowercase host, a path and no `%` escape, under the operator's allowed prefixes when set (lint L048). notaio checks where it points, not that the review approved it: the approval is the author's record. |
 | `approvals[].role` | string: `Security`, `PlatformOwner`, `DataOwner`, `Compliance`, `ToolOwner`, `RiskOwner` | yes | Approver roles named in the knob register. |
 | `audiences` | array of object |  | The audiences the policy may expose, at most 160 (L043). |
 | `audiences[].access` | string: `Read`, `Write` | yes | `Write` allows `Read`. |

@@ -19,7 +19,7 @@
 //! | L013 | Grant lacks an approval from a required role |
 //! | L014 | The policy's exposure is not covered by its approved ceiling |
 //! | L015 | The policy has no approved ceiling |
-//! | L016 | The ceiling lacks an approval from the `Security` role |
+//! | L016 | The ceiling lacks an approval from the `Security` role with a reference |
 //! | L017 | An audience endpoint or rule is malformed (a host that is not a lowercase name, or is an IP literal in any spelling, included), a rule path past its bounds included (more than one `**`, 64 segments or 1024 bytes) |
 //! | L018 | An endpoint is reachable two ways: in two audiences, or in an audience and direct egress |
 //! | L019 | A direct egress entry the gateway cannot enforce: method and path rules, or a wildcard host |
@@ -47,6 +47,7 @@
 //! | L044 | A grant with `access: Read` and a rule that does not read (`GET`, `HEAD`, or `POST` to a path ending in `/git-upload-pack`, a git fetch), or with no rules where they do not resolve to such rules of its definition |
 //! | L045 | A ceiling serial (`sandbox.firestoned.io/ceiling-serial`) that is not a decimal integer from 1 to 2^53 - 1 |
 //! | L046 | A policy whose profile its ceiling does not list, or a `LabOnly` profile under a ceiling that lists none (with none listed, any other profile is a warning, it publishes) |
+//! | L048 | An approval reference, on a grant or a ceiling, that is not an `https://` link with one spelling (a lowercase host name, no user information, a path with no empty, `.` or `..` segment, no `%` escape, at most 512 bytes), or outside the operator's allowed prefixes |
 //!
 //! L022 to L029 and the definition half of L014 are ADR-0020's, and apply only once the platform
 //! audience namespace is configured (`crate::audience`). L031 to L033 are ADR-0023's and are found
@@ -59,13 +60,15 @@
 //! known. L045 is ADR-0043's, on the ceiling's serial; the comparison with the recorded serial has
 //! no code, since it needs history a lint run does not have. L046 is ADR-0048's, checked with the
 //! ceiling. ADR-0049 tightens L007 and L017: an endpoint host is a lowercase name, and one whose
-//! last label is numeric is an IP literal. The next free code is L047.
+//! last label is numeric is an IP literal. L048 is ADR-0056's, checked by `evaluate` on every
+//! approval of a grant and of the policy's ceiling; ADR-0056 also makes L016 need a reference.
+//! L047 was never assigned and stays unused, so no code is reused. The next free code is L049.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::{SignedDuration, Timestamp};
 use sandboxpolicy_api::{
-    CeilingAudience, ExposureCeiling, ExposureCeilingSpec, KnobGrantSpec, MaxExposure,
+    Approval, CeilingAudience, ExposureCeiling, ExposureCeilingSpec, KnobGrantSpec, MaxExposure,
     SandboxPolicySpec, ANN_CEILING_SERIAL, MAX_CEILING_AUDIENCES, MAX_CEILING_EGRESS_HOSTS,
     MAX_CEILING_PROFILES, MAX_CEILING_TOOLS,
 };
@@ -127,7 +130,7 @@ pub const RULES: &[(&str, &str)] = &[
     ("L015", "The policy has no approved ceiling"),
     (
         "L016",
-        "The ceiling lacks an approval from the `Security` role",
+        "The ceiling lacks an approval from the `Security` role with a reference",
     ),
     (
         "L017",
@@ -233,6 +236,10 @@ pub const RULES: &[(&str, &str)] = &[
     (
         "L046",
         "A policy whose profile its ceiling does not list, or a LabOnly profile under a ceiling that lists none (with none listed, any other profile is a warning, it publishes)",
+    ),
+    (
+        "L048",
+        "An approval reference, on a grant or a ceiling, that is not an `https://` link with one spelling (a lowercase host name, no user information, a path with no empty, `.` or `..` segment, no `%` escape, at most 512 bytes), or outside the operator's allowed prefixes",
     ),
 ];
 
@@ -431,6 +438,139 @@ pub(crate) fn host_problem(host: &str) -> Option<&'static str> {
         );
     }
     None
+}
+
+/// The longest approval reference L048 accepts, in bytes (ADR-0056). A link to a review fits in
+/// far less; the bound keeps a reference from carrying a document.
+pub const MAX_APPROVAL_REFERENCE_BYTES: usize = 512;
+/// The only scheme an approval reference may use (ADR-0056).
+const HTTPS_SCHEME: &str = "https://";
+
+/// The bytes an approval reference may hold (ADR-0056): RFC 3986's unreserved and reserved
+/// characters, without `%`, so a reference has one spelling and no escaped dot segment.
+fn is_reference_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric()
+        || matches!(
+            b,
+            b'-' | b'.'
+                | b'_'
+                | b'~'
+                | b':'
+                | b'/'
+                | b'?'
+                | b'#'
+                | b'['
+                | b']'
+                | b'@'
+                | b'!'
+                | b'$'
+                | b'&'
+                | b'\''
+                | b'('
+                | b')'
+                | b'*'
+                | b'+'
+                | b','
+                | b';'
+                | b'='
+        )
+}
+
+/// Why `reference` is not a link to a review an approval may cite, if it is not (L048,
+/// ADR-0056): an `https://` URL of at most [`MAX_APPROVAL_REFERENCE_BYTES`] URL bytes with no `%`
+/// escape, whose host is a lowercase name (never an IP literal or a wildcard) with no user
+/// information and an optional port from 1 to 65535, and whose path is not empty and holds no
+/// empty, `.` or `..` segment. Refused rather than normalised, so a prefix match (decision 2)
+/// compares the one spelling a reader follows.
+pub fn approval_reference_problem(reference: &str) -> Option<&'static str> {
+    if reference.len() > MAX_APPROVAL_REFERENCE_BYTES {
+        return Some("an approval reference is at most 512 bytes");
+    }
+    if !reference.bytes().all(is_reference_byte) {
+        return Some(
+            "an approval reference is a URL: letters, digits and -._~:/?#[]@!$&'()*+,;= only, no space, no % escape",
+        );
+    }
+    let Some(rest) = reference.strip_prefix(HTTPS_SCHEME) else {
+        return Some("an approval reference is an https:// link to the review");
+    };
+    let Some((authority, after)) = rest.split_once('/') else {
+        return Some("an approval reference names a path after its host");
+    };
+    if authority.contains('@') {
+        return Some("an approval reference carries no user information");
+    }
+    let host = match authority.split_once(':') {
+        None => authority,
+        Some((host, port)) => {
+            let valid_port = !port.is_empty()
+                && port.bytes().all(|b| b.is_ascii_digit())
+                && port.parse::<u16>().is_ok_and(|p| p > 0);
+            if !valid_port {
+                return Some("an approval reference's port is from 1 to 65535");
+            }
+            host
+        }
+    };
+    if host.is_empty() || host.contains('*') || is_ip_literal(host) {
+        return Some("an approval reference's host is a name, never an IP literal or a wildcard");
+    }
+    if let Some(problem) = host_problem(host) {
+        return Some(problem);
+    }
+    let path = after.split(['?', '#']).next().unwrap_or_default();
+    if path.is_empty() {
+        return Some("an approval reference names a path after its host");
+    }
+    // A trailing `/` leaves one empty last segment, which names the same review.
+    let segments: Vec<&str> = path.split('/').collect();
+    let last = segments.len().saturating_sub(1);
+    if segments
+        .iter()
+        .enumerate()
+        .any(|(i, s)| matches!(*s, "." | "..") || (s.is_empty() && i < last))
+    {
+        return Some("an approval reference's path has no empty, . or .. segment");
+    }
+    None
+}
+
+/// Why `prefix` cannot be an allowed approval reference prefix, if it cannot (ADR-0056 decision
+/// 2): it is an approval reference itself, its path may be empty, and it ends in `/`, so
+/// `https://bar.foo.io/org/` never admits `https://bar.foo.io/org-other/`.
+pub fn approval_prefix_problem(prefix: &str) -> Option<&'static str> {
+    if !prefix.ends_with('/') {
+        return Some("an approval reference prefix ends in /");
+    }
+    // A prefix of the host alone has an empty path: check it as the host's root plus one segment.
+    let probe = format!("{prefix}x");
+    approval_reference_problem(&probe)
+}
+
+/// L048 on every approval of a KnobGrant or an ExposureCeiling, whatever its role (ADR-0056):
+/// each reference is a link to a review ([`approval_reference_problem`]), and, when `prefixes` is
+/// not empty, starts with one of them. The caller validated each prefix with
+/// [`approval_prefix_problem`].
+pub fn lint_approval_references(approvals: &[Approval], prefixes: &[String]) -> Vec<Finding> {
+    let mut out = Vec::new();
+    for (i, a) in approvals.iter().enumerate() {
+        let path = format!("approvals[{i}].reference");
+        if let Some(problem) = approval_reference_problem(&a.reference) {
+            out.push(Finding::err("L048", path, problem));
+            continue;
+        }
+        if !prefixes.is_empty() && !prefixes.iter().any(|p| a.reference.starts_with(p.as_str())) {
+            out.push(Finding::err(
+                "L048",
+                path,
+                format!(
+                    "an approval reference starts with one of the allowed prefixes: {}",
+                    prefixes.join(", ")
+                ),
+            ));
+        }
+    }
+    out
 }
 
 /// The host and port of an endpoint, `host:port` with a port from 1 to 65535 and a non-empty host
@@ -1242,11 +1382,16 @@ pub fn lint_exposure(
     if !bounds.is_empty() {
         return bounds;
     }
-    if !c.approvals.iter().any(|a| a.role == Role::Security) {
+    // A Security approval counts only with a reference, as L013 requires of a grant's (ADR-0056).
+    if !c
+        .approvals
+        .iter()
+        .any(|a| a.role == Role::Security && !a.reference.trim().is_empty())
+    {
         out.push(Finding::err(
             "L016",
             "approvals",
-            "the ceiling has no approval from the Security role",
+            "the ceiling has no approval from the Security role with a reference",
         ));
     }
     for a in &exposure.audiences {

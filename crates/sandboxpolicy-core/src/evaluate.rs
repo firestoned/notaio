@@ -416,6 +416,11 @@ pub fn evaluate(input: &EvalInput<'_>) -> EvalOutput {
             continue;
         }
         let mut f = lint::lint_grant(&profile.spec.knobs, &g.spec, grant_issued_at(g, now));
+        // Every approval cites a review, under the operator's prefixes when set (ADR-0056, L048).
+        f.extend(lint::lint_approval_references(
+            &g.spec.approvals,
+            &input.ceilings.approval_reference_prefixes,
+        ));
         if let Some(other) = granted.get(&g.spec.knob) {
             f.push(Finding {
                 code: "L011",
@@ -709,6 +714,13 @@ pub fn evaluate(input: &EvalInput<'_>) -> EvalOutput {
         input.exposure_ceiling.map(|c| &c.spec),
         profile.spec.data_scope,
     ));
+    // The ceiling's approvals cite reviews too (ADR-0056, L048).
+    if let Some(c) = input.exposure_ceiling {
+        gate.extend(lint::lint_approval_references(
+            &c.spec.approvals,
+            &input.ceilings.approval_reference_prefixes,
+        ));
+    }
     // The profile is part of what the ceiling approves (ADR-0048, L046).
     gate.extend(lint::lint_ceiling_profile(
         input.exposure_ceiling.map(|c| &c.spec),
@@ -727,7 +739,10 @@ pub fn evaluate(input: &EvalInput<'_>) -> EvalOutput {
     if has_errors(&gate) {
         let reason = if input.exposure_ceiling.is_none() {
             "NoApprovedCeiling"
-        } else if gate.iter().any(|f| f.code == "L016" || f.code == "L045") {
+        } else if gate
+            .iter()
+            .any(|f| matches!(f.code, "L016" | "L045" | "L048"))
+        {
             "CeilingNotApproved"
         } else {
             "ExposureAboveCeiling"

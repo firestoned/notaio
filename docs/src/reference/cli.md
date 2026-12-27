@@ -60,6 +60,9 @@ Options:
       --platform-audience-namespace <PLATFORM_AUDIENCE_NAMESPACE>
           The platform audience namespace (ADR-0020), as the controller's NOTAIO_AUDIENCE_PLATFORM_NAMESPACE. With it, SandboxAudience objects are linted and policy grants are checked against their definitions; without it, neither is
 
+      --approval-reference-prefix <PREFIX>
+          A prefix every approval reference must start with (ADR-0056, L048), as the controller's NOTAIO_APPROVAL_REFERENCE_PREFIXES; repeat it for several. Each is an https:// link ending in /. Without it, a reference is checked for its shape alone
+
   -h, --help
           Print help
 ```

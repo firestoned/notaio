@@ -1118,3 +1118,158 @@ fn l012_is_measured_from_the_issued_instant_not_from_the_check() {
     let later_issued = issued + SignedDuration::from_hours(HOURS_PER_DAY * 11);
     assert!(lint_grant(&hardened.knobs, &spec, later_issued).is_empty());
 }
+
+// ADR-0056: an approval reference is a link to a review, under the prefixes the operator allows.
+
+fn approval(role: Role, reference: &str) -> sandboxpolicy_api::Approval {
+    sandboxpolicy_api::Approval {
+        role,
+        reference: reference.into(),
+    }
+}
+
+fn l048(approvals: &[sandboxpolicy_api::Approval], prefixes: &[&str]) -> Vec<Finding> {
+    let prefixes: Vec<String> = prefixes.iter().map(|p| (*p).to_string()).collect();
+    lint_approval_references(approvals, &prefixes)
+}
+
+#[test]
+fn l048_accepts_review_links() {
+    for r in [
+        "https://bar.foo.io/org/policy-repo/pull/45",
+        "https://bar.foo.io/org/policy-repo/pull/45#pullrequestreview-7",
+        "https://bar.foo.io:8443/c/policy/+/123",
+        "https://bar.foo.io/group/repo/-/merge_requests/9?tab=approvals",
+    ] {
+        assert_eq!(approval_reference_problem(r), None, "{r}");
+        assert!(l048(&[approval(Role::Security, r)], &[]).is_empty(), "{r}");
+    }
+}
+
+#[test]
+fn l048_refuses_a_reference_that_is_not_a_followable_https_link() {
+    let long = format!(
+        "https://bar.foo.io/{}",
+        "a".repeat(MAX_APPROVAL_REFERENCE_BYTES)
+    );
+    for r in [
+        "",
+        "ok",
+        "PR 45",
+        "http://bar.foo.io/org/repo/pull/1",
+        "HTTPS://bar.foo.io/org/repo/pull/1",
+        "https://",
+        "https://bar.foo.io",
+        "https://bar.foo.io/",
+        "https://Bar.foo.io/org/repo/pull/1",
+        "https://user@bar.foo.io/org/repo/pull/1",
+        "https://bar.foo.io:0/org/repo/pull/1",
+        "https://bar.foo.io:70000/org/repo/pull/1",
+        "https://bar.foo.io:/org/repo/pull/1",
+        "https://192.0.2.10/org/repo/pull/1",
+        "https://127.1/org/repo/pull/1",
+        "https://[2001:db8::1]/org/repo/pull/1",
+        "https://*.foo.io/org/repo/pull/1",
+        "https://bar.foo.io/org/repo/../other/pull/1",
+        "https://bar.foo.io/org/./repo/pull/1",
+        "https://bar.foo.io/org//repo/pull/1",
+        "https://bar.foo.io/org/repo/pull/1/..",
+        "https://bar.foo.io/org/%2e%2e/other/pull/1",
+        "https://bar.foo.io/org/repo/pull/1 approved",
+        "https://bar.foo.io/org/repo/pull/1\n",
+        "https://bar.foo.io/org\\repo/pull/1",
+        "https://bar.foo.io/org/repo/pull/\u{e9}",
+        long.as_str(),
+    ] {
+        assert!(approval_reference_problem(r).is_some(), "{r:?} accepted");
+        let f = l048(&[approval(Role::PlatformOwner, r)], &[]);
+        assert_eq!(codes(&f), ["L048"], "{r:?}: {f:?}");
+        assert_eq!(f[0].path, "approvals[0].reference");
+        assert_eq!(f[0].severity, Severity::Error);
+    }
+}
+
+#[test]
+fn l048_checks_every_approval_whatever_its_role() {
+    let f = l048(
+        &[
+            approval(Role::Security, "https://bar.foo.io/org/repo/pull/1"),
+            approval(Role::PlatformOwner, "looks good"),
+        ],
+        &[],
+    );
+    assert_eq!(codes(&f), ["L048"]);
+    assert_eq!(f[0].path, "approvals[1].reference");
+}
+
+#[test]
+fn l048_with_prefixes_refuses_a_reference_outside_them() {
+    let prefixes = ["https://bar.foo.io/org/policy-repo/pull/"];
+    assert!(l048(
+        &[approval(
+            Role::Security,
+            "https://bar.foo.io/org/policy-repo/pull/45"
+        )],
+        &prefixes
+    )
+    .is_empty());
+    for r in [
+        "https://bar.foo.io/org/other-repo/pull/45",
+        "https://bar.foo.io/org/policy-repo-fork/pull/45",
+        "https://baz.foo.io/org/policy-repo/pull/45",
+        "https://bar.foo.io/org/policy-repo/issues/45",
+    ] {
+        assert_eq!(
+            codes(&l048(&[approval(Role::Security, r)], &prefixes)),
+            ["L048"],
+            "{r}"
+        );
+    }
+    // Two prefixes: either one admits.
+    let two = [
+        "https://bar.foo.io/org/a/pull/",
+        "https://baz.foo.io/org/b/",
+    ];
+    assert!(l048(
+        &[approval(Role::Security, "https://baz.foo.io/org/b/pull/2")],
+        &two
+    )
+    .is_empty());
+}
+
+#[test]
+fn a_prefix_is_a_reference_that_ends_in_a_slash() {
+    assert_eq!(
+        approval_prefix_problem("https://bar.foo.io/org/policy-repo/pull/"),
+        None
+    );
+    assert_eq!(approval_prefix_problem("https://bar.foo.io/"), None);
+    for p in [
+        "",
+        "https://bar.foo.io",
+        "https://bar.foo.io/org",
+        "http://bar.foo.io/org/",
+        "https://bar.foo.io/org/../",
+        "https://Bar.foo.io/org/",
+    ] {
+        assert!(approval_prefix_problem(p).is_some(), "{p:?} accepted");
+    }
+}
+
+#[test]
+fn l016_needs_a_security_approval_with_a_reference() {
+    let exposure = MaxExposure::default();
+    let mut c = ceiling_with(&[]);
+    c.approvals = vec![approval(Role::Security, "  ")];
+    assert!(codes(&lint_exposure(&exposure, Some(&c), DataScope::Internal)).contains(&"L016"));
+    c.approvals = vec![approval(
+        Role::Security,
+        "https://bar.foo.io/org/repo/pull/1",
+    )];
+    assert!(!codes(&lint_exposure(&exposure, Some(&c), DataScope::Internal)).contains(&"L016"));
+}
+
+#[test]
+fn l048_is_in_the_rule_table() {
+    assert!(RULES.iter().any(|(c, _)| *c == "L048"));
+}

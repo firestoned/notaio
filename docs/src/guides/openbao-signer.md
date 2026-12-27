@@ -147,6 +147,30 @@ key ids `notaio:v1` and `notaio-mldsa:v1`.
 
 ## Custody: who can take the keys
 
+### Who can ask for a signature as notaio
+
+notaio's role may ask for a signature over any payload, so whoever can act as notaio's
+ServiceAccount can have any bundle signed while that access lasts. With the release's admission
+manifest installed, creating a Pod, a ReplicaSet or a debug container in notaio's namespace is not
+enough. What remains, and what to grant to no one but the platform's administrators:
+
+- changing Deployment `notaio` (`update` or `patch` on `deployments` in its namespace, or
+  whatever applies the controller's manifests);
+- `create` on `serviceaccounts/token` for `notaio`, the TokenRequest API (`dev/openbao/check.sh`
+  uses it for its probe);
+- `impersonate` on the ReplicaSet or Deployment controllers' identities;
+- reading a running replica's token: root on its node, the kubelet API (`nodes/proxy`), or
+  `pods/exec` into it;
+- changing or removing the admission policies or their bindings;
+- administering notaio's role and policy in OpenBao.
+
+`cluster-admin` holds all of them, and so does any identity bound to it, a GitOps reconciler
+that applies the platform's configuration included. The signing record makes a signature notaio
+did not ask for visible ([Observe notaio](observability.md#the-signing-record)); it does not
+prevent one.
+
+### Who can take the keys
+
 notaio's role can only ask for signatures. Whether anyone else can take the keys out of OpenBao
 depends on choices outside notaio, and the keys stay in OpenBao only when all three hold:
 
