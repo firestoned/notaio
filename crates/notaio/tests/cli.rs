@@ -192,3 +192,51 @@ fn the_deployment_arguments_parse() {
     let argv = std::iter::once("notaio".to_string()).chain(args);
     Cli::try_parse_from(argv).expect("the deployment's arguments parse");
 }
+
+// ADR-0056: approval references, and the allowed prefixes `notaio lint` takes.
+
+#[test]
+fn a_free_text_approval_reference_is_l048() {
+    let free_text = CEILING.replace("https://example.com/review/2", "approved by security");
+    let dir = repo(
+        "cli-l048-free-text",
+        &[("policy.yaml", CLEAN_POLICY), ("ceiling.yaml", &free_text)],
+    );
+    let out = lint(&dir, &[]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("L048"), "{text}");
+}
+
+#[test]
+fn approval_reference_prefixes_bound_where_references_point() {
+    let dir = repo(
+        "cli-l048-prefix",
+        &[("policy.yaml", CLEAN_POLICY), ("ceiling.yaml", CEILING)],
+    );
+    let inside = lint(
+        &dir,
+        &["--approval-reference-prefix", "https://example.com/review/"],
+    );
+    assert_eq!(
+        inside.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&inside.stdout)
+    );
+    let outside = lint(
+        &dir,
+        &[
+            "--approval-reference-prefix",
+            "https://example.com/org/policy-repo/pull/",
+        ],
+    );
+    assert_eq!(outside.status.code(), Some(1));
+    assert!(String::from_utf8(outside.stdout).unwrap().contains("L048"));
+    // A malformed prefix is an input error, never an empty list.
+    let malformed = lint(
+        &dir,
+        &["--approval-reference-prefix", "https://example.com/review"],
+    );
+    assert_eq!(malformed.status.code(), Some(2));
+}

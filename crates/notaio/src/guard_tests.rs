@@ -296,8 +296,11 @@ fn exposure_above_the_ceiling_is_refused_even_if_evaluate_missed_it() {
     // Each case is something the evaluator's gate refuses; here the evaluator "missed" it, and
     // the findings are clean, so only the guard's own reading of the content stops it.
     type Widen = fn(&mut sandboxpolicy_bundle::BundleContent, &mut ExposureCeilingSpec);
-    let cases: [(&str, Widen); 11] = [
+    let cases: [(&str, Widen); 12] = [
         ("no Security approval", |_, c| c.approvals.clear()),
+        ("a Security approval with a blank reference", |_, c| {
+            c.approvals[0].reference = " ".into()
+        }),
         ("profile not listed", |_, c| {
             c.profiles = vec!["hardened".into()]
         }),

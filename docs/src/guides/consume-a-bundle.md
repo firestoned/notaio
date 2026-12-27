@@ -169,6 +169,7 @@ checks the bundle is the policy you asked for, then compares with the floor:
 | `NotYetValid`, `Expired` | Outside its validity window (60 seconds of skew allowed) |
 | `WrongSubject` | Validly signed, but for another policy than the one you asked for |
 | `Downgrade` | A lower version than the floor, for the same incarnation of the policy |
+| `ConflictingContent` | The floor's own version, with another content digest than the one accepted at that version |
 | `StaleIncarnation` | A bundle from an earlier incarnation of a recreated policy |
 | `Floor` | The floor could not be read or stored. The bundle is refused, never accepted unrecorded. |
 
@@ -177,6 +178,18 @@ never an empty floor. The temporary file is created exclusively, never through a
 or symlink, and the floor is readable by its owner only. Keep it in a directory only the consumer
 can write: whoever can replace the file can lower the floor. Implement `VersionFloor` for another
 store if a file does not suit you.
+
+The floor records the content digest it accepted with each version: one version names one content,
+so a second, different bundle signed at the version you already hold is refused. A floor file
+written by an older release has no digest yet. It still loads, its versions still refuse a
+downgrade, and the next bundle accepted for each policy records its digest. If you store the floor
+yourself, store `content_digest` with the rest of the entry, or the rule cannot hold across a
+restart.
+
+Run one `FileFloor` per file. If two processes do share one, each write takes an exclusive lock on
+the floor's directory and reads the file again first: neither drops the other's entries, and a
+write whose entry the other process moved in between is refused as `Floor`, so the bundle is
+evaluated again against the current floor.
 
 ## Check it is the bundle you asked for
 
@@ -208,7 +221,7 @@ use sandboxpolicy_bundle::floor::{check_policy, next_floor};
 let payload = verify_bundle(&envelope, &keys, &VerifyOptions::at(Timestamp::now()))?;
 check_policy(&payload, &wanted_namespace, &wanted_name)?;           // WrongSubject
 let held = store.floor(&wanted_namespace, &wanted_name).await?;      // in your transaction
-let next = next_floor(held.as_ref(), &payload)?;                   // Downgrade, StaleIncarnation
+let next = next_floor(held.as_ref(), &payload)?;                   // Downgrade, ConflictingContent, StaleIncarnation
 store.set_floor(&wanted_namespace, &wanted_name, &next).await?;      // commit, then
 enforce(payload);
 ```
@@ -221,7 +234,7 @@ kubectl -n team-docs get configmap docs-agent-bundle \
 cargo run -p sandboxpolicy-bundle --example verify_and_record -- \
     bundle.dsse.json notaio:v1 <public-key-base64> \
     notaio-mldsa:v1 <ml-dsa-public-key-base64> floor.json team-docs docs-agent
-# accepted: team-docs/docs-agent version 1 (uid ...), valid until ...
+# accepted: team-docs/docs-agent version 1798243200 (uid ...), valid until ...
 ```
 
 Run it twice with an older bundle to see the floor refuse it. Exit codes: 0 accepted, 1 refused,
@@ -230,7 +243,8 @@ Run it twice with an older bundle to see the floor refuse it. Exit codes: 0 acce
 ## Test against the conformance vectors
 
 notaio publishes signed bundles with the verdict every consumer must reach: accepted (first sight,
-the same version, a newer one, a new incarnation) and refused (a downgrade, a stale incarnation, a
+the same version, a newer one, a new incarnation) and refused (a downgrade, another content at the
+floor's version, a stale incarnation, a
 forged signature, an untrusted key, expired, not yet valid, a digest mismatch, an old schema, an old
 payload type, a malformed payload). They are listed in [Conformance Vectors](../reference/conformance.md)
 and come with the crate:

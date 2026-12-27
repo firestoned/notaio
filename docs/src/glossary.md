@@ -40,9 +40,10 @@ by `notaio lint` alike, with a stable code that is never renumbered. They come i
 | `L001` to `L004` | a set of knob steps: known knobs, steps that exist, no toxic combination, Lab-only knobs on Lab only |
 | `L005` to `L010` | a policy against its knobs: audiences, write access and token lifetime, direct egress, tools, lease and budgets, subjects |
 | `L011` to `L013` | a grant: one step, a lifetime within its cap, every required approval |
-| `L014` to `L016` | the exposure ceiling: the policy within it, a ceiling present, Security's approval |
+| `L014` to `L016` | the exposure ceiling: the policy within it, a ceiling present, Security's approval with a reference |
 | `L017` to `L019` | endpoints: well-formed and exact, reachable one way only; direct egress the gateway cannot enforce (a warning) |
 | `L043` | lists: no policy, audience, grant or ceiling list longer than its bound |
+| `L048` | approvals: every reference a link to the review, under the allowed prefixes when set |
 
 The full, current list: [Lint Rules](reference/lint-rules.md).
 
@@ -121,11 +122,12 @@ audiences and their endpoints, hosts, tools, write capability, lease. Computed i
 **Fail-open guard.** A second, independent check before signing, for a bundle the evaluator should
 never have produced. It never fires in a correct build; `notaio_fail_open_total` counts it.
 
-**Floor, version floor.** The highest bundle version a consumer has accepted per policy, kept
-across restarts, so an older, looser bundle is refused.
+**Floor, version floor.** The highest bundle version a consumer has accepted per policy, with the
+content digest it accepted at that version, kept across restarts, so an older, looser bundle is
+refused, and so is a different bundle at the same version.
 
 **Incarnation.** One life of a policy, identified by its `uid`. Deleting and recreating a policy
-starts a new incarnation at version 1; the floor orders incarnations by `issuedAt`.
+starts a new incarnation with a new version series; the floor orders incarnations by `issuedAt`.
 
 **KnobGrant, relaxation.** A time-boxed, approved, one-step loosening of one knob for one policy.
 [KnobGrant](concepts/grants.md).

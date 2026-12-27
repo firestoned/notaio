@@ -41,7 +41,8 @@ included, and compares it with the ceiling:
 | Finding | Code | `Ready` reason |
 | --- | --- | --- |
 | No ceiling with the policy's name | `L015` | `NoApprovedCeiling` |
-| The ceiling has no `Security` approval | `L016` | `CeilingNotApproved` |
+| The ceiling has no `Security` approval with a reference | `L016` | `CeilingNotApproved` |
+| An approval whose `reference` is not an `https://` link to the review, or is outside the operator's allowed prefixes | `L048` | `CeilingNotApproved` |
 | An audience, an audience endpoint, a host or a tool the ceiling does not list, more access or a longer token than it allows, a method other than `GET` or `HEAD` on an audience it approves as `Read`, or a longer lease | `L014` | `ExposureAboveCeiling` |
 | A serial annotation that is not a decimal integer from 1 to 2^53 - 1 | `L045` | `CeilingNotApproved` |
 | A serial below the one recorded for the policy, or none once one was recorded | none (needs the cluster's record) | `CeilingSerialBelowRecorded` |

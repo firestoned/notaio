@@ -805,6 +805,11 @@ fn now() -> jiff::Timestamp {
     "2026-11-20T12:00:00Z".parse().unwrap()
 }
 
+/// `now()` in Unix seconds: a changed content's version is at least this (ADR-0055).
+fn clock() -> u64 {
+    u64::try_from(now().as_second()).unwrap()
+}
+
 fn eval<'a>(
     a: &'a SandboxAudience,
     all: &'a [SandboxAudience],
@@ -862,17 +867,17 @@ fn ready(o: &AudienceEvalOutput) -> &sandboxpolicy_api::Condition {
 }
 
 #[test]
-fn a_valid_audience_compiles_version_one() {
+fn a_valid_audience_compiles_at_the_clock() {
     let a = team("af", "af.example.com:443");
     let o = eval(&a, std::slice::from_ref(&a), None, None);
     let b = o.bundle.as_ref().expect("a bundle");
-    assert_eq!(b.meta.version, 1);
+    assert_eq!(b.meta.version, clock());
     assert_eq!(
         b.meta.not_after,
         now() + jiff::SignedDuration::from_mins(15)
     );
     assert_eq!(b.content.audience.namespace, "team-a");
-    assert_eq!(o.status.bundle_version, Some(1));
+    assert_eq!(o.status.bundle_version, Some(clock()));
     assert_eq!(
         o.status.bundle_digest.as_deref(),
         Some(b.content_digest.as_str())
@@ -892,7 +897,18 @@ fn an_unchanged_audience_keeps_its_version() {
 fn a_changed_audience_bumps_its_version() {
     let a = team("af", "af.example.com:443");
     let o = eval(&a, std::slice::from_ref(&a), Some(4), Some("sha256:old"));
-    assert_eq!(o.bundle.unwrap().meta.version, 5);
+    assert_eq!(
+        o.bundle.unwrap().meta.version,
+        clock(),
+        "to the clock, above 5"
+    );
+    let o = eval(
+        &a,
+        std::slice::from_ref(&a),
+        Some(clock()),
+        Some("sha256:old"),
+    );
+    assert_eq!(o.bundle.unwrap().meta.version, clock() + 1);
 }
 
 /// The order endpoints and rules are written in is not content.
@@ -1077,48 +1093,49 @@ fn pinning_or_rotating_the_ca_bumps_the_version() {
     let unpinned = with_ca(team("af", "af.example.com:443"), None);
     let first = eval(&unpinned, std::slice::from_ref(&unpinned), None, None);
     let digest = first.status.bundle_digest.clone().unwrap();
-    assert_eq!(first.status.bundle_version, Some(1));
+    let v1 = clock();
+    assert_eq!(first.status.bundle_version, Some(v1));
 
     let pinned = with_ca(team("af", "af.example.com:443"), Some(CA_SHA256));
     let o = eval_ca(
         &pinned,
         std::slice::from_ref(&pinned),
-        Some(1),
+        Some(v1),
         Some(&digest),
         None,
     );
-    assert_eq!(o.status.bundle_version, Some(2), "adding the digest");
+    assert_eq!(o.status.bundle_version, Some(v1 + 1), "adding the digest");
     assert_eq!(o.status.bundle_digest.as_deref(), Some(digest.as_str()));
     assert_eq!(o.status.bundle_ca_sha256.as_deref(), Some(CA_SHA256));
 
     let same = eval_ca(
         &pinned,
         std::slice::from_ref(&pinned),
-        Some(2),
+        Some(v1 + 1),
         Some(&digest),
         Some(CA_SHA256),
     );
-    assert_eq!(same.status.bundle_version, Some(2), "nothing changed");
+    assert_eq!(same.status.bundle_version, Some(v1 + 1), "nothing changed");
 
     let rotated_sha = "0".repeat(64);
     let rotated = with_ca(team("af", "af.example.com:443"), Some(&rotated_sha));
     let o = eval_ca(
         &rotated,
         std::slice::from_ref(&rotated),
-        Some(2),
+        Some(v1 + 1),
         Some(&digest),
         Some(CA_SHA256),
     );
-    assert_eq!(o.status.bundle_version, Some(3), "rotating the CA");
+    assert_eq!(o.status.bundle_version, Some(v1 + 2), "rotating the CA");
 
     let o = eval_ca(
         &unpinned,
         std::slice::from_ref(&unpinned),
-        Some(3),
+        Some(v1 + 2),
         Some(&digest),
         Some(&rotated_sha),
     );
-    assert_eq!(o.status.bundle_version, Some(4), "removing the digest");
+    assert_eq!(o.status.bundle_version, Some(v1 + 3), "removing the digest");
 }
 
 #[test]
@@ -1214,36 +1231,37 @@ fn adding_or_removing_the_skip_mark_bumps_the_version() {
     let plain = team("af", "af.example.com:443");
     let first = eval(&plain, std::slice::from_ref(&plain), None, None);
     let digest = first.status.bundle_digest.clone().unwrap();
+    let v1 = clock();
 
     let marked = skipping(team("af", "af.example.com:443"));
     let o = eval(
         &marked,
         std::slice::from_ref(&marked),
-        Some(1),
+        Some(v1),
         Some(&digest),
     );
-    assert_eq!(o.status.bundle_version, Some(2), "adding the mark");
+    assert_eq!(o.status.bundle_version, Some(v1 + 1), "adding the mark");
     assert_eq!(o.status.bundle_traps, AudienceTraps::SKIP_BODY);
 
     let same = eval_signed(
         &marked,
         std::slice::from_ref(&marked),
-        Some(2),
+        Some(v1 + 1),
         Some(&digest),
         None,
         AudienceTraps::SKIP_BODY,
     );
-    assert_eq!(same.status.bundle_version, Some(2), "nothing changed");
+    assert_eq!(same.status.bundle_version, Some(v1 + 1), "nothing changed");
 
     let o = eval_signed(
         &plain,
         std::slice::from_ref(&plain),
-        Some(2),
+        Some(v1 + 1),
         Some(&digest),
         None,
         AudienceTraps::SKIP_BODY,
     );
-    assert_eq!(o.status.bundle_version, Some(3), "removing the mark");
+    assert_eq!(o.status.bundle_version, Some(v1 + 2), "removing the mark");
     assert!(o.status.bundle_traps.is_default());
 }
 

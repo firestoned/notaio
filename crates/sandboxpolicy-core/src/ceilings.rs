@@ -5,6 +5,10 @@
 //! The threat model calls these "starting points to tune, not commitments", so they are data with
 //! a default, not scattered constants. Only values stated in the model are filled in: K2.4 medium
 //! and large sizes are not defined yet, so resource limits are not checked here.
+//!
+//! The operator's allowed approval reference prefixes (ADR-0056) travel here too: like the
+//! numbers, they are the deployment's limits on what an object may say, set once for the
+//! controller and for `notaio lint`.
 
 use sandboxpolicy_types::{Budgets, Lease, Step};
 
@@ -20,6 +24,10 @@ pub struct Ceilings {
     pub lease_concurrent: [u8; 3],
     /// Default tool call budget when a policy does not set one. Not tied to a knob.
     pub default_max_tool_calls: u32,
+    /// The prefixes every approval reference must start with (L048, ADR-0056), each checked by
+    /// `lint::approval_prefix_problem` before it gets here. Empty, the default, checks the
+    /// reference's shape alone.
+    pub approval_reference_prefixes: Vec<String>,
 }
 
 impl Default for Ceilings {
@@ -30,6 +38,7 @@ impl Default for Ceilings {
             lease_seconds: [4 * 3600, 8 * 3600, 24 * 3600],
             lease_concurrent: [1, 2, 5],
             default_max_tool_calls: 500,
+            approval_reference_prefixes: Vec::new(),
         }
     }
 }

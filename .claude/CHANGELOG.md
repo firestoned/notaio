@@ -52,6 +52,152 @@ Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 - The verifier, the canonical form, `SCHEMA`, every schema string and `BundleError`. No public
   enum variant added; nothing breaking for mediatore.
 
+## [2026-12-27 13:10] - Approval references are links to a review; the signing and admission bars stated as permissions (ADR-0056, ADR-0057)
+
+**Author:** Erick Bourgeois
+
+### Added
+- `docs/adr/0056-an-approval-reference-is-a-link-to-a-review-under-an-allowed-prefix.md` and
+  `docs/adr/0057-the-signing-and-admission-bars-are-stated-as-the-permissions-that-reach-them.md`,
+  with site stubs, index rows and nav entries. ADR-0056 amends ADR-0007 (decision 3); ADR-0057
+  amends ADR-0004 (Consequences) and ADR-0015 (Consequences). CALM step deferred;
+  `docs/architecture.md` records both.
+- Lint rule L048 (`crates/sandboxpolicy-core/src/lint.rs`): every approval reference on a
+  KnobGrant or an ExposureCeiling, whatever its role, is an `https://` link with one spelling (a
+  lowercase host name that is not an IP literal or wildcard, no user information, an optional port
+  from 1 to 65535, a non-empty path with no empty, `.` or `..` segment, URL characters only with no
+  `%` escape, at most 512 bytes), and starts with one of the operator's allowed prefixes when they
+  are set. `approval_reference_problem`, `approval_prefix_problem`, `lint_approval_references`,
+  `MAX_APPROVAL_REFERENCE_BYTES`. Checked in `evaluate` on each grant (a finding rejects it) and on
+  the policy's ceiling (a finding publishes nothing, `Ready=False, CeilingNotApproved`), so in the
+  controller and in `notaio lint` alike.
+- `NOTAIO_APPROVAL_REFERENCE_PREFIXES` (controller, comma separated) and
+  `notaio lint --approval-reference-prefix` (repeatable): the allowed prefixes, each an `https://`
+  link ending in `/`. A malformed one stops the controller at startup and is an input error (exit
+  2) for `notaio lint`. Carried in `Ceilings::approval_reference_prefixes`, empty by default.
+  Documented in `docs/src/reference/environment.md` and `cli.md` (generated).
+- Tests: `lint_tests` (`l048_accepts_review_links`,
+  `l048_refuses_a_reference_that_is_not_a_followable_https_link`,
+  `l048_checks_every_approval_whatever_its_role`,
+  `l048_with_prefixes_refuses_a_reference_outside_them`, `a_prefix_is_a_reference_that_ends_in_a_slash`,
+  `l016_needs_a_security_approval_with_a_reference`, `l048_is_in_the_rule_table`);
+  `evaluate_tests` (`a_grant_whose_approval_cites_no_link_is_rejected_with_l048`,
+  `a_grant_citing_a_review_outside_the_allowed_prefixes_is_rejected`,
+  `a_ceiling_whose_approval_cites_no_link_publishes_nothing`,
+  `a_ceiling_whose_security_approval_has_no_reference_publishes_nothing`); `cli_tests` (prefix
+  parsing); `tests/cli.rs` (`a_free_text_approval_reference_is_l048`,
+  `approval_reference_prefixes_bound_where_references_point`); a `guard_tests` case for a
+  Security approval with a blank reference.
+- `docs/src/guides/observability.md`: "Who wrote a policy object, and who reached notaio's
+  identity", an API server audit policy and a query that separate the GitOps reconciler from
+  someone acting as it.
+
+### Changed
+- L016 counts a `Security` approval only with a reference that is not blank, as L013 already
+  required of a grant's approvals. The fail-open guard (`crates/notaio/src/guard.rs`) holds to the
+  same rule independently of the evaluator.
+- `Approval.reference` doc comment (CRD description) says what L048 checks; `make manifests` run.
+- The signing bar and the admission bar are stated as the permissions that reach them, in
+  `docs/threat-model-mapping.md` (the T8.2 signing key and silent edit rows), `SECURITY.md`,
+  `docs/src/security/index.md`, `docs/src/guides/openbao-signer.md` (new "Who can ask for a
+  signature as notaio"), `docs/src/guides/deliver-signed-policies.md`,
+  `docs/architecture.md` and the header of `deploy/admission/gitops-only.yaml` (a comment only).
+  No admission behaviour changes.
+- Guides and concept pages for grants, ceilings, policies, troubleshooting, linting in CI and the
+  glossary name L048 and the reference L016 needs. `docs/air/mapping.yaml` lists L048 under ri-22;
+  `make air` regenerated `docs/framework-mapping.md`.
+- `crates/sandboxpolicy-core/tests/evaluate.rs`: the rule table has 44 entries.
+
+### Why
+An approval was free text: `reference: ok` satisfied L013, and a ceiling's Security approval
+needed no reference at all. The controller cannot ask a forge who approved (no network beyond the
+API server and OpenBao, no new credential), so notaio checks what it can offline: that each
+reference is a link a reviewer can follow, with one spelling, under the review location the
+operator names. Whether the review approved the change stays the policy repository's to enforce,
+and the threat model mapping says so under "Not covered yet". Separately, the documents that said
+who can have a bundle signed, or what GitOps-only admission proves, named a role rather than the
+permissions; they now name the same list everywhere, and say that admission proves the applying
+identity, not provenance. No label-based provenance signal is added: the labels are written by the
+identity admission admits.
+
+### Impact
+- [x] Breaking change: a grant or ceiling whose approval reference is not an `https://` link with
+  one spelling, or a ceiling whose Security approval has a blank reference, stops applying on
+  upgrade (a grant is `Rejected`, a policy under such a ceiling publishes nothing new). Run
+  `notaio lint` over the policy repository before upgrading.
+- [x] Requires cluster rollout: the new image; setting `NOTAIO_APPROVAL_REFERENCE_PREFIXES` is optional.
+- [x] Threat model pass: the stamp names ADR-0056 and ADR-0057; every row walked; the "Approver
+  per knob", ceiling validation, fail-open guard, T8.2 signing key and T8.2 silent edit rows
+  changed; two "Not covered yet" rows added (authenticated approval; provenance of admitted
+  objects). No RBAC, network, listener or admission behaviour change.
+
+## [2026-12-27 13:00] - The floor records each version's content and serialises its writers; a moved version is never below the clock (ADR-0054, ADR-0055)
+
+**Author:** Erick Bourgeois
+
+### Added
+- `docs/adr/0054-the-floor-records-the-content-it-accepted-at-each-version.md` and
+  `docs/adr/0055-a-changed-bundles-version-is-never-below-the-clock.md`, with site stubs, index
+  rows and nav entries. ADR-0054 amends ADR-0008 (decisions 1, 2 and 5); ADR-0055 amends ADR-0002
+  (decision 3) and ADR-0038 (decision 4 and Consequences), and records the options for an
+  unchanged content right after a restore, recommending one. ADR-0008 decision 5 is also amended
+  directly (writers on one file). CALM step deferred; `docs/architecture.md` records all three.
+- `FloorEntry::content_digest` (`contentDigest`, optional in JSON) and
+  `BundleError::ConflictingContent { version }`: a bundle at the floor's own version with another
+  content digest than the one recorded there is refused, for policy, audience and trap catalogue
+  floors alike (`next_floor`, `next_audience_floor`, `next_trap_catalogue_floor`).
+- Conformance vectors `refused-same-version-other-content` and
+  `accepted-same-version-floor-without-digest` in the policy and audience suites (34 and 43
+  vectors); every accepted vector's `floorAfter` carries `contentDigest`, and
+  `accepted-same-version` seeds a floor holding the matching digest. `docs/src/reference/conformance.md`
+  regenerated.
+- Tests: `tests/floor.rs` (`same_version_different_content_is_refused`,
+  `a_floor_file_written_before_digests_still_loads_and_learns_the_digest`,
+  `two_file_floors_on_one_path_never_lower_an_entry`,
+  `two_file_floors_on_one_path_keep_each_others_entries`, and the digest cases of
+  `next_floor_is_the_rule_accept_applies`); `evaluate_tests`
+  (`a_restored_status_still_yields_a_version_above_the_last_published`,
+  `a_first_version_is_the_clock`,
+  `a_changed_content_moves_to_the_clock_or_the_next_version_whichever_is_higher`,
+  `a_clock_before_the_epoch_moves_the_series_by_one`,
+  `the_clock_never_takes_a_version_past_max_safe`,
+  `an_unchanged_content_keeps_its_version_whatever_the_clock`); `e2e_bundle` checks the first and
+  the moved version against the clock.
+
+### Changed
+- **Breaking for consumers of `sandboxpolicy-bundle`:** `FloorEntry` has a new public field, so a
+  struct literal needs `content_digest`; `BundleError` has a new variant and is not
+  `#[non_exhaustive]`, so an exhaustive match needs a `ConflictingContent` arm (mediatore). A
+  consumer that keeps its own floor store must persist `content_digest` for the rule to hold
+  across restarts. A consumer of the conformance JSON compares `floorAfter.contentDigest`.
+- Floor files keep schema `sandbox.firestoned.io/floor/v1`. A file an older release wrote loads as
+  before; its entries have no digest until the next bundle accepted for each policy records one, so
+  the first bundle at a held version is taken on first sight, as every bundle at an equal version
+  was before. An older release reading a new file ignores the digests and keeps working.
+- `FileFloor::set` takes an exclusive `flock` on the floor's directory (`std::fs::File::lock`, no
+  new dependency, within the workspace's Rust 1.89), reads the file again under it, keeps entries
+  another writer recorded, and refuses the write (`Floor`) when the entry it replaces changed since
+  this instance read it, adopting the fresh floor so a retry applies the rule to it.
+- The controller signs a changed content at `max(previous + 1, now in Unix seconds)`, and a first
+  version at the clock, for policies, audiences and the trap catalogue (`next_version`,
+  `version_for` in `sandboxpolicy-core`). An unchanged content keeps its version, so the upgrade
+  republishes nothing; each object's version jumps once, at its next content change. A series that
+  restarts from older state (a status restored from a backup, a lost status with no envelope that
+  verifies) passes every consumer's floor at its first content change.
+- Docs: `docs/src/concepts/bundle.md` (the version rule, the floor's digest, the vector count, now
+  34), `docs/src/guides/consume-a-bundle.md` (`ConflictingContent`, storing the digest, one
+  `FileFloor` per file), `docs/src/guides/rotate-the-signing-key.md` (the restore case and when a
+  reset is still needed), `docs/src/glossary.md`.
+
+### Threat model pass
+- Full pass over `docs/threat-model-mapping.md` against ADR-0001 to ADR-0055 (ADR-0025 and ADR-0036
+  left out, as before): the T5.4 row (the floor's digest, `FileFloor` writers, the clock floor under a moved
+  version), "notaio's own record" (a restarted series recovers at its first change; the unchanged
+  content after a restore stays as remaining) and "Downgrade protection at each consumer" (the
+  digest, and what a consumer with its own store must persist) changed. No RBAC, network,
+  admission or credential change; no AIR control moved; every other row walked and unchanged.
+  Stamp bumped.
+
 ## [2026-12-27 12:00] - `make image-tag` takes one tag per line (ADR-0046)
 
 **Author:** Erick Bourgeois
@@ -662,34 +808,6 @@ notaio's Deployment; the delivery's own part is stated as preconditions.
 - [ ] Config change only
 - [ ] Documentation only
 
-## [2026-12-22 10:00] - ci(dependabot): only a writer's approval releases a held update
-
-**Author:** Erick Bourgeois
-
-### Changed
-- `.github/workflows/dependabot-auto-merge.yaml`: the Classify step runs `make dependabot-classify`
-  from a checkout of the base branch, never the pull request, and passes the reviewer's login.
-- `Makefile`: `dependabot-classify` looks up the reviewer's permission with the collaborators API
-  (`gh api repos/<repo>/collaborators/<login>/permission`) and runs
-  `scripts/dependabot_classify.py`; `dependabot-classify-test` runs its tests.
-- `scripts/dependabot_classify.py` (new): the classification that was inline shell. An approval
-  releases a held major or Poetry update only when the reviewer's permission is `admin`,
-  `maintain` or `write`; an empty or failed lookup never counts. Otherwise the hold stays and the
-  comment says whose approval did not count. patch, minor, SHA-only and Poetry rules unchanged.
-- `scripts/test_dependabot_classify.py` (new), run by the Build workflow's test job.
-
-### Why
-A `pull_request_review` event fires for a review from any GitHub account, and the workflow took
-any `approved` review as the maintainer's sign-off. Classification also moves out of the workflow
-into a Makefile target, so it runs and is tested the same way locally
-(`.claude/rules/github-workflows.md`).
-
-### Tests
-`make dependabot-classify-test`: 12 tests, including `an_approval_from_a_non_collaborator_keeps_the_hold`
-and `a_maintainer_approval_releases_it`; 8 of them fail when the writer check is made to accept
-anyone. CI only, no ADR: no controller, bundle or deployment change, and no row of
-`docs/threat-model-mapping.md` describes this workflow.
-
 ## [2026-12-21 16:00] - Admission policies ship with every release and their absence is reported; every signature is logged (ADR-0040)
 
 **Author:** Erick Bourgeois
@@ -1030,6 +1148,34 @@ license-check` and `make docs` (strict).
 - [x] Config or examples change only: the release workflow and its Makefile targets.
 - [ ] Documentation only
 
+## [2026-12-22 10:00] - ci(dependabot): only a writer's approval releases a held update
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `.github/workflows/dependabot-auto-merge.yaml`: the Classify step runs `make dependabot-classify`
+  from a checkout of the base branch, never the pull request, and passes the reviewer's login.
+- `Makefile`: `dependabot-classify` looks up the reviewer's permission with the collaborators API
+  (`gh api repos/<repo>/collaborators/<login>/permission`) and runs
+  `scripts/dependabot_classify.py`; `dependabot-classify-test` runs its tests.
+- `scripts/dependabot_classify.py` (new): the classification that was inline shell. An approval
+  releases a held major or Poetry update only when the reviewer's permission is `admin`,
+  `maintain` or `write`; an empty or failed lookup never counts. Otherwise the hold stays and the
+  comment says whose approval did not count. patch, minor, SHA-only and Poetry rules unchanged.
+- `scripts/test_dependabot_classify.py` (new), run by the Build workflow's test job.
+
+### Why
+A `pull_request_review` event fires for a review from any GitHub account, and the workflow took
+any `approved` review as the maintainer's sign-off. Classification also moves out of the workflow
+into a Makefile target, so it runs and is tested the same way locally
+(`.claude/rules/github-workflows.md`).
+
+### Tests
+`make dependabot-classify-test`: 12 tests, including `an_approval_from_a_non_collaborator_keeps_the_hold`
+and `a_maintainer_approval_releases_it`; 8 of them fail when the writer check is made to accept
+anyone. CI only, no ADR: no controller, bundle or deployment change, and no row of
+`docs/threat-model-mapping.md` describes this workflow.
+
 ## [2026-12-20 10:00] - Release v0.15.1
 
 **Author:** Erick Bourgeois
@@ -1284,37 +1430,6 @@ finding with a fix), `make vex-evidence` (6 hold for the release binary), `make 
 - [ ] Config or examples change only
 - [ ] Documentation only
 
-## [2026-12-06 09:00] - Release v0.14.0
-
-**Author:** Erick Bourgeois
-
-### Changed
-- Workspace version 0.14.0 (`Cargo.toml`, `Cargo.lock`); the consume-a-bundle guide pins
-  v0.14.0; the install guide's upgrade section says what a consumer changes when it moves its
-  pin; roadmap 06 and `ROADMAPS.md` say the audit shipped in v0.14.0.
-
-### Why
-A minor release, not a patch: `conformance::BundleKind` gained `TrapCatalogue`, which breaks an
-exhaustive `match`, and the one-key signing helpers are deprecated `since = "0.14.0"`. It ships
-the roadmap 06 audit (#159), the docs without ADR citations (#160) and the rebuilt base image
-with its VEX review (#161). The controller, the CRDs and the bundle format are unchanged from
-v0.13.0.
-
-### Tests
-On the build host, from this branch: the full gate (`fmt-check`, `clippy`, `test`,
-`manifests-check`, `docs-reference-check`, `bundle-deps-check`, `conformance-check`,
-`license-check`, `air-check`) and `release-tests`; `make docs` (strict). The VEX review of the
-image is #161's: six statements, none stale, none hiding a fix, `image-gate` green. mediatore
-builds and passes its suite against this content through a cargo patch, with its trap
-catalogue arm and the `_with` helpers.
-
-### Impact
-- [x] Breaking change (CRD schema, bundle schema, public API): the bundle crate's public API, as
-  above; no CRD or bundle schema change.
-- [ ] Requires cluster rollout (CRDs, profiles or controller)
-- [ ] Config or examples change only
-- [ ] Documentation only
-
 ## [2026-12-06 08:59] - A signed key exchange setting for upstreams: bundle schema v5, audience-bundle/v3 (ADR-0034)
 
 **Author:** Erick Bourgeois
@@ -1394,6 +1509,37 @@ implementation.
 - [ ] Config or examples change only
 - [ ] Documentation only
 
+## [2026-12-06 09:00] - Release v0.14.0
+
+**Author:** Erick Bourgeois
+
+### Changed
+- Workspace version 0.14.0 (`Cargo.toml`, `Cargo.lock`); the consume-a-bundle guide pins
+  v0.14.0; the install guide's upgrade section says what a consumer changes when it moves its
+  pin; roadmap 06 and `ROADMAPS.md` say the audit shipped in v0.14.0.
+
+### Why
+A minor release, not a patch: `conformance::BundleKind` gained `TrapCatalogue`, which breaks an
+exhaustive `match`, and the one-key signing helpers are deprecated `since = "0.14.0"`. It ships
+the roadmap 06 audit (#159), the docs without ADR citations (#160) and the rebuilt base image
+with its VEX review (#161). The controller, the CRDs and the bundle format are unchanged from
+v0.13.0.
+
+### Tests
+On the build host, from this branch: the full gate (`fmt-check`, `clippy`, `test`,
+`manifests-check`, `docs-reference-check`, `bundle-deps-check`, `conformance-check`,
+`license-check`, `air-check`) and `release-tests`; `make docs` (strict). The VEX review of the
+image is #161's: six statements, none stale, none hiding a fix, `image-gate` green. mediatore
+builds and passes its suite against this content through a cargo patch, with its trap
+catalogue arm and the `_with` helpers.
+
+### Impact
+- [x] Breaking change (CRD schema, bundle schema, public API): the bundle crate's public API, as
+  above; no CRD or bundle schema change.
+- [ ] Requires cluster rollout (CRDs, profiles or controller)
+- [ ] Config or examples change only
+- [ ] Documentation only
+
 ## [2026-12-05 20:55] - Distroless base bumped; VEX review: the 13 OpenSSL statements removed
 
 **Author:** Erick Bourgeois
@@ -1434,43 +1580,6 @@ On the build host, with the `cargo auditable` release binary and the image built
 - [ ] Requires cluster rollout (CRDs, profiles or controller)
 - [x] Config or examples change only: a new base image; the VEX document goes from 19 statements
   to 6.
-- [ ] Documentation only
-
-## [2026-12-05 20:40] - The script targets run on any machine: a pinned virtualenv for PyYAML
-
-**Author:** Erick Bourgeois
-
-### Added
-- `.github/requirements/scripts.in`, `scripts.txt`: PyYAML, hash-pinned, for the scripts under
-  `scripts/` that read YAML.
-- `Makefile`: `python-tools` uses the system `python3` when it already has PyYAML, and otherwise
-  creates `.tools/venv` from that file (`--require-hashes`);
-  `release-tests` runs every offline test of the release path in one command
-  (`release-manifest-test`, `release-binary-assets-test`, `check-version-test`,
-  `set-version-test`).
-
-### Changed
-- `Makefile`: `air`, `air-check` and `release-manifest-test` run their script with the Python
-  `python-tools` chose.
-
-### Why
-`make release-manifest-test` and `make air-check` failed on a stock Python with
-`ModuleNotFoundError: No module named 'yaml'`: they only ran where PyYAML happened to be
-installed (the build host, a GitHub runner). So the release check could not be run on a laptop
-before a release, and the five-against-six CRD failure of v0.13.0 was first seen in the release
-build itself. The workflow rule is that a target works the same locally and in CI
-(`.claude/rules/github-workflows.md`); these two did not.
-
-### Tests
-On macOS with a Python that has no PyYAML (the virtualenv), on the build host (system PyYAML,
-no virtualenv created) and in a `python:3.11-slim` container (the virtualenv):
-`make release-tests`, `make air-check`, the two VEX checker suites and `license-check` pass, and
-`release-manifest-test` fails when the expected CRD count is set wrong.
-
-### Impact
-- [ ] Breaking change (CRD schema, bundle schema, public API)
-- [ ] Requires cluster rollout (CRDs, profiles or controller)
-- [x] Config or examples change only: build tooling.
 - [ ] Documentation only
 
 ## [2026-12-05 20:30] - Docs pages stop citing ADRs; roadmap 06's unverified items checked
@@ -1578,6 +1687,43 @@ post-quantum groups only). The TLS tests were written alongside the fix, not bef
 - [ ] Requires cluster rollout (CRDs, profiles or controller)
 - [x] Config or examples change only: the conformance kit's JSON (a new kind, eight vectors, a
   required field).
+- [ ] Documentation only
+
+## [2026-12-05 20:40] - The script targets run on any machine: a pinned virtualenv for PyYAML
+
+**Author:** Erick Bourgeois
+
+### Added
+- `.github/requirements/scripts.in`, `scripts.txt`: PyYAML, hash-pinned, for the scripts under
+  `scripts/` that read YAML.
+- `Makefile`: `python-tools` uses the system `python3` when it already has PyYAML, and otherwise
+  creates `.tools/venv` from that file (`--require-hashes`);
+  `release-tests` runs every offline test of the release path in one command
+  (`release-manifest-test`, `release-binary-assets-test`, `check-version-test`,
+  `set-version-test`).
+
+### Changed
+- `Makefile`: `air`, `air-check` and `release-manifest-test` run their script with the Python
+  `python-tools` chose.
+
+### Why
+`make release-manifest-test` and `make air-check` failed on a stock Python with
+`ModuleNotFoundError: No module named 'yaml'`: they only ran where PyYAML happened to be
+installed (the build host, a GitHub runner). So the release check could not be run on a laptop
+before a release, and the five-against-six CRD failure of v0.13.0 was first seen in the release
+build itself. The workflow rule is that a target works the same locally and in CI
+(`.claude/rules/github-workflows.md`); these two did not.
+
+### Tests
+On macOS with a Python that has no PyYAML (the virtualenv), on the build host (system PyYAML,
+no virtualenv created) and in a `python:3.11-slim` container (the virtualenv):
+`make release-tests`, `make air-check`, the two VEX checker suites and `license-check` pass, and
+`release-manifest-test` fails when the expected CRD count is set wrong.
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [ ] Requires cluster rollout (CRDs, profiles or controller)
+- [x] Config or examples change only: build tooling.
 - [ ] Documentation only
 
 ## [2026-12-05 18:40] - The release manifest check expects six CRDs
@@ -4001,23 +4147,6 @@ recreated on this commit.
 - [ ] Config change only
 - [x] Documentation only
 
-## [2026-11-02 09:00] - ADR-0004 decision 6: OpenBao unseals itself
-
-**Author:** Erick Bourgeois
-
-### Changed
-- `docs/adr/0004-signing-key-custody.md`: decision 6 (the seal is a custody decision; the
-  `static` seal for the test instance, `transit` or a KMS for production) and its accepted risk.
-- `docs/architecture.md` known gaps: the test cluster's Flux identity (the first bullet was stale)
-  and the seal key in the cluster.
-- Roadmap 02 phase C done.
-
-### Impact
-- [ ] Breaking change
-- [ ] Requires cluster rollout
-- [ ] Config change only
-- [x] Documentation only
-
 ## [2026-11-01 23:45] - Roadmap 03 phase A: Flux verifies cosign signatures as assumed
 
 **Author:** Erick Bourgeois
@@ -4046,6 +4175,23 @@ recreated on this commit.
   in 4 s, notaio's next re-sign through it, smoke 3 of 3. Commands and names in the policy
   repository's `TESTING.md`.
 - `ROADMAPS.md`: row 02 done, the M3 prose; roadmap 01's OpenBao risk resolved.
+
+### Impact
+- [ ] Breaking change
+- [ ] Requires cluster rollout
+- [ ] Config change only
+- [x] Documentation only
+
+## [2026-11-02 09:00] - ADR-0004 decision 6: OpenBao unseals itself
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `docs/adr/0004-signing-key-custody.md`: decision 6 (the seal is a custody decision; the
+  `static` seal for the test instance, `transit` or a KMS for production) and its accepted risk.
+- `docs/architecture.md` known gaps: the test cluster's Flux identity (the first bullet was stale)
+  and the seal key in the cluster.
+- Roadmap 02 phase C done.
 
 ### Impact
 - [ ] Breaking change
@@ -4176,16 +4322,6 @@ notaio and the I/O in the consumer.
 - [ ] Config change only
 - [ ] Documentation only
 
-## [2026-10-31 23:50] - VEX for CVE-2026-84243
-
-**Author:** Erick Bourgeois
-
-### Changed
-- Verifying v0.3.1 found a new High in the base image, CVE-2026-84243 (glibc gettext reading
-  `LANGUAGE`), unfixed upstream, so the gate passed but the finding count went from 6 to 7.
-  `.vex/CVE-2026-84243.json` and its evidence: the binary imports none of the gettext family or
-  `setlocale`. `make vex-evidence` holds with 20 statements.
-
 ## [2026-10-31 23:45] - Release prep: v0.3.2
 
 **Author:** Erick Bourgeois
@@ -4216,14 +4352,6 @@ re-lists by itself, which trains readers to ignore warnings.
 - [ ] Config change only
 - [ ] Documentation only
 
-## [2026-10-31 23:30] - Release prep: v0.3.1
-
-**Author:** Erick Bourgeois
-
-### Changed
-- Workspace version 0.3.1; `CHANGELOG.md` gains its `[0.3.1]` section: the install fixes, with an
-  upgrade note for a 0.3.0 install that created the example Role.
-
 ## [2026-10-31 23:00] - Roadmap 01 phase D: the loop proven
 
 **Author:** Erick Bourgeois
@@ -4245,14 +4373,6 @@ the results without naming the cluster.
 - [ ] Config change only
 - [x] Documentation only
 
-## [2026-10-31 23:00] - Release prep: v0.3.0
-
-**Author:** Erick Bourgeois
-
-### Changed
-- Workspace version 0.3.0; `CHANGELOG.md` gains its `[0.3.0]` section, opening with the upgrade
-  steps for the breaking API and bundle changes.
-
 ## [2026-10-31 22:00] - Roadmap 01 phase C: the read-only smoke suite
 
 **Author:** Erick Bourgeois
@@ -4266,27 +4386,6 @@ the results without naming the cluster.
 - Docs: the developer page; roadmap 01 phase C; CHANGELOG.md. The commands and the run log live in
   the private policy repository's `TESTING.md`, since they name the cluster.
 
-## [2026-10-31 22:00] - Install fixes found on a real cluster: CRDs apart, no example namespace
-
-**Author:** Erick Bourgeois
-
-### Changed
-- Roadmap 01 phase A began with a server-side dry-run of the v0.3.0 manifest against the test
-  cluster. It found that the built-in profiles fail a first apply alongside their CRDs (kubectl
-  maps every kind first; `make cluster-deploy` hid it by applying the CRDs separately), and that
-  the manifest carried the `notaio-bundles` Role and RoleBinding for an example namespace.
-- `make release-manifest` writes `notaio-<v>-crds.yaml` and `notaio-<v>.yaml`; `make
-  release-manifest-sign` (new) Cosign-signs both, and the workflow calls it.
-  `scripts/check_release_manifest.py` checks both: the CRDs alone in theirs, and no CRD,
-  admission policy, or Role or RoleBinding outside `notaio-system` in the other. Checked by putting
-  the old Role back: refused.
-- `deploy/policy-namespace/notaio-bundles.yaml` (new): the bundle Role and RoleBinding with no
-  namespace, out of `deploy/controller/10-rbac.yaml`; `kind-deploy` and `cluster-deploy` apply it
-  into the e2e policy namespace.
-- Docs: the install guide's download, apply and RBAC steps; the developer page's release
-  verification; ADR-0009 amended; roadmap 01 (phase A's finding, and the Flux Operator, recorded
-  with why it is used despite being AGPL-3.0 and single-vendor); CHANGELOG.md.
-
 ## [2026-10-31 21:00] - Roadmap 01 phase B done: policies arrive only through Flux
 
 **Author:** Erick Bourgeois
@@ -4299,29 +4398,6 @@ the results without naming the cluster.
 - The research agent published bundle version 1, signed by the transit key, verified against
   OpenBao's public key; a direct edit as cluster-admin is denied by the admission policy.
 - Roadmap 01: phase B ticked.
-
-## [2026-10-31 21:00] - The conformance kit
-
-**Author:** Erick Bourgeois
-
-### Changed
-- `crates/sandboxpolicy-bundle/src/conformance.rs` (new): the `Suite`, `Vector` and `Expect`
-  types, `suite()` over the checked-in `vectors.json`, the trusted keys, `error_name` (the stable
-  name of a refusal), and `run`, which checks a vector with this crate's `accept`.
-- `examples/conformance.rs` (new, needs the new `schema` feature): writes 14 vectors (4 accepted:
-  first sight, same version, newer, new incarnation; 10 refused: downgrade, stale incarnation,
-  forged signature, untrusted key under the trusted key's id, expired, not yet valid, digest
-  mismatch, old schema, old payload type, malformed) with fixed seeds and clocks, and the payload's
-  JSON Schema from the types. Deterministic: ed25519 signs deterministically.
-- `tests/conformance.rs` (new): every vector gets its verdict from the real `accept`; the suite
-  covers every refusal and has unique names; the suite and schema are for bundle v3. Checked by
-  mutating one verdict: the test names the vector and both outcomes.
-- The bundle crate's `schema` feature: JSON Schema derives on the payload types, off by default;
-  `bundle-deps-check` still counts 36 crates.
-- `Makefile`: `conformance`, `conformance-check` (in CI), and clippy on the bundle crate with the
-  feature, so the example is linted.
-- Docs: a generated reference page listing the vectors, a consumer guide section on running them,
-  roadmap 00 (both phase 0 items done), CHANGELOG.md.
 
 ## [2026-10-31 20:00] - Roadmap 01 phase B: groups from the identity provider; review on the free plan
 
@@ -4354,6 +4430,45 @@ the results without naming the cluster.
   objects removed.
 - Roadmap 01: phase A ticked; a follow-up to log an expired watch quietly instead of as a warning.
 
+## [2026-10-31 23:50] - VEX for CVE-2026-84243
+
+**Author:** Erick Bourgeois
+
+### Changed
+- Verifying v0.3.1 found a new High in the base image, CVE-2026-84243 (glibc gettext reading
+  `LANGUAGE`), unfixed upstream, so the gate passed but the finding count went from 6 to 7.
+  `.vex/CVE-2026-84243.json` and its evidence: the binary imports none of the gettext family or
+  `setlocale`. `make vex-evidence` holds with 20 statements.
+
+## [2026-10-31 23:30] - Release prep: v0.3.1
+
+**Author:** Erick Bourgeois
+
+### Changed
+- Workspace version 0.3.1; `CHANGELOG.md` gains its `[0.3.1]` section: the install fixes, with an
+  upgrade note for a 0.3.0 install that created the example Role.
+
+## [2026-10-31 22:00] - Install fixes found on a real cluster: CRDs apart, no example namespace
+
+**Author:** Erick Bourgeois
+
+### Changed
+- Roadmap 01 phase A began with a server-side dry-run of the v0.3.0 manifest against the test
+  cluster. It found that the built-in profiles fail a first apply alongside their CRDs (kubectl
+  maps every kind first; `make cluster-deploy` hid it by applying the CRDs separately), and that
+  the manifest carried the `notaio-bundles` Role and RoleBinding for an example namespace.
+- `make release-manifest` writes `notaio-<v>-crds.yaml` and `notaio-<v>.yaml`; `make
+  release-manifest-sign` (new) Cosign-signs both, and the workflow calls it.
+  `scripts/check_release_manifest.py` checks both: the CRDs alone in theirs, and no CRD,
+  admission policy, or Role or RoleBinding outside `notaio-system` in the other. Checked by putting
+  the old Role back: refused.
+- `deploy/policy-namespace/notaio-bundles.yaml` (new): the bundle Role and RoleBinding with no
+  namespace, out of `deploy/controller/10-rbac.yaml`; `kind-deploy` and `cluster-deploy` apply it
+  into the e2e policy namespace.
+- Docs: the install guide's download, apply and RBAC steps; the developer page's release
+  verification; ADR-0009 amended; roadmap 01 (phase A's finding, and the Flux Operator, recorded
+  with why it is used despite being AGPL-3.0 and single-vendor); CHANGELOG.md.
+
 ## [2026-10-31 18:00] - Roadmap 01: run notaio for real
 
 **Author:** Erick Bourgeois
@@ -4368,22 +4483,6 @@ the results without naming the cluster.
 - `ROADMAPS.md` M3 links it.
 - On the test cluster: OpenBao unsealed (it had sealed on a pod restart); its transit key
   `notaio:v1` is intact, ed25519, not exportable, and matches the saved public key.
-
-## [2026-10-31 16:00] - ADR-0014: how consumers get the bundle crates
-
-**Author:** Erick Bourgeois
-
-### Changed
-- `docs/adr/0014-consumer-distribution.md` (new), roadmap 00's D1: consumers pin a release tag as a
-  git dependency and allow the source in `deny.toml`; nothing on crates.io before 1.0.
-- `sandboxpolicy-types`: `schemars` optional, behind a `schema` feature that only
-  `sandboxpolicy-api` enables; every `JsonSchema` derive is a `cfg_attr`. The generated CRDs are
-  byte for byte unchanged; the types build with and without the feature.
-- `make bundle-deps-check` (new, in the CI test job): the bundle crate's own tree may not contain
-  schemars, kube, k8s-openapi, tokio, hyper, reqwest, rustls, ring or openssl. 36 crates today, down
-  from those plus schemars. Checked both ways: turning the feature on for the bundle crate fails it.
-- Docs: the consumer guide's dependency and `deny.toml` lines; CLAUDE.md's code rule names the
-  check; roadmap 00 (D1 decided); CHANGELOG.md; the ADR index and nav.
 
 ## [2026-10-31 15:00] - Docs audit: a glossary, the conformance vectors explained, stale code ranges
 
@@ -4411,6 +4510,53 @@ the results without naming the cluster.
   to the generator's output).
 - `ROADMAPS.md` M3: phase 0 done with v0.3.0, D1 and D2 decided and built, phase 1 next in
   mediatore, D3 to D6 open.
+
+## [2026-10-31 23:00] - Release prep: v0.3.0
+
+**Author:** Erick Bourgeois
+
+### Changed
+- Workspace version 0.3.0; `CHANGELOG.md` gains its `[0.3.0]` section, opening with the upgrade
+  steps for the breaking API and bundle changes.
+
+## [2026-10-31 21:00] - The conformance kit
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `crates/sandboxpolicy-bundle/src/conformance.rs` (new): the `Suite`, `Vector` and `Expect`
+  types, `suite()` over the checked-in `vectors.json`, the trusted keys, `error_name` (the stable
+  name of a refusal), and `run`, which checks a vector with this crate's `accept`.
+- `examples/conformance.rs` (new, needs the new `schema` feature): writes 14 vectors (4 accepted:
+  first sight, same version, newer, new incarnation; 10 refused: downgrade, stale incarnation,
+  forged signature, untrusted key under the trusted key's id, expired, not yet valid, digest
+  mismatch, old schema, old payload type, malformed) with fixed seeds and clocks, and the payload's
+  JSON Schema from the types. Deterministic: ed25519 signs deterministically.
+- `tests/conformance.rs` (new): every vector gets its verdict from the real `accept`; the suite
+  covers every refusal and has unique names; the suite and schema are for bundle v3. Checked by
+  mutating one verdict: the test names the vector and both outcomes.
+- The bundle crate's `schema` feature: JSON Schema derives on the payload types, off by default;
+  `bundle-deps-check` still counts 36 crates.
+- `Makefile`: `conformance`, `conformance-check` (in CI), and clippy on the bundle crate with the
+  feature, so the example is linted.
+- Docs: a generated reference page listing the vectors, a consumer guide section on running them,
+  roadmap 00 (both phase 0 items done), CHANGELOG.md.
+
+## [2026-10-31 16:00] - ADR-0014: how consumers get the bundle crates
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `docs/adr/0014-consumer-distribution.md` (new), roadmap 00's D1: consumers pin a release tag as a
+  git dependency and allow the source in `deny.toml`; nothing on crates.io before 1.0.
+- `sandboxpolicy-types`: `schemars` optional, behind a `schema` feature that only
+  `sandboxpolicy-api` enables; every `JsonSchema` derive is a `cfg_attr`. The generated CRDs are
+  byte for byte unchanged; the types build with and without the feature.
+- `make bundle-deps-check` (new, in the CI test job): the bundle crate's own tree may not contain
+  schemars, kube, k8s-openapi, tokio, hyper, reqwest, rustls, ring or openssl. 36 crates today, down
+  from those plus schemars. Checked both ways: turning the feature on for the bundle crate fails it.
+- Docs: the consumer guide's dependency and `deny.toml` lines; CLAUDE.md's code rule names the
+  check; roadmap 00 (D1 decided); CHANGELOG.md; the ADR index and nav.
 
 ## [2026-10-31 12:00] - ADR-0013: bundle v3, routes per audience, API v1alpha2
 

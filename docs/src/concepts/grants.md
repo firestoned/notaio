@@ -33,6 +33,7 @@ This is `examples/knobgrant-package-install.yaml`.
 | At most one active grant per knob per policy. | `L011` |
 | `expiresAt` is within the cap for the target step, counted from the grant's creation: `R1` 90 days, `R2` 30 days, `R3` 7 days. A grant refused for this stays refused as time passes. | `L012` |
 | An approval from every role the register names for the knob, each with a `reference` to the reviewed change. | `L013` |
+| Every approval's `reference` is an `https://` link to the review: a lowercase host name, a path, no `%` escape, no `.` or `..` segment, at most 512 bytes, and under the operator's allowed prefixes when they are set. notaio checks where it points, not that the review approved the change. | `L048` |
 | At most 16 approvals. | `L043` |
 | With the grant applied, the knob set still passes `L001` to `L004`: a grant cannot complete a toxic combination. | `L002` to `L004` |
 

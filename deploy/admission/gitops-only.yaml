@@ -15,6 +15,11 @@
 #     ADMISSION_CEILINGS_USERS="<ceilings username> ..."
 # ADMISSION_CEILINGS_USERS left unset follows ADMISSION_GITOPS_USERS.
 #
+# Admission checks the requesting identity, never the artifact or signature behind a change
+# (ADR-0057): anyone who can act as a listed identity (impersonate it, create a token for its
+# ServiceAccount, run a Pod as it, root on its node) is admitted like it. Keep those permissions
+# to the platform's administrators; signed delivery's verification (ADR-0015) is the provenance.
+#
 # Keep the policy and binding names: notaio reads both policies and both bindings by those names
 # and reports each as notaio_admission_installed{policy} (ADR-0040).
 #

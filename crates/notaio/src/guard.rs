@@ -86,7 +86,7 @@ fn access_rank(a: Access) -> u8 {
 }
 
 /// Whether the ceiling covers the compiled content, recomputed from the content alone: a Security
-/// approval; the profile listed, or with none listed not `LabOnly` (ADR-0048); every audience in
+/// approval with a reference (ADR-0056); the profile listed, or with none listed not `LabOnly` (ADR-0048); every audience in
 /// the ceiling with no more access, no longer a token and only approved endpoints, classified
 /// `LabOnly` under a `LabOnly` profile, and carrying only read rules under an approved `Read`;
 /// every egress host and tool approved; the lease no longer. What needs an audience's definition
@@ -97,7 +97,7 @@ fn covered(c: &Coverage<'_>) -> bool {
     if !ceiling
         .approvals
         .iter()
-        .any(|a| a.role == sandboxpolicy_types::Role::Security)
+        .any(|a| a.role == sandboxpolicy_types::Role::Security && !a.reference.trim().is_empty())
     {
         return false;
     }

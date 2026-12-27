@@ -21,7 +21,16 @@ things are true, and this guide sets up each of them:
 4. notaio's ServiceAccount runs only in notaio's Deployment (the release's admission manifest).
 
 Miss one and whoever can push is bounded by `notaio lint` and the ceilings as applied, not by
-Security's signature. notaio's own bundle signature is unchanged: this secures what
+Security's signature.
+
+The signatures bind what Flux applies. Admission sees only the identity that applied an object,
+never its artifact or signature, so anyone who can act as one of the two applier ServiceAccounts
+is admitted without a signature: `impersonate` on it, `create` on `serviceaccounts/token` for it,
+a Pod that runs as it in `flux-system`, root on a node where Flux runs, or a change to the
+admission policy. Keep each of those to the platform's administrators. kustomize-controller
+itself needs `impersonate` on both, which is why its own Deployment belongs to the same reviewed
+path as the ceilings (step 4). The API server's audit log shows who acted as an applier
+([Observe notaio](observability.md#who-wrote-a-policy-object-and-who-reached-notaios-identity)). notaio's own bundle signature is unchanged: this secures what
 reaches the cluster, the bundle signature what consumers enforce
 ([The Bundle](../concepts/bundle.md#what-the-signature-does-not-cover)).
 

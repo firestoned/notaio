@@ -885,12 +885,31 @@ fn v5_schema() -> Result<Value, String> {
     bundle_schema(SCHEMA_V5)
 }
 
+/// A floor entry with no content digest: the shape an entry has as a consumer recorded it before
+/// the floor kept digests (ADR-0054). [`accepted`] fills the digest into the floor after.
 fn entry(uid: &str, version: u64, issued_at: Timestamp) -> FloorEntry {
     FloorEntry {
         uid: uid.into(),
         version,
         issued_at,
+        content_digest: None,
     }
+}
+
+/// `held` with `digest` recorded at its version, as the floor holds it since ADR-0054.
+fn recorded(held: FloorEntry, digest: &str) -> FloorEntry {
+    FloorEntry {
+        content_digest: Some(digest.into()),
+        ..held
+    }
+}
+
+/// The `contentDigest` a signed envelope's payload carries, as the floor records it on
+/// acceptance. `None` for a payload that is not base64 JSON with one.
+fn envelope_digest(env: &Envelope) -> Option<String> {
+    let bytes = STANDARD.decode(&env.payload).ok()?;
+    let payload: Value = serde_json::from_slice(&bytes).ok()?;
+    payload.get("contentDigest")?.as_str().map(str::to_string)
 }
 
 fn accepted(
@@ -900,6 +919,11 @@ fn accepted(
     env: &Envelope,
     after: FloorEntry,
 ) -> Vector {
+    // An accepted bundle's digest is recorded with its version (ADR-0054).
+    let after = FloorEntry {
+        content_digest: envelope_digest(env),
+        ..after
+    };
     Vector {
         name: name.into(),
         description: description.into(),
@@ -935,6 +959,11 @@ fn refused(
     }
 }
 
+/// A content digest no vector's content has: what a floor holds after accepting another content
+/// at the same version (ADR-0054).
+const OTHER_CONTENT_DIGEST: &str =
+    "sha256:0000000000000000000000000000000000000000000000000000000000000001";
+
 fn suite() -> Result<Suite, String> {
     let other_uid = "00000000-0000-4000-8000-000000000002";
     let good = payload(UID, 3, at(11, 0))?;
@@ -961,8 +990,12 @@ fn suite() -> Result<Suite, String> {
     let mut vectors = vec![
         accepted("accepted-first-sight", "No floor yet: a valid bundle is accepted and becomes the floor.",
             None, &env, entry(UID, 3, at(11, 0))),
-        accepted("accepted-same-version", "The floor's own version again: accepted, the floor unchanged.",
+        accepted("accepted-same-version", "The floor's own version again, with the content it recorded there: accepted, the floor unchanged.",
+            Some(recorded(entry(UID, 3, at(11, 0)), &good.content_digest)), &env, entry(UID, 3, at(11, 0))),
+        accepted("accepted-same-version-floor-without-digest", "The floor's own version again, the floor recorded before floors kept a digest: accepted, and the floor records this bundle's digest (ADR-0054).",
             Some(entry(UID, 3, at(11, 0))), &env, entry(UID, 3, at(11, 0))),
+        refused("refused-same-version-other-content", "The floor's own version, with another content digest than the one the floor recorded there: refused, one version names one content (ADR-0054).",
+            at(12, 0), Some(recorded(entry(UID, 3, at(11, 0)), OTHER_CONTENT_DIGEST)), env.clone(), "ConflictingContent"),
         accepted("accepted-newer-version", "A higher version of the same incarnation: accepted, the floor moves up.",
             Some(entry(UID, 2, at(10, 0))), &env, entry(UID, 3, at(11, 0))),
         accepted("accepted-new-incarnation", "A recreated policy (new uid) issued after the floor's bundle: accepted, the floor moves to it.",
@@ -1296,8 +1329,12 @@ fn audience_suite() -> Result<AudienceSuite, String> {
             None, &sign_audience_with_extra(&good, TRUSTED_SEED)?, entry(uid, 3, at(11, 0))),
         accepted("accepted-first-sight", "No floor yet: a valid audience bundle is accepted and becomes the floor.",
             None, &env, entry(uid, 3, at(11, 0))),
-        accepted("accepted-same-version", "The floor's own version again (a re-delivery): accepted, the floor unchanged.",
+        accepted("accepted-same-version", "The floor's own version again (a re-delivery), with the content it recorded there: accepted, the floor unchanged.",
+            Some(recorded(entry(uid, 3, at(11, 0)), &good.content_digest)), &env, entry(uid, 3, at(11, 0))),
+        accepted("accepted-same-version-floor-without-digest", "The floor's own version again, the floor recorded before floors kept a digest: accepted, and the floor records this bundle's digest (ADR-0054).",
             Some(entry(uid, 3, at(11, 0))), &env, entry(uid, 3, at(11, 0))),
+        refused("refused-same-version-other-content", "The floor's own version, with another content digest than the one the floor recorded there: refused, one version names one content (ADR-0054).",
+            at(12, 0), Some(recorded(entry(uid, 3, at(11, 0)), OTHER_CONTENT_DIGEST)), env.clone(), "ConflictingContent"),
         accepted("accepted-newer-version", "A higher version of the same incarnation: accepted, the floor moves up.",
             Some(entry(uid, 2, at(10, 0))), &env, entry(uid, 3, at(11, 0))),
         accepted("accepted-new-incarnation", "A recreated audience (new uid) issued after the floor's bundle: accepted, the floor moves to it.",

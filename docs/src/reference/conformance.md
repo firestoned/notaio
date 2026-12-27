@@ -9,7 +9,9 @@ Bundle schema `sandbox.firestoned.io/bundle/v4`; v3 was removed ([ADR-0026](../a
 | Vector | Floor before | Verdict | What it checks |
 | --- | --- | --- | --- |
 | `accepted-first-sight` | none | accepted, v3 | No floor yet: a valid bundle is accepted and becomes the floor. |
-| `accepted-same-version` | v3 of `0001` | accepted, v3 | The floor's own version again: accepted, the floor unchanged. |
+| `accepted-same-version` | v3 of `0001` | accepted, v3 | The floor's own version again, with the content it recorded there: accepted, the floor unchanged. |
+| `accepted-same-version-floor-without-digest` | v3 of `0001` | accepted, v3 | The floor's own version again, the floor recorded before floors kept a digest: accepted, and the floor records this bundle's digest (ADR-0054). |
+| `refused-same-version-other-content` | v3 of `0001` | refused: `ConflictingContent` | The floor's own version, with another content digest than the one the floor recorded there: refused, one version names one content (ADR-0054). |
 | `accepted-newer-version` | v2 of `0001` | accepted, v3 | A higher version of the same incarnation: accepted, the floor moves up. |
 | `accepted-new-incarnation` | v9 of `0002` | accepted, v3 | A recreated policy (new uid) issued after the floor's bundle: accepted, the floor moves to it. |
 | `refused-downgrade` | v4 of `0001` | refused: `Downgrade` | A lower version of the incarnation the floor holds: refused. |
@@ -81,7 +83,9 @@ In `audience-vectors.json`, with `audience-bundle-v1.schema.json`, `audience-bun
 | `refused-v3-without-key-exchange` | none | refused: `Schema` | Validly signed, a definition without keyExchange under the v3 schema: refused, the schema and the content disagree (ADR-0034, decision 5). |
 | `accepted-unknown-top-level-field` | none | accepted, v3 | A signed payload with a top-level field this suite does not define: accepted, unknown top-level fields are ignored (ADR-0027, decision 7). |
 | `accepted-first-sight` | none | accepted, v3 | No floor yet: a valid audience bundle is accepted and becomes the floor. |
-| `accepted-same-version` | v3 of `0011` | accepted, v3 | The floor's own version again (a re-delivery): accepted, the floor unchanged. |
+| `accepted-same-version` | v3 of `0011` | accepted, v3 | The floor's own version again (a re-delivery), with the content it recorded there: accepted, the floor unchanged. |
+| `accepted-same-version-floor-without-digest` | v3 of `0011` | accepted, v3 | The floor's own version again, the floor recorded before floors kept a digest: accepted, and the floor records this bundle's digest (ADR-0054). |
+| `refused-same-version-other-content` | v3 of `0011` | refused: `ConflictingContent` | The floor's own version, with another content digest than the one the floor recorded there: refused, one version names one content (ADR-0054). |
 | `accepted-newer-version` | v2 of `0011` | accepted, v3 | A higher version of the same incarnation: accepted, the floor moves up. |
 | `accepted-new-incarnation` | v9 of `0012` | accepted, v3 | A recreated audience (new uid) issued after the floor's bundle: accepted, the floor moves to it. |
 | `refused-downgrade` | v4 of `0011` | refused: `Downgrade` | A lower version of the incarnation the floor holds: refused. |

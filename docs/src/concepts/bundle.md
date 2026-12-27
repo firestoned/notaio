@@ -43,8 +43,10 @@ JSON payload:
   sources are built. A member with no value is omitted, never written as `null`.
 - **`contentDigest`** is SHA-256 over the RFC 8785 canonical form of `content`, so a consumer in any language can recompute
   it.
-- **`meta.version`** moves only when the digest moves, and never goes backwards. The move to v4
-  moved it once for every policy.
+- **`meta.version`** moves only when the digest moves, and never goes backwards. When it moves, it
+  moves to at least `issuedAt` in Unix seconds, so a version series that has to start again (a
+  status restored from a backup, a recreated policy) starts above every version issued before.
+  The move to v4 moved it once for every policy.
 - **`meta.notAfter`** is `issuedAt` plus the bundle lifetime (15 minutes by default), clamped to the
   earliest expiry of any grant in it.
 - **`keyExchange`** may appear on an egress entry, and only as `hybrid-only`: the consumer must
@@ -80,10 +82,12 @@ payload type since v0.10.0, however it is signed.
    [Consume a bundle](../guides/consume-a-bundle.md#bound-the-lifetime-to-what-your-controller-signs)).
 6. `issuedAt` is not in the future, allowing 60 seconds of clock skew.
 7. `notAfter` has not passed.
-8. The version is not below the consumer's floor.
+8. The version is not below the consumer's floor, and at the floor's own version the content
+   digest is the one the floor recorded.
 
-The floor is the highest version the consumer has accepted for that policy, persisted before the
-bundle is acted on, so a restart cannot reopen a downgrade. It is keyed by namespace and name, with the
+The floor is the highest version the consumer has accepted for that policy, with the content
+digest accepted at it, persisted before the bundle is acted on, so a restart cannot reopen a
+downgrade, and two different bundles at one version are never both acted on. It is keyed by namespace and name, with the
 policy's `uid` ordered by `issuedAt`, so a recreated policy is accepted and a replay from its old
 incarnation is refused. `sandboxpolicy_bundle::floor` implements it, and refuses a bundle whose
 signed content names another policy than the one the consumer asked for, before the floor is read.
@@ -97,11 +101,13 @@ exactly what notaio refuses**.
 
 The conformance vectors are that test, as data. Each vector is a real, signed envelope plus
 everything needed to judge it: the consumer's clock, the floor it holds before, and the verdict it
-must reach, with the floor it must be left holding. Thirty vectors. Seventeen
-cover first sight, a newer version, a recreated policy, and every way to be refused: a downgrade, a
-stale incarnation, a forged signature, an untrusted key, expiry, a bundle from the future, a digest
-mismatch, an old schema, an old payload type, a malformed payload, an audience bundle in place of a
-policy's, another policy's bundle, and a lifetime past the maximum. Six more are about the schema:
+must reach, with the floor it must be left holding. Thirty-four vectors. Twenty-one
+cover first sight, the same version again (with the floor's digest, and with a floor recorded
+before floors kept one), a newer version, a recreated policy, and every way to be refused: a
+downgrade, another content at the floor's version, a stale incarnation, a forged signature, an
+untrusted key, expiry, a bundle from the future, a digest mismatch, an old schema, an old payload
+type, a malformed payload, an audience bundle in place of a policy's, another policy's bundle, a
+lifetime past the maximum, a version above 2^53 - 1, and a `notAfter` before `issuedAt`. Six more are about the schema:
 a composite accepted, a validly signed v3 bundle refused by its payload type, a v3 payload under
 the v4 type, a payload without `subjects`, a `null` member, and a member v4 does not have. Seven
 are about `keyExchange`: a `hybrid-only` entry accepted under v5, entries without it accepted under
@@ -145,7 +151,8 @@ already published stays in place, valid until its `notAfter`.
 2. **The evaluator compiles a bundle.** The profile exists and passes lint; grants that expired or
    lack an approval are left out; the policy passes every lint rule against the effective knobs;
    the exposure, active grants included, is within an approved ExposureCeiling; the content has a
-   canonical form. The version goes up only when the content's digest changes, and `notAfter` is
+   canonical form. The version goes up only when the content's digest changes, to the next
+   version or the current time in Unix seconds, whichever is higher, and `notAfter` is
    one bundle lifetime away, or the earliest active grant's expiry if that is sooner.
 3. **Something changed.** An unchanged policy is not signed again until its bundle is within half
    its lifetime of `notAfter`, so with the default 15 minutes a policy nobody touches is re-signed

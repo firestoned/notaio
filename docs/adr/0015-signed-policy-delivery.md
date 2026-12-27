@@ -7,6 +7,8 @@
   ceilings stated with its preconditions, and a separate applier per artifact)
 - **Amended:** 2026-12-26 (decision 5: a signature says who, not how new; ceilings carry a serial
   notaio holds to, by ADR-0043)
+- **Amended:** 2026-12-27 (Consequences: admission proves the applying identity, not provenance,
+  by ADR-0057)
 - **Related:** roadmap 03; ADR-0007 (the ExposureCeiling and Security's approval); ADR-0002 (the
   bundle and its signature); ADR-0009 (how notaio's own releases are signed); threat model T8.2
 
@@ -112,6 +114,12 @@ signs what reaches the cluster.
   can do harm inside its ceiling that review should have caught: then Security signs `policies`
   too, or the hosting enforces review (a protected environment with required reviewers can then
   gate CI's own signature).
+- *Added 2026-12-27 by [ADR-0057](0057-the-signing-and-admission-bars-are-stated-as-the-permissions-that-reach-them.md):* the signature binds what Flux applies. Admission
+  sees only the identity that applied an object, so anyone who can act as an applier identity
+  (`impersonate` on it, `serviceaccounts/token` for it, a Pod as it, root on its node, or a change
+  to the admission policy) is admitted without a signature. Keeping those permissions for each
+  applier to the platform's administrators is part of decision 3's preconditions; the API
+  server's audit log, not notaio, shows who acted as the applier.
 - Security keeps a signing key: lost, nothing new ships until a new key is trusted; leaked, whoever
   holds it can sign ceilings. Its public key is in the policy repository and, as a Secret, in the
   cluster; a new key is a reviewed change to both.
