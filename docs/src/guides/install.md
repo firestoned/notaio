@@ -202,12 +202,13 @@ something the controller does not produce yet, the controller moves first.
 | v0.12.x, signing with both keys | v0.13.0 or later | none | Every consumer holds the ML-DSA public key before it requires both signatures |
 | v0.13.0 or v0.14.0 | v0.15.0 | none | Nothing: no signed byte changes |
 | v0.13.0 to v0.15.0 | v0.15.1 | none | Nothing: no CRD, signed byte or API change |
+| v0.13.0 to v0.15.1 | v0.16.0 | none | OpenBao policy allows `read` on both transit keys; `notaio lint` from v0.16.0 passes on the policy repository; no grant past its cap from creation; the CRDs from v0.16.0 applied first |
 
 The notes for each release, below, say why each stop exists.
 
 From v0.13.0, an upgrade changes no signature and no bundle schema until an author uses a new
 field. v0.14.0 changes only the bundle crate, so a controller on v0.13.0 can go straight to
-v0.15.0 or v0.15.1. Consumers keep their pins and verify the new controller's bundles
+v0.15.0, v0.15.1 or v0.16.0. Consumers keep their pins and verify the new controller's bundles
 unchanged. A consumer moves its pin on its own schedule, with the code changes its release notes
 list.
 
@@ -307,22 +308,55 @@ ConfigMap's annotation.
     [Move to hybrid, and back](consume-a-bundle.md#move-to-hybrid-and-back): consumers first,
     then notaio.
 
-!!! warning "Upgrading past v0.15.1: four checks first"
-    1. **Grant lifetimes count from creation.** A `KnobGrant` whose `expiresAt` is further from its
+!!! warning "Upgrading to v0.16.0"
+    No signed byte changes: every bundle keeps its schema, its bytes and its version. Do these
+    before the controller moves, in this order, then apply the admission manifest after it:
+
+    1. **OpenBao.** notaio's policy must allow `read` on `transit/keys/<key>` for both transit
+       keys (public keys only), as [the OpenBao signer guide](openbao-signer.md) shows. v0.16.0
+       verifies every bundle it signs under those keys before publishing it; without the `read`
+       it publishes nothing and every object reports `Ready=False, SigningFailed`.
+    2. **Your policies.** Run `notaio lint` from v0.16.0 over the policy repository. A policy or
+       audience that fails stops publishing until it is fixed, and its last bundle expires within
+       one lifetime. The new refusals:
+        - a `Read` grant whose rules use a method other than `GET`, `HEAD` or a git fetch, or
+          that has no rules resolving to reads (`L044`);
+        - a list past its bound (`L043`, and `maxItems` in the CRDs);
+        - an endpoint host with an upper-case letter, a trailing dot, whitespace, or a numeric
+          last label such as `127.1`, which is an IP literal (`L017`, `L007`).
+    3. **Grant lifetimes count from creation.** A `KnobGrant` whose `expiresAt` is further from its
        `creationTimestamp` than its step allows (R1 90 days, R2 30, R3 7) turns `Rejected` (`L012`)
        and its relaxation stops. A grant renewed earlier by moving `expiresAt` out is the usual
        case. Compare the two with
        `kubectl get knobgrants -A -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name,STEP:.spec.step,CREATED:.metadata.creationTimestamp,EXPIRES:.spec.expiresAt`
        and replace any such grant with a new one under a new name.
-    2. **Ceilings name their profiles.** The CRDs gain `profiles` on `ExposureCeiling`. A ceiling
-       without it keeps working for a profile that is not `LabOnly`, with an `L046` warning; a
-       policy on a `LabOnly` profile stops publishing until its ceiling lists it. Upgrade first,
-       then add `profiles` to every ceiling: an older CRD drops the field.
-    3. **Endpoint hosts are lowercase names.** An endpoint with an upper-case letter, a trailing
-       dot, whitespace, or a numeric last label (`127.1`) is refused (`L017`, `L007`). Run the new
-       `notaio lint` over the policy repository before upgrading.
-    4. **The audience namespace stays set once audiences exist.** With any `SandboxAudience` in the
-       cluster and `NOTAIO_AUDIENCE_PLATFORM_NAMESPACE` unset, the controller refuses to start.
+    4. **The audience namespace.** With any `SandboxAudience` in the cluster and
+       `NOTAIO_AUDIENCE_PLATFORM_NAMESPACE` unset, the controller refuses to start. Keep it set.
+    5. **The CRDs.** Apply `notaio-<version>-crds.yaml` before the controller. They bound every
+       list, rule path, unsigned integer and timestamp, and gain `profiles` on `ExposureCeiling`,
+       `status.ceilingSerial` and the methods in `status.maxExposure`. The API server refuses an
+       update to a stored object past a bound, so step 2 first. Then, still before the
+       controller, add `profiles` to the ceiling of every policy on a `LabOnly` profile: v0.16.0
+       publishes nothing for such a policy until its ceiling lists the profile, and the field
+       needs these CRDs (an older CRD drops it).
+    6. **Admission, after.** Apply the release's admission manifest (step 5 above): it now ships
+       with every release, and notaio reports whether it is installed
+       (`notaio_admission_installed`) and warns while it is not, but keeps signing. The
+       ClusterRole in the release manifest gains the `get` that check needs. Once applied, a Pod
+       running as notaio's ServiceAccount is admitted only from Deployment `notaio`. Where the
+       ceilings have their own GitOps applier, render the manifest with both identities
+       (`ADMISSION_CEILINGS_USERS`).
+
+    After the upgrade, add `profiles` to every other ceiling: without it a ceiling keeps working
+    for a profile that is not `LabOnly`, with an `L046` warning. An alert or dashboard that reads
+    `notaio_signing_failures_total` without aggregating now sees one series per `kind`; the alert
+    rules in `deploy/monitoring/notaio-alerts.yaml` are optional (see
+    [Observability](observability.md)). A controller run outside the cluster with a kubeconfig
+    that sets `insecure-skip-tls-verify` no longer starts. A ceiling may also carry `sandbox.firestoned.io/ceiling-serial`; once notaio has
+    accepted one for a policy, it refuses a ceiling with a lower serial or none (see
+    [Ceilings](../concepts/ceilings.md)). Code that links the bundle crate has changes to make when
+    it moves its pin: see
+    [Consume a Bundle](consume-a-bundle.md#envelope-bounds-and-api-changes-in-v0160).
 
 !!! note "Upgrading to v0.15.1"
     A patch release: no CRD, bundle or public API change, so apply the release manifest as usual

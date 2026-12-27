@@ -2,6 +2,61 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-27 10:00] - Release v0.16.0
+
+**Author:** Erick Bourgeois
+
+### Changed
+- Workspace version 0.16.0 (`Cargo.toml`, `Cargo.lock`); the consume-a-bundle guide pins v0.16.0
+  and gains "Envelope bounds and API changes in v0.16.0".
+- `docs/src/guides/install.md`: an upgrade-table row (v0.13.0 to v0.15.1 go straight to v0.16.0,
+  after the OpenBao `read`, `notaio lint`, the grant check and the CRDs) and one "Upgrading to
+  v0.16.0" warning, which takes in #195's "Upgrading past v0.15.1: four checks first": the OpenBao
+  `read` on both transit keys, `notaio lint` from v0.16.0 (L044, L043, L017, L007), grant lifetimes
+  from creation (L012), the audience namespace, the CRDs before the controller with `profiles` on
+  the ceilings of `LabOnly` policies before it moves, the admission asset after it, `profiles` on
+  the other ceilings, and the ceiling serial, and from #196 the per-kind signing failure series, the optional alert
+  rules and the refused `insecure-skip-tls-verify` kubeconfig.
+
+### Why
+A minor release: it ships ADR-0037 to ADR-0051 (#184 to #196). `BundleError` gains four variants
+(it is not `#[non_exhaustive]`) and `TrustedKeys::insert` refuses a small-order Ed25519 key; a
+`Read` grant with a non-read rule stops publishing (L044); the CRDs gain bounds that refuse objects
+the v0.15 CRDs accepted; the controller needs `read` on its transit keys; grants past their cap
+from creation, endpoints spelled another way and `LabOnly` policies under a ceiling without
+`profiles` stop publishing (ADR-0047 to ADR-0049). No signed byte changes:
+the content types gain schema bounds and constants only, and `SCHEMA` and the payload types are
+v0.15's. ADR-0036 is Proposed and has no code; it is not part of this release.
+
+mediatore: its `main` (7baf1eb), built with `sandboxpolicy-bundle` and `sandboxpolicy-types`
+patched to this tree, compiles and passes its workspace tests (25 suites, 2477 passed); it
+constructs `BundleError::WrongSubject` and matches the enum nowhere exhaustively, so it needs no
+code change to move its pin (#195 and #196 changed neither crate). No `Derived from` copy exists to check against RustSec (ADR-0035).
+
+VEX review (`.claude/rules/vex-review.md`, release prep; a stale statement now fails a release,
+ADR-0046): the base tag `gcr.io/distroless/cc-debian13:nonroot` still resolves to
+`sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd`, the digest on the
+`FROM` line. The review ran against an image built on the build host from this tree with the
+`cargo auditable` release binary (local image id
+`sha256:81f5a16553141627ca358177d8ec1fa7612adb9667f674175ec5ed9c49943ba6`, not pushed), Grype
+database built 2026-12-26, status `valid`. Nothing bumped, removed or added: 5 statements stand.
+
+### Tests
+On the build host: the full gate (`fmt-check`, `clippy`, `test`, `manifests-check`,
+`docs-reference-check`, `bundle-deps-check`, `conformance-check`, `air-check`,
+`toolchain-pinned-check`, `workflow-gates-check`) and `release-tests`;
+`VEX_REVIEW_STRICT=1 make vex-review` (5 statements, 0 stale, 0 covering a finding with a fix),
+`make vex-evidence` (5 hold), `make vex-assemble` and `make image-gate` (no vulnerabilities found),
+`make vex-evidence-test` and `make vex-review-test`. On the workstation: `make license-check` and
+`make docs` (strict).
+
+### Impact
+- [x] Breaking change (CRD schema, bundle schema, public API): the bundle crate's public API and
+  the CRD bounds, as above; no bundle schema change.
+- [x] Requires cluster rollout (CRDs, profiles or controller): the CRDs before the controller, the
+  OpenBao policy's `read`, the admission asset after.
+- [ ] Config or examples change only
+- [ ] Documentation only
 ## [2026-12-26 22:00] - Bounded Lease and API requests, published objects restored, alert rules shipped (ADR-0050, ADR-0051)
 
 **Author:** Erick Bourgeois
