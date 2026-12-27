@@ -375,18 +375,22 @@ than `MAX_SIGNATURES` (4) signature entries is refused as `TooManySignatures`, a
 checking stops once the requirement is met. An Ed25519 key of small order is refused when it is
 added to `TrustedKeys`, and Ed25519 signatures are checked strictly. The verifier also refuses a
 `meta.version` above 2^53 - 1 (`VersionOutOfRange`) and a `notAfter` that is not after `issuedAt`
-(`InvertedWindow`), for every bundle kind. No bundle notaio signs is refused by any of these, and
-no signed byte changes: the schemas, payload types and canonical form are v0.15's.
+(`InvertedWindow`), for every bundle kind. `verify_audience_bundle` now takes the content digest
+over the content as signed and refuses content holding a member its schema does not model, or one
+written `null`, as `verify_bundle` already did. No bundle notaio signs is refused by any of these,
+and no signed byte changes: the schemas, payload types and canonical form are v0.15's.
 
 **API changes in v0.16.0.** `BundleError` gains four variants, `VersionOutOfRange`,
 `InvertedWindow`, `TooManySignatures` and `EnvelopeTooLarge`, so an exhaustive `match` on it gains
 four arms (`conformance::error_name` names them all). `TrustedKeys::insert` and `insert_key` return
 `Key` for a small-order Ed25519 key, so a consumer configured with one fails at startup. New:
-`MAX_SIGNATURES` and `MAX_ENVELOPE_BYTES` in `sandboxpolicy-bundle`, and the bounds an author's
+`MAX_SIGNATURES`, `MAX_ENVELOPE_BYTES` and `VerifyOptions::with_max_lifetime` (see
+[Which keys to trust](#which-keys-to-trust)) in `sandboxpolicy-bundle`, and the bounds an author's
 lists are held to in `sandboxpolicy-types` (`MAX_RULES`, `MAX_ENDPOINTS`, `MAX_AUDIENCES` and the
 rest). The payload schemas `bundle-v4.schema.json` and `bundle-v5.schema.json` gain the same
-`maxItems`. `vectors.json` gains two vectors, `audience-vectors.json` two and
-`hybrid-vectors.json` seven.
+`maxItems`. `vectors.json` gains two vectors, `audience-vectors.json` five and
+`hybrid-vectors.json` seven, and the audience vector `refused-key-exchange-hybrid-first-written`
+now expects `Malformed`, not `DigestMismatch`: a runner that compares refusal names updates it.
 
 ## What to enforce
 

@@ -2,6 +2,32 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-27 11:00] - v0.16.0 docs: #197 in the release entry and the consumer guide
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `.claude/CHANGELOG.md`, the "Release v0.16.0" entry: v0.16.0 ships ADR-0037 to ADR-0053 (#184
+  to #197), not to ADR-0051 (#196). #197 merged after the prep was written and before it merged,
+  so it was in the first v0.16.0 tag (3286270) but missing from the entry and the consumer guide.
+  That tag's release was cancelled before its build ran (nothing published) and deleted; v0.16.0
+  is cut again on the commit that carries this change.
+- `docs/src/guides/consume-a-bundle.md`, "Envelope bounds and API changes in v0.16.0":
+  `verify_audience_bundle` refuses unmodelled and `null` members (ADR-0053); `VerifyOptions::with_max_lifetime`
+  is new; `audience-vectors.json` gains five vectors, not two, and
+  `refused-key-exchange-hybrid-first-written` now expects `Malformed`.
+
+### Tests
+mediatore's `main` (7baf1eb), built with `sandboxpolicy-bundle` and `sandboxpolicy-types` patched
+to the tagged commit 3286270, passes its workspace tests (25 suites, 2477 passed, 0 failed).
+`make docs` (strict).
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [ ] Requires cluster rollout (CRDs, profiles or controller)
+- [ ] Config or examples change only
+- [x] Documentation only
+
 ## [2026-12-27 10:00] - Release v0.16.0
 
 **Author:** Erick Bourgeois
@@ -19,19 +45,22 @@ Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
   rules and the refused `insecure-skip-tls-verify` kubeconfig.
 
 ### Why
-A minor release: it ships ADR-0037 to ADR-0051 (#184 to #196). `BundleError` gains four variants
+A minor release: it ships ADR-0037 to ADR-0053 (#184 to #197). `BundleError` gains four variants
 (it is not `#[non_exhaustive]`) and `TrustedKeys::insert` refuses a small-order Ed25519 key; a
 `Read` grant with a non-read rule stops publishing (L044); the CRDs gain bounds that refuse objects
 the v0.15 CRDs accepted; the controller needs `read` on its transit keys; grants past their cap
 from creation, endpoints spelled another way and `LabOnly` policies under a ceiling without
-`profiles` stop publishing (ADR-0047 to ADR-0049). No signed byte changes:
+`profiles` stop publishing (ADR-0047 to ADR-0049); `verify_audience_bundle` refuses unmodelled
+and `null` members (ADR-0053, behaviour only). No signed byte changes:
 the content types gain schema bounds and constants only, and `SCHEMA` and the payload types are
 v0.15's. ADR-0036 is Proposed and has no code; it is not part of this release.
 
 mediatore: its `main` (7baf1eb), built with `sandboxpolicy-bundle` and `sandboxpolicy-types`
 patched to this tree, compiles and passes its workspace tests (25 suites, 2477 passed); it
 constructs `BundleError::WrongSubject` and matches the enum nowhere exhaustively, so it needs no
-code change to move its pin (#195 and #196 changed neither crate). No `Derived from` copy exists to check against RustSec (ADR-0035).
+code change to move its pin. #197 (ADR-0053) merged after this prep was written and changed the
+bundle crate; mediatore's `main` was built again against the tagged commit 3286270: 25 suites,
+2477 passed, 0 failed. No `Derived from` copy exists to check against RustSec (ADR-0035).
 
 VEX review (`.claude/rules/vex-review.md`, release prep; a stale statement now fails a release,
 ADR-0046): the base tag `gcr.io/distroless/cc-debian13:nonroot` still resolves to
