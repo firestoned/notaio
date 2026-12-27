@@ -54,7 +54,10 @@ the policy is refused if the grant widens its exposure past its ceiling. In that
 ceiling in the same pull request, with Security's approval.
 
 The approvers approve the pull request; their approvals are recorded in the grant, each with a
-reference to the reviewed change.
+reference to the reviewed change. The reference is an `https://` link to the pull request
+(`L048`); where the platform has named the review location, it must start with that prefix. notaio
+checks where the link points, not that the review approved the change: that is the policy
+repository's review and merge rules.
 
 ## 5. Watch it apply
 

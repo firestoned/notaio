@@ -517,6 +517,11 @@ pub fn environment_variables() -> Vec<(&'static str, String, &'static str)> {
             "The platform audience namespace (ADR-0020). Unset, SandboxAudience is not reconciled and policies are checked as before; set, audience bundles are published and every audience rule (L022 to L029, L037, L038, L039, the definition half of L014) applies. Must match the consumer's own setting. A value that is not a namespace name stops the controller.",
         ),
         (
+            cli::ENV_APPROVAL_REFERENCE_PREFIXES,
+            "unset".to_string(),
+            "Comma-separated prefixes every approval reference on a KnobGrant or ExposureCeiling must start with (ADR-0056, L048), for example the pull request path of the policy repository. Each is an `https://` link ending in `/`; a malformed one stops the controller. Unset, a reference is checked for its shape alone. `notaio lint --approval-reference-prefix` takes the same list.",
+        ),
+        (
             cli::ENV_BUNDLE_LIFETIME,
             cli::DEFAULT_BUNDLE_LIFETIME_SECONDS.to_string(),
             "How long a bundle is valid, in seconds, 300 to 86400 (anything else stops the controller). Bounds how long a policy that turns invalid stays honoured, and how long the signer may be down before bundles expire (ADR-0018).",

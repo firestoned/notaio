@@ -22,7 +22,7 @@ message is `passes every lint rule`. `notaio lint` reports the same warnings bef
 | `InvalidProfile` | The profile fails lint. | `kubectl describe sandboxprofile <name>`: its `Valid` condition has the findings. Fix the profile; every policy using it recovers. |
 | `InvalidPolicy` | The policy breaks a rule against its effective knobs. | The message lists each finding with its code and field. Run `notaio lint` on the file. |
 | `NoApprovedCeiling` | No ExposureCeiling with the policy's name and namespace. | Add one, approved by Security: [Approve an exposure ceiling](approve-a-ceiling.md). |
-| `CeilingNotApproved` | The ceiling has no `Security` approval, or its `sandbox.firestoned.io/ceiling-serial` is not a decimal integer from 1 up (`L045`). | Add the approval, with its reference; write the serial as a plain number in quotes. |
+| `CeilingNotApproved` | The ceiling has no `Security` approval with a reference (`L016`), an approval's reference is not an `https://` link to the review or is outside the allowed prefixes (`L048`), or its `sandbox.firestoned.io/ceiling-serial` is not a decimal integer from 1 up (`L045`). | Add the approval, with a link to the pull request as its reference; write the serial as a plain number in quotes. |
 | `CeilingSerialBelowRecorded` | The ceiling's serial is below the policy's `status.ceilingSerial`, or it has none once one was recorded: an older ceiling was applied. | Find out how: with signed delivery, whether the ceilings tag was moved to an older artifact. Restore the newest ceiling, or publish one with a serial at least as high. Never lower `status.ceilingSerial` to make it pass. |
 | `ExposureAboveCeiling` | The policy, grants included, reaches more than its ceiling, or runs on a profile the ceiling's `profiles` does not list (`L046`). | Compare `status.maxExposure` and `profileRef` with the ceiling; narrow the policy, or widen the ceiling with Security. A new grant or a profile change is a common cause. |
 | `NotCanonical` | The content has a number RFC 8785 cannot represent exactly. | Look for a value above 2^53 or a fraction; budgets are the usual place. |
@@ -40,7 +40,7 @@ kubectl -n <ns> describe knobgrant <name>     # the Applied condition has the fi
 
 `Rejected` lists the codes: `L011` (not exactly one step, or the knob is already relaxed), `L012`
 (expires too far out, counted from the grant's creation, so waiting does not fix it: shorten
-`expiresAt`, or create a new grant), `L013` (an approval missing), or `L003` (it would complete a toxic
+`expiresAt`, or create a new grant), `L013` (an approval missing), `L048` (an approval's reference is not a link to the review), or `L003` (it would complete a toxic
 combination). `Pending` usually means its `policyRef` names no policy in the namespace.
 
 ## Signing fails

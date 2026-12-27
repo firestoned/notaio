@@ -47,6 +47,10 @@ to the pull request:
       reference: https://github.com/<org>/<policy-repo>/pull/<n>
 ```
 
+The reference is required and must be an `https://` link to the review, with a lowercase host,
+a path and no `%` escape (`L016`, `L048`). Free text such as `approved` is refused. Where the
+platform has set allowed prefixes, the link must start with one of them.
+
 A ceiling wider than the exposure is allowed, but it pre-approves future widening without
 another review. Prefer an exact one.
 

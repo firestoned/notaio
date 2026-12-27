@@ -664,7 +664,11 @@ spec:
                     change (a pull request URL, for example), because policy changes only arrive through review.
                   properties:
                     reference:
-                      description: "Where the approval was given: a link to the reviewed change."
+                      description: |-
+                        Where the approval was given: an `https://` link to the reviewed change, with a lowercase
+                        host, a path and no `%` escape, under the operator's allowed prefixes when set (lint L048).
+                        notaio checks where it points, not that the review approved it: the approval is the
+                        author's record.
                       type: string
                     role:
                       description: Approver roles named in the knob register.
@@ -825,7 +829,11 @@ spec:
                     change (a pull request URL, for example), because policy changes only arrive through review.
                   properties:
                     reference:
-                      description: "Where the approval was given: a link to the reviewed change."
+                      description: |-
+                        Where the approval was given: an `https://` link to the reviewed change, with a lowercase
+                        host, a path and no `%` escape, under the operator's allowed prefixes when set (lint L048).
+                        notaio checks where it points, not that the review approved it: the approval is the
+                        author's record.
                       type: string
                     role:
                       description: Approver roles named in the knob register.

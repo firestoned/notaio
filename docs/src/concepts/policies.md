@@ -67,7 +67,7 @@ rules each, and 64 tools. An included policy is held to the same bounds on its o
 | `ProfileNotFound`, `InvalidProfile` | The profile is missing or fails lint. |
 | `InvalidPolicy` | The policy fails a lint rule against its effective knobs. |
 | `NoApprovedCeiling` | No [ExposureCeiling](ceilings.md) of the same name exists. |
-| `CeilingNotApproved` | The ceiling lacks a `Security` approval. |
+| `CeilingNotApproved` | The ceiling lacks a `Security` approval with a reference, an approval's reference is not a link to the review (`L048`), or its serial is malformed (`L045`). |
 | `ExposureAboveCeiling` | The exposure, grants included, is wider than the ceiling. |
 | `CeilingSerialBelowRecorded` | The ceiling's serial is below the one recorded in `ceilingSerial`, or it has none once one was recorded: an older ceiling was applied. |
 | `NotCanonical` | The content has no exact canonical form, so it cannot be digested. |

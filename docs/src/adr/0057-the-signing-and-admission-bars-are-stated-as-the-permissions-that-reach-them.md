@@ -1,0 +1,1 @@
+--8<-- "adr/0057-the-signing-and-admission-bars-are-stated-as-the-permissions-that-reach-them.md"

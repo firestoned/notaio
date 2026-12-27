@@ -187,6 +187,60 @@ for and logged nowhere you kept: investigate it as a use of the signing key outs
 request that failed is in the audit log with an error response and has no record line; filter the
 audit log on responses without an error to leave those out.
 
+### Who wrote a policy object, and who reached notaio's identity
+
+GitOps-only admission admits a change by the username that makes it. It cannot tell your GitOps
+reconciler from someone acting as it: through impersonation, a token minted for its
+ServiceAccount, or root on its node. The API server's audit log can, because it records the
+authenticated user of every request and, under impersonation, the identity impersonated. notaio
+does not read it; record it yourself. A rule set for the kube-apiserver's audit policy:
+
+```yaml
+apiVersion: audit.k8s.io/v1
+kind: Policy
+omitStages: ["RequestReceived"]
+rules:
+  # Every write to the six policy kinds.
+  - level: Metadata
+    verbs: ["create", "update", "patch", "delete", "deletecollection"]
+    resources:
+      - group: sandbox.firestoned.io
+  # Every way to act as notaio's ServiceAccount or as an applier: a minted token, a changed
+  # Deployment, an exec into a running Pod.
+  - level: Metadata
+    namespaces: ["notaio-system", "flux-system"]
+    verbs: ["create", "update", "patch"]
+    resources:
+      - group: ""
+        resources: ["serviceaccounts/token", "pods/exec", "pods/ephemeralcontainers"]
+      - group: apps
+        resources: ["deployments"]
+  # A change to an admission policy or its binding.
+  - level: Metadata
+    verbs: ["create", "update", "patch", "delete"]
+    resources:
+      - group: admissionregistration.k8s.io
+        resources: ["validatingadmissionpolicies", "validatingadmissionpolicybindings"]
+```
+
+Writes to the policy kinds that did not come from Flux's kustomize-controller, acting as itself or
+impersonating a Kustomization's ServiceAccount, are the ones to investigate:
+
+```sh
+jq -c 'select(.stage == "ResponseComplete" and .objectRef.apiGroup == "sandbox.firestoned.io"
+              and (.objectRef.subresource // "") == ""
+              and (.verb | test("create|update|patch|delete"))
+              and .user.username != "system:serviceaccount:flux-system:kustomize-controller")
+       | {verb, user: .user.username, as: .impersonatedUser.username,
+          resource: .objectRef.resource, namespace: .objectRef.namespace, name: .objectRef.name,
+          code: .responseStatus.code}' kube-apiserver-audit.log
+```
+
+The filter leaves out the `status` subresource, which notaio writes under its own ServiceAccount.
+A token request for an applier's or notaio's ServiceAccount from anyone but a kubelet
+(`system:node:*`) is a credential minted outside its Pod. To tie a write to what notaio then
+signed, join on namespace and name with the signing record above.
+
 ## Events
 
 ```sh
