@@ -8,7 +8,9 @@
 #     PostgreSQL
 #   - transit key notaio is ed25519 and not exportable; notaio-mldsa is mldsa-65 and not
 #     exportable (ADR-0030)
-#   - notaio-system/notaio logs in (projected token, audience openbao) and can sign
+#   - notaio-system/notaio logs in (a token of audience openbao) and can sign. The token comes
+#     from the TokenRequest API and the probe pod runs as another ServiceAccount: the admission
+#     policies refuse any Pod as notaio outside its Deployment (ADR-0041)
 #   - ...and cannot export or rotate the key, read its config, use another key, encrypt, or
 #     list policies
 #   - another ServiceAccount cannot log in as role notaio
@@ -34,6 +36,7 @@ WORK=$(mktemp -d)
 cleanup() {
   kubectl -n notaio-system delete pod openbao-check-notaio openbao-check-wrong-sa --ignore-not-found --wait=false >/dev/null 2>&1 || true
   kubectl -n notaio-system delete configmap openbao-check --ignore-not-found >/dev/null 2>&1 || true
+  kubectl -n notaio-system delete secret openbao-check-token --ignore-not-found >/dev/null 2>&1 || true
   [ -n "$CREATED_SA" ] && kubectl -n notaio-system delete serviceaccount notaio --ignore-not-found >/dev/null 2>&1 || true
   [ -n "$CREATED_NS" ] && kubectl delete namespace notaio-system --ignore-not-found --wait=false >/dev/null 2>&1 || true
   kubectl delete namespace "$OTHER_NS" --ignore-not-found --wait=false >/dev/null 2>&1 || true
@@ -134,7 +137,14 @@ for ns in notaio-system "$OTHER_NS"; do
   kubectl -n "$ns" create configmap openbao-check --from-file="$WORK" --from-literal=ca.crt="$CA" >/dev/null
 done
 
-probe() { # name namespace serviceaccount script
+# notaio's token, of audience openbao, as the projected volume of its Deployment would hold it.
+# Short-lived, and deleted with the rest.
+kubectl -n notaio-system create secret generic openbao-check-token \
+  --from-literal=token="$(kubectl -n notaio-system create token notaio --audience openbao --duration 10m)" >/dev/null
+
+probe() { # name namespace serviceaccount script [secret holding the token]
+  local token="projected: { sources: [ { serviceAccountToken: { audience: openbao, expirationSeconds: 600, path: token } } ] }"
+  [ -n "${5:-}" ] && token="secret: { secretName: $5 }"
   kubectl apply -f - >/dev/null <<YAML
 apiVersion: v1
 kind: Pod
@@ -158,7 +168,7 @@ spec:
         - { name: tmp, mountPath: /tmp }
   volumes:
     - name: token
-      projected: { sources: [ { serviceAccountToken: { audience: openbao, expirationSeconds: 600, path: token } } ] }
+      $token
     - name: probe
       configMap: { name: openbao-check }
     - name: tmp
@@ -176,7 +186,7 @@ result() { # name namespace
 }
 field() { sed -n "s/^$1=//p" <<<"$2"; }
 
-probe openbao-check-notaio notaio-system notaio as-notaio.sh
+probe openbao-check-notaio notaio-system default as-notaio.sh openbao-check-token
 probe openbao-check-wrong-sa notaio-system default wrong-sa.sh
 probe openbao-check-other "$OTHER_NS" default other-ns.sh
 

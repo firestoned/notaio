@@ -2,6 +2,128 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-26 18:00] - Each delivery identity admitted for its own kinds; notaio's ServiceAccount runs only from its Deployment (ADR-0041)
+
+**Author:** Erick Bourgeois
+
+### Added
+- `docs/adr/0041-each-delivery-identity-admitted-for-its-own-kinds-and-notaios-identity-only-from-its-deployment.md`,
+  with its site stub, index row and nav entry. Amends ADR-0015 (decisions 3 and 6, Consequences:
+  the guarantee for ceilings stated with four preconditions) and ADR-0040 (decision 1: the asset
+  holds two files and three parameters). CALM step deferred; `docs/architecture.md` records it.
+- `deploy/admission/notaio-service-account.yaml`: `notaio-pods-only-from-its-deployment` admits a
+  Pod as ServiceAccount `notaio` in notaio's namespace only from the ReplicaSet controller with a
+  controller ownerReference to a ReplicaSet `notaio-*`, and refuses any change to such a Pod's spec
+  (image, ephemeral containers); `notaio-replicasets-only-from-its-deployment` admits a ReplicaSet
+  as `notaio` only from the Deployment controller, owned by Deployment `notaio`. Both bound `Deny`.
+- `ADMISSION_CEILINGS_USERS` and `ADMISSION_NOTAIO_NAMESPACE` for `make admission-manifest`; the
+  former defaults to `ADMISSION_GITOPS_USERS`, the latter to `notaio-system`, checked as a DNS label.
+- `e2e_admission`: `an_exposure_ceiling_from_the_policies_identity_is_denied`,
+  `an_exposure_ceiling_from_the_ceilings_identity_is_admitted`,
+  `a_pod_as_notaio_outside_its_deployment_is_denied` (bare Pod, forged ReplicaSet owner, forged
+  ReplicaSet), `a_running_notaio_pod_keeps_its_spec_and_is_replaced_by_its_deployment`.
+
+### Changed
+- `deploy/admission/gitops-only.yaml`: `sandbox-policy-gitops-only` holds two rules, ExposureCeiling
+  from the ceilings' identities and the other five kinds from the policies' identities. Both still
+  default to `kustomize-controller`, so an installation with one GitOps identity behaves as before.
+  The ceilings' denial message still contains "may only be changed by the GitOps reconciler".
+- `make release-manifest`: `notaio-<version>-admission.yaml` is both files, with a header naming the
+  identities and the namespace. `scripts/check_release_manifest.py` requires four policies and four
+  bindings, the ceilings rule before the policies rule, and the service account policies' match;
+  `make release-manifest-test` refuses an asset without them or with one rule for every kind.
+- `make kind-deploy` renders the policies with a policies-only and a ceilings-only test identity
+  and notaio's namespace, before the Deployment, so every suite starts from an admitted rollout.
+  `cluster-undeploy` deletes everything in `deploy/admission/`.
+- `dev/openbao/check.sh` probes notaio's OpenBao role with a token from the TokenRequest API in a
+  Pod running as another ServiceAccount, since a Pod as `notaio` outside its Deployment is refused.
+- Docs: `docs/src/guides/install.md` (step 5, two identities and the service account policies),
+  `docs/src/guides/deliver-signed-policies.md` (the four preconditions, a CI check of the rendered
+  artifact's kinds, per-artifact ServiceAccounts and RBAC, an admission policy for the ceilings
+  source), `docs/src/security/index.md`, `docs/src/concepts/life-of-a-change.md`,
+  `docs/architecture.md`.
+- Threat model pass: stamp bumped to ADR-0041; the T8.2 silent edit and signing key rows and the
+  "installed but admits more" row changed; one "Supported, enforced elsewhere" row added for the
+  delivery's preconditions; every other row walked, unchanged; no AIR control moved.
+
+### Why
+A ceiling signed by Security bounds what notaio signs only if nothing but the ceilings' applier can
+write an ExposureCeiling, and notaio's ServiceAccount is a credential that can request any
+signature. Admission now names the two appliers separately and keeps that ServiceAccount inside
+notaio's Deployment; the delivery's own part is stated as preconditions.
+
+### Impact
+- [ ] Breaking change: no. Installations that apply the release asset unchanged keep one identity.
+  An installation that runs a Pod as `notaio` outside Deployment `notaio` (a debug Pod, a custom
+  workload) is refused once the new asset is applied.
+- [x] Requires cluster rollout: apply the new admission asset, rendered with both identities where
+  the ceilings have their own applier.
+- [ ] Config change only
+- [x] Documentation only: in part.
+
+## [2026-12-26 12:00] - The verifier bounds an envelope before decoding it; a signed envelope is verified before it is published (ADR-0044, ADR-0045)
+
+**Author:** Erick Bourgeois
+
+### BREAKING
+- `sandboxpolicy_bundle::BundleError` gains `TooManySignatures { count, max }` and
+  `EnvelopeTooLarge { bytes, max }`. The enum is not `#[non_exhaustive]`: a consumer that matches
+  on it exhaustively must add the two arms. `conformance::error_name` names both.
+- `TrustedKeys::insert` (and `insert_key` for Ed25519) refuses a small-order key with `Key`: a
+  consumer configured with one fails at startup.
+- The controller requires `read` on `transit/keys/<key>` for both OpenBao keys. A deployment whose
+  OpenBao policy lacks it no longer publishes (`SigningFailed`); before upgrading, add the two
+  `read` paths (`docs/src/guides/openbao-signer.md`, `dev/openbao/setup.sh` already has them).
+
+### Added
+- `docs/adr/0044-the-verifier-bounds-an-envelope-before-it-decodes-it.md` and
+  `docs/adr/0045-a-signed-envelope-is-verified-before-it-is-published.md`, with site stubs, index
+  rows and nav entries. ADR-0044 amends ADR-0002 decision 5; ADR-0045 amends ADR-0038 decision 5 and
+  ADR-0004 decision 2. No `SCHEMA` change. CALM step deferred; `docs/architecture.md` records both.
+- `sandboxpolicy-bundle`: `MAX_SIGNATURES` (4) and `MAX_ENVELOPE_BYTES` (1 MiB), checked first by
+  `verify_bundle`, `verify_audience_bundle` and `verify_trap_catalogue_bundle`, before the payload
+  type and before anything is base64-decoded. `Envelope::from_json` refuses JSON over the size bound
+  before parsing it, then applies the count bound. No new dependency (`make bundle-deps-check`).
+- Conformance kit: seven vectors in `hybrid-vectors.json` (`accepted-four-signatures`,
+  `refused-five-signatures`, `refused-oversized-envelope`, and the audience and trap catalogue
+  four- and five-signature pairs), regenerated by `make conformance`. The file grows past 1 MiB for
+  the oversized vector.
+- Tests: `tests/bundle.rs` (`an_envelope_with_too_many_signatures_is_refused`,
+  `an_oversized_envelope_is_refused_before_parsing`, `a_valid_hybrid_envelope_at_the_limit_still_verifies`,
+  `at_the_limit_either_half_dropped_or_forged_is_still_refused`,
+  `from_json_reads_a_published_envelope_and_applies_the_count_bound`), `tests/hybrid.rs`
+  (`a_small_order_ed25519_key_is_refused`, the audience bound), `tests/traps.rs` (the catalogue
+  bounds), `tests/conformance.rs` (`the_bound_vectors_sit_on_the_bounds`); `signer_tests`
+  (`a_signature_from_another_key_is_never_published`, one per half: classical from another key,
+  ML-DSA-65 from another key, ML-DSA-65 over a prehash, a key id the signer does not hold, and the
+  development signer's check).
+- `TransitSigner::fresh_trusted_keys`: re-reads the public keys whatever the cache holds.
+
+### Changed
+- `check_signature` checks at most one valid signature per algorithm and stops once the
+  requirement is met; Ed25519 signatures are checked with `verify_strict`.
+- `BundleSigner::sign`, `sign_audience` and `sign_trap_catalogue` verify the assembled envelope
+  with its kind's verifier, both halves required, under the signer's own public keys, as of its
+  `issuedAt`, for OpenBao and the development signer alike. A refusal is `Error::Unverified`,
+  handled as every signing failure: nothing published, `Ready=False, SigningFailed`, the Event and
+  `notaio_signing_failures_total`. The OpenBao signer re-reads its keys once before refusing, so a
+  key rotated within the five-minute cache is not refused.
+- `examples/verify_and_record.rs` reads at most `MAX_ENVELOPE_BYTES + 1` bytes and goes through
+  `Envelope::from_json`.
+- `docs/architecture.md`, `docs/src/guides/openbao-signer.md` (the `read` is required),
+  ADR-0002, ADR-0004, ADR-0038.
+
+### Threat model pass
+- Full pass over `docs/threat-model-mapping.md`, stamp bumped to ADR-0044 and ADR-0045. Rows
+  changed: T5.4, T8.2 signing key, "notaio's own record" (the `read` no longer optional), and "A
+  bundle a quantum attacker cannot forge". No other row changed; no AIR control moved.
+
+### Impact
+- mediatore consumes `sandboxpolicy-bundle`: on its next tag bump it needs no code change for
+  `error_name`; its broker's own `TooManySignatures` matches the new vectors, and the oversized
+  vector reaches the verifier past its payload bound. Its hybrid-suite count assertion still holds.
+
+
 ## [2026-12-26 12:00] - A ceiling carries a serial, and notaio never lets it go backwards (ADR-0043)
 
 **Author:** Erick Bourgeois

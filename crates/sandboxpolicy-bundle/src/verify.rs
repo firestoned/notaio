@@ -18,6 +18,17 @@ pub const ML_DSA_65_PUBLIC_KEY_LEN: usize = 1952;
 /// Length of an encoded ML-DSA-65 signature (FIPS 204, table 2).
 pub const ML_DSA_65_SIGNATURE_LEN: usize = 3309;
 
+/// The most signature entries an envelope may carry (ADR-0044). notaio's hybrid is two; a key
+/// rotation that signs under the old and the new pair at once is four. mediatore's broker holds
+/// the same number. An envelope with more is refused before any signature is decoded or checked.
+pub const MAX_SIGNATURES: usize = 4;
+
+/// The largest envelope a verifier reads, in bytes (ADR-0044): 1 MiB, the most a Kubernetes
+/// ConfigMap or Secret holds, so no envelope notaio publishes comes near it. Checked on the raw
+/// JSON before it is parsed ([`crate::Envelope::from_json`]), and on a parsed envelope before any
+/// of it is decoded.
+pub const MAX_ENVELOPE_BYTES: usize = 1024 * 1024;
+
 /// A signature algorithm a trusted key is for (ADR-0030, decision 4). The algorithm belongs to the
 /// key a consumer configures, never to a signature: a signature is checked only with its key's
 /// algorithm, and its length decides nothing.
@@ -74,6 +85,16 @@ impl SignatureRequirement {
     pub fn is_any(&self) -> bool {
         *self == SignatureRequirement::Any
     }
+
+    /// Do signatures of the algorithms in `verified` meet this requirement?
+    fn is_met_by(&self, verified: &BTreeSet<SignatureAlgorithm>) -> bool {
+        match self {
+            SignatureRequirement::Any => !verified.is_empty(),
+            SignatureRequirement::Hybrid => SignatureAlgorithm::HYBRID
+                .iter()
+                .all(|a| verified.contains(a)),
+        }
+    }
 }
 
 enum TrustedKey {
@@ -92,8 +113,10 @@ impl TrustedKey {
     /// Does `sig` verify `message` under this key, with this key's algorithm?
     fn verifies(&self, message: &[u8], sig: &[u8]) -> bool {
         match self {
+            // Strict: a signature whose `R` is of small order, or that only verifies under the
+            // cofactored equation, is refused; an honest RFC 8032 signer never makes one.
             TrustedKey::Ed25519(key) => ed25519_dalek::Signature::from_slice(sig)
-                .is_ok_and(|s| ed25519_dalek::Verifier::verify(key, message, &s).is_ok()),
+                .is_ok_and(|s| key.verify_strict(message, &s).is_ok()),
             TrustedKey::MlDsa65(key) => ml_dsa::Signature::<ml_dsa::MlDsa65>::try_from(sig)
                 .is_ok_and(|s| key.verify(message, &s).is_ok()),
         }
@@ -112,13 +135,19 @@ impl TrustedKeys {
     /// Trust the Ed25519 key `public` under `key_id`.
     ///
     /// # Errors
-    /// `BundleError::Key` when `public` is not an Ed25519 public key, or when `key_id` is already
-    /// trusted, under any algorithm: a second key under the same id would silently replace the
-    /// first, and which one a consumer trusts would depend on the order its configuration lists
-    /// them.
+    /// `BundleError::Key` when `public` is not an Ed25519 public key, when it is a point of small
+    /// order (no private key stands behind one, and signatures under it can be made without
+    /// one), or when `key_id` is already trusted, under any algorithm: a second key under the same
+    /// id would silently replace the first, and which one a consumer trusts would depend on the
+    /// order its configuration lists them.
     pub fn insert(&mut self, key_id: &str, public: [u8; 32]) -> Result<(), BundleError> {
         let key = ed25519_dalek::VerifyingKey::from_bytes(&public)
             .map_err(|e| BundleError::Key(e.to_string()))?;
+        if key.is_weak() {
+            return Err(BundleError::Key(format!(
+                "the Ed25519 key for {key_id} is a point of small order"
+            )));
+        }
         self.add(key_id, TrustedKey::Ed25519(key))
     }
 
@@ -245,7 +274,9 @@ impl VerifyOptions {
 /// v3 one included, is `PayloadType`, before the signature is checked.
 ///
 /// # Errors
-/// `BundleError` for a wrong payload type, no signature from a trusted key, a wrong schema, a
+/// `TooManySignatures` or `EnvelopeTooLarge` for an envelope over [`MAX_SIGNATURES`] or
+/// [`MAX_ENVELOPE_BYTES`], before anything else is read (ADR-0044). `BundleError` for a wrong
+/// payload type, no signature from a trusted key, a wrong schema, a
 /// digest that does not match the content, a lifetime over `opts.max_lifetime`, a bundle not yet
 /// valid or expired, or a version below `opts.min_version` (ADR-0002, decision 5; T5.4).
 /// `Schema` for a payload whose schema is not the one its payload type pairs with (ADR-0026
@@ -257,6 +288,7 @@ pub fn verify_bundle(
     keys: &TrustedKeys,
     opts: &VerifyOptions,
 ) -> Result<BundlePayload, BundleError> {
+    check_bounds(env)?;
     let Some(by_type) = SchemaVersion::from_payload_type(&env.payload_type) else {
         return Err(BundleError::PayloadType(env.payload_type.clone()));
     };
@@ -323,8 +355,35 @@ fn check_schema(raw: &serde_json::Value, by_type: SchemaVersion) -> Result<(), B
     Ok(())
 }
 
-/// At least one signature over the DSSE encoding of `bytes`, under the envelope's payload type,
-/// from a trusted key.
+/// The bounds every verifier checks first, for every bundle kind (ADR-0044): at most
+/// [`MAX_SIGNATURES`] signature entries, and at most [`MAX_ENVELOPE_BYTES`] of payload type,
+/// payload, key ids and signatures together. Nothing is decoded before they hold. The sum is
+/// below the envelope's JSON length, so an envelope [`crate::Envelope::from_json`] accepted is
+/// never refused here for its size.
+pub(crate) fn check_bounds(env: &Envelope) -> Result<(), BundleError> {
+    let count = env.signatures.len();
+    if count > MAX_SIGNATURES {
+        return Err(BundleError::TooManySignatures {
+            count,
+            max: MAX_SIGNATURES,
+        });
+    }
+    let bytes = env.signatures.iter().fold(
+        env.payload_type.len().saturating_add(env.payload.len()),
+        |n, s| n.saturating_add(s.keyid.len()).saturating_add(s.sig.len()),
+    );
+    if bytes > MAX_ENVELOPE_BYTES {
+        return Err(BundleError::EnvelopeTooLarge {
+            bytes,
+            max: MAX_ENVELOPE_BYTES,
+        });
+    }
+    Ok(())
+}
+
+/// The signatures over the DSSE encoding of `bytes`, under the envelope's payload type, from
+/// trusted keys, that `required` asks for. Stops as soon as the requirement is met, and checks at
+/// most one valid signature per algorithm (ADR-0044).
 pub(crate) fn check_signature(
     env: &Envelope,
     bytes: &[u8],
@@ -332,17 +391,28 @@ pub(crate) fn check_signature(
     required: SignatureRequirement,
 ) -> Result<(), BundleError> {
     let message = pae(&env.payload_type, bytes);
-    // The algorithms with at least one valid signature from a trusted key. A signature under an
-    // unknown key id, or one that does not decode, counts for nothing.
-    let verified: BTreeSet<SignatureAlgorithm> = env
-        .signatures
-        .iter()
-        .filter_map(|s| {
-            let key = keys.0.get(&s.keyid)?;
-            let raw = STANDARD.decode(&s.sig).ok()?;
-            key.verifies(&message, &raw).then(|| key.algorithm())
-        })
-        .collect();
+    // The algorithms with a valid signature from a trusted key. A signature under an unknown key
+    // id, or one that does not decode, counts for nothing; one of an algorithm already verified
+    // adds nothing, so it is not checked.
+    let mut verified = BTreeSet::new();
+    for s in &env.signatures {
+        if required.is_met_by(&verified) {
+            break;
+        }
+        let Some(key) = keys.0.get(&s.keyid) else {
+            continue;
+        };
+        let algorithm = key.algorithm();
+        if verified.contains(&algorithm) {
+            continue;
+        }
+        let Ok(raw) = STANDARD.decode(&s.sig) else {
+            continue;
+        };
+        if key.verifies(&message, &raw) {
+            verified.insert(algorithm);
+        }
+    }
     if verified.is_empty() {
         return Err(BundleError::NoValidSignature);
     }

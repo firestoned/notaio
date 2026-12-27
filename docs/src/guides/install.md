@@ -59,7 +59,7 @@ gh attestation verify "oci://$IMAGE" --repo firestoned/notaio
 
 The manifests hold `deploy/crds/`, then `deploy/controller/` and `deploy/profiles/`, then
 `deploy/admission/`, from the tagged commit. The admission manifest admits Flux's
-`kustomize-controller`; step 5 says how to name another GitOps identity. One thing is not in them,
+`kustomize-controller`; step 5 says how to name other GitOps identities. One thing is not in them,
 because you adapt it per namespace: the bundle Role for each of your policy namespaces, taken from
 the same tag in step 5.
 
@@ -133,23 +133,38 @@ kubectl -n sandboxes apply -f notaio-bundles.yaml
 
 With GitOps, put it in each policy namespace's kustomization instead.
 
-**Direct edits are refused.** Apply the release's admission manifest, verified in step 1. It
-admits `system:serviceaccount:flux-system:kustomize-controller`; if your GitOps reconciler runs as
-another identity, replace that username in your copy first (or, from a checkout of the tag,
-render it with `make admission-manifest ADMISSION_GITOPS_USERS="<username> ..."`):
+**Direct edits are refused.** Apply the release's admission manifest, verified in step 1. Its
+first policy has two rules: one names who may change ExposureCeilings, the other who may change
+the other five kinds. Both admit `system:serviceaccount:flux-system:kustomize-controller`. If your
+GitOps reconciler runs as another identity, or your ceilings are applied by an identity of their
+own (as in [Deliver policies as signed OCI artifacts](deliver-signed-policies.md)), replace the
+usernames in your copy first, or, from a checkout of the tag, render it:
 
 ```sh
-# with another GitOps identity, edit the allowed username first, then:
+make admission-manifest \
+  ADMISSION_GITOPS_USERS="<policies username> ..." \
+  ADMISSION_CEILINGS_USERS="<ceilings username> ..." > "notaio-$V-admission.yaml"
+# ADMISSION_CEILINGS_USERS left out: the same identities as ADMISSION_GITOPS_USERS
 kubectl apply -f "notaio-$V-admission.yaml"
 ```
 
-From then on only that identity can create, change or delete the six kinds, cluster-admin
-included. The same file holds a second policy, `sandbox-status-notaio-only`: the status of those
-kinds is notaio's own record, which it reads back to number the next bundle, so only notaio's
-ServiceAccount may write it. If you installed notaio in a namespace other than
-`notaio-system`, change that username too.
+From then on only those identities can create, change or delete the six kinds, cluster-admin
+included. One identity for both rules is the simple shape; it does not keep whoever can deliver a
+policy from delivering a ceiling. The same file holds a second policy, `sandbox-status-notaio-only`:
+the status of those kinds is notaio's own record, which it reads back to number the next bundle, so
+only notaio's ServiceAccount may write it.
 
-notaio checks that both policies are installed and enforcing, at startup and every five minutes,
+It also holds two policies for notaio's own identity. notaio's ServiceAccount is what logs in to
+OpenBao, so any Pod running as it could have a bundle signed: `notaio-pods-only-from-its-deployment`
+and `notaio-replicasets-only-from-its-deployment` admit a Pod or ReplicaSet as `notaio` only when
+Deployment `notaio` created it through the cluster's Deployment and ReplicaSet controllers, and
+refuse changing a running notaio Pod's image or adding a debug container to it. Rollouts and
+restarts are unaffected; Pods already running when you apply it keep running.
+
+If you installed notaio in a namespace other than `notaio-system`, render the file with
+`ADMISSION_NOTAIO_NAMESPACE=<namespace>`, which changes the status rule and both of these.
+
+notaio checks that the first two policies are installed and enforcing, at startup and every five minutes,
 and reports it as `notaio_admission_installed{policy}` (1 when installed) with a warning in its log
 when one is not. It keeps signing either way. Keep the shipped policy and binding names, or the
 check reports them missing.

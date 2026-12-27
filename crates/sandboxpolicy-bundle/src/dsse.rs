@@ -33,6 +33,27 @@ pub struct Signature {
 }
 
 impl Envelope {
+    /// The envelope in `json`, read the way a consumer should read one: refused unparsed when it
+    /// is over [`crate::MAX_ENVELOPE_BYTES`], and refused when it carries more than
+    /// [`crate::MAX_SIGNATURES`] signature entries (ADR-0044). The verifiers check the same bounds
+    /// on an envelope parsed any other way.
+    ///
+    /// # Errors
+    /// `BundleError::EnvelopeTooLarge` before any parsing, `BundleError::Malformed` for JSON that
+    /// is not an envelope, `BundleError::TooManySignatures`.
+    pub fn from_json(json: &[u8]) -> Result<Self, BundleError> {
+        if json.len() > crate::MAX_ENVELOPE_BYTES {
+            return Err(BundleError::EnvelopeTooLarge {
+                bytes: json.len(),
+                max: crate::MAX_ENVELOPE_BYTES,
+            });
+        }
+        let env: Envelope =
+            serde_json::from_slice(json).map_err(|e| BundleError::Malformed(e.to_string()))?;
+        crate::verify::check_bounds(&env)?;
+        Ok(env)
+    }
+
     /// The same envelope with one more signature over the same payload: the second half of a
     /// hybrid (ADR-0030, decision 1), for a signer that signs out of band.
     #[must_use]

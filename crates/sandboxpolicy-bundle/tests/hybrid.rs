@@ -423,3 +423,38 @@ fn hybrid_refuses_an_ed25519_only_audience_envelope() {
         .unwrap_err();
     assert_eq!(err, incomplete(SignatureAlgorithm::MlDsa65));
 }
+
+/// A small-order point is a valid encoding but no key: signatures under it can be made without a
+/// private key, so it is never trusted, under either way of inserting it.
+#[test]
+fn a_small_order_ed25519_key_is_refused() {
+    // The identity point: order one.
+    let mut identity = [0u8; ED25519_PUBLIC_KEY_LEN];
+    identity[0] = 1;
+    let mut k = TrustedKeys::new();
+    assert!(matches!(
+        k.insert("weak", identity),
+        Err(BundleError::Key(_))
+    ));
+    assert!(matches!(
+        k.insert_key("weak", SignatureAlgorithm::Ed25519, &identity),
+        Err(BundleError::Key(_))
+    ));
+    assert_eq!(k.ids().count(), 0);
+    // A real key is still accepted.
+    k.insert(ED_ID, ed().verifying_key_bytes()).unwrap();
+}
+
+#[test]
+fn an_audience_envelope_with_too_many_signatures_is_refused() {
+    let mut env = sign_audience_bundle_with(&audience_payload(), &[&ed(), &ml()]).unwrap();
+    let extra = env.signatures[0].clone();
+    env.signatures
+        .extend(std::iter::repeat_n(extra, MAX_SIGNATURES - 1));
+    assert!(matches!(
+        verify_audience_bundle(&env, &keys(true, true), &opts(SignatureRequirement::Hybrid)),
+        Err(BundleError::TooManySignatures { .. })
+    ));
+    env.signatures.truncate(MAX_SIGNATURES);
+    verify_audience_bundle(&env, &keys(true, true), &opts(SignatureRequirement::Hybrid)).unwrap();
+}

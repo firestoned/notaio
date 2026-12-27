@@ -1,0 +1,1 @@
+--8<-- "adr/0044-the-verifier-bounds-an-envelope-before-it-decodes-it.md"

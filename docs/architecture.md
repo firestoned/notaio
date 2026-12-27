@@ -65,7 +65,7 @@ Sandboxes take no inbound connections and have no route to any Kubernetes API se
 | --- | --- | --- | --- |
 | **notaio** | management cluster; policy repository CI | The only producer of bundles. `notaio controller` watches the policy kinds, writes their status and the bundle, and nothing else. `notaio lint` runs the same checks on the policy repository's files in every pull request ([ADR-0006](adr/0006-notaio-lint-cli.md)). | implemented; e2e on kind and k0s |
 | Policy repository | Git | Where the six kinds are authored and reviewed; ceilings sit under a path its CODEOWNERS gives to the security approvers. A `KnobGrant`'s approvals reference the reviewed change. | by convention |
-| GitOps reconciler | management cluster | The only identity allowed to create, change or delete the six kinds (`deploy/admission/gitops-only.yaml`). notaio itself cannot (`deploy/controller/10-rbac.yaml`). | implemented; `e2e_admission`, `e2e_rbac` |
+| GitOps reconciler | management cluster | The only identity allowed to create, change or delete the six kinds (`deploy/admission/gitops-only.yaml`), with ExposureCeiling admitted from the ceilings' applier and the other kinds from the policies' applier, two identities where ceilings are signed separately ([ADR-0041](adr/0041-each-delivery-identity-admitted-for-its-own-kinds-and-notaios-identity-only-from-its-deployment.md)). notaio itself cannot (`deploy/controller/10-rbac.yaml`). | implemented; `e2e_admission`, `e2e_rbac` |
 | [banlieue](https://github.com/firestoned/banlieue) | management cluster | Creates one VM per identity, outside any cluster, and hands it out through a claim. Consumes the CRD types (`sandboxpolicy-api`): its admission checks claim eligibility with these objects as parameters, and the claim records the policy version. No policy logic lives in banlieue. | M3 |
 | [mediatore](https://github.com/firestoned/mediatore) | management cluster | Binds a person's login to an attested VM and mints short-lived, one-audience tokens. Verifies the bundle, evaluates it at every mint, stamps the bundle version into the token and refuses a stale one. Never watches policy objects. | M3 |
 | [mediatore-guest](https://github.com/firestoned/mediatore/tree/main/crates/mediatore-guest) | root, inside every sandbox VM | Renders the jail, the nftables ruleset and the agent's settings from the verified bundle. Depends on `sandboxpolicy-bundle` only, which has no Kubernetes dependency, so a root process in a hostile VM inherits no cluster client. Never evaluates policy for itself. | M3 |
@@ -181,6 +181,10 @@ sequenceDiagram
   notaio logs one record per signature, with the SHA-256 of the bytes it sent, so the audit log
   can be matched against what notaio meant to sign
   ([ADR-0040](adr/0040-admission-policies-ship-with-every-release-and-every-publish-is-logged.md)).
+  Because notaio's ServiceAccount is its OpenBao credential, two shipped admission policies admit a
+  Pod or ReplicaSet as that ServiceAccount in notaio's namespace only from Deployment `notaio`
+  through the ReplicaSet and Deployment controllers, and refuse a change to a running notaio Pod's
+  spec ([ADR-0041](adr/0041-each-delivery-identity-admitted-for-its-own-kinds-and-notaios-identity-only-from-its-deployment.md)).
 - **What notaio sends is post-quantum.** Every TLS connection the controller opens, to OpenBao
   and to the API server, offers only post-quantum key exchange groups, `X25519MLKEM768` first,
   from one `aws-lc-rs` provider, and a server that offers none is refused; the group each server
@@ -396,6 +400,15 @@ API to resolve includes and to write `status.includedBy`.
   otherwise. A report, never a gate: signing goes on without them. The policies ship with every
   release as a signed asset, and every kind e2e suite runs under them
   ([ADR-0040](adr/0040-admission-policies-ship-with-every-release-and-every-publish-is-logged.md)).
+- **Verifies what it signs before publishing it.** Every envelope, from either signer and of every
+  kind, is verified with its kind's verifier, both halves required, under the signer's own public
+  keys, as of its own `issuedAt`. One that does not verify (a wrong key, an ML-DSA-65 key in
+  another mode, a key id that does not resolve) is never published: the object reports
+  `Ready=False, SigningFailed`, with the Event and `notaio_signing_failures_total`. The OpenBao
+  keys are re-read once before such a refusal, so a key rotated within the five-minute cache is
+  not refused, and the `read` on both transit keys is required
+  ([ADR-0045](adr/0045-a-signed-envelope-is-verified-before-it-is-published.md)). CALM step
+  deferred: this section is the record.
 - **Records what it signs.** One `info` line per signature, before the bundle is written: kind,
   namespace, name and uid of the object, version, content digest, `notAfter`, key ids, and the
   SHA-256 of the DSSE pre-authentication encoding sent to the signer. Every signing and reconcile
@@ -435,6 +448,15 @@ and that the version is not below the highest it has accepted. Every failure is 
 An audience bundle is checked the same way (`verify_audience_bundle`, `floor::accept_audience`),
 under its own payload type and schema, with its own floor per audience namespace and name
 ([ADR-0020](adr/0020-sandbox-audience.md)).
+
+Before any of that, every verifier, for every bundle kind, refuses an envelope with more than
+four signature entries (`TooManySignatures`) or more than 1 MiB of payload type, payload, key ids
+and signatures (`EnvelopeTooLarge`), and nothing is decoded until both bounds hold;
+`Envelope::from_json` refuses JSON over 1 MiB before parsing it. Signature checking stops once the
+requirement is met (both halves under the default), a small-order Ed25519 key is never trusted,
+and Ed25519 signatures are checked strictly
+([ADR-0044](adr/0044-the-verifier-bounds-an-envelope-before-it-decodes-it.md)). CALM step
+deferred: this section is the record.
 
 ## What this project does not do
 

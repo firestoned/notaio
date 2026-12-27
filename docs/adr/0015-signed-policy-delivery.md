@@ -3,6 +3,8 @@
 - **Status:** Accepted
 - **Date:** 2026-11-02
 - **Deciders:** Erick Bourgeois
+- **Amended:** 2026-12-26 (decisions 3 and 6 and Consequences, by ADR-0041: the guarantee for
+  ceilings stated with its preconditions, and a separate applier per artifact)
 - **Amended:** 2026-12-26 (decision 5: a signature says who, not how new; ceilings carry a serial
   notaio holds to, by ADR-0043)
 - **Related:** roadmap 03; ADR-0007 (the ExposureCeiling and Security's approval); ADR-0002 (the
@@ -48,7 +50,32 @@ signs what reaches the cluster.
    did not sign, shows the content and the commit, and signs by digest. An `OCIRepository`
    verifies one method, a key or a keyless identity, so Flux enforces Security's and the script
    enforces CI's. A push credential, or a compromised workflow, can therefore produce a valid
-   `policies` artifact but never a valid ceiling.
+   `policies` artifact but never a valid `ceilings` artifact.
+
+   *Amended 2026-12-26 (ADR-0041).* That is a statement about artifacts. What notaio reads is the
+   ExposureCeiling objects in the cluster, so Security's signature bounds them only when all of
+   these hold:
+
+   1. **Each artifact has its own applier.** The `ceilings` Kustomization runs as a ServiceAccount
+      of its own (`spec.serviceAccountName`), the `policies` one as another, and the admission
+      policy admits ExposureCeiling from the ceilings' identity alone and the other kinds from the
+      policies' identity alone (`make admission-manifest ADMISSION_GITOPS_USERS=...
+      ADMISSION_CEILINGS_USERS=...`). Nothing else names the ceilings' ServiceAccount.
+   2. **The policies' applier is bounded.** Its RBAC writes the policy kinds other than
+      ExposureCeiling, the policy namespaces and notaio's bundle Role and RoleBinding, and nothing
+      else: no workloads, no Flux objects, no RBAC beyond what it holds. CI fails when the rendered
+      `policies` artifact holds a kind outside that list.
+   3. **The verification is not changeable from the authors' path.** The `ceilings` source, its
+      `verify` block, the Secret that holds Security's public key, and the Kustomization that
+      applies it are changed only through Security's review: an admission policy refuses a
+      `ceilings` source without `verify.provider: cosign` and Security's Secret, and whatever
+      applies Flux's own configuration (often a git source) is protected like the ceilings key.
+   4. **notaio's ServiceAccount runs only in notaio's Deployment** (ADR-0041, decision 3), so a
+      workload placed in its namespace cannot request signatures with its credential.
+
+   Where one of these does not hold, the policy authors' path can still change a ceiling, and
+   whoever can push is bounded by notaio's lint and the ceiling as applied, not by Security's
+   signature.
 4. **Security's signature has no transparency log entry.** A keyless signature names its signer in
    a public log: for a person, their email beside the digest of an artifact from a private
    repository. A key, signed with a Cosign signing config that names no service, publishes
@@ -68,18 +95,20 @@ signs what reaches the cluster.
    write limited to the publishing workflow, immutable content tags, an alert when `latest` moves
    without a publish run) are the policy repository owner's, listed in the guide.
 6. **GitOps-only admission stays** (`deploy/admission/gitops-only.yaml`): it is what stops an edit
-   made after Flux applied. notaio's bundle signature stays, unchanged.
+   made after Flux applied. notaio's bundle signature stays, unchanged. *Amended 2026-12-26
+   (ADR-0041):* it names the ceilings' applier and the policies' applier separately.
 7. **Git delivery stays the documented simple path.** Signed delivery is the recommended one when
    the policy repository's hosting cannot enforce review, or when the ceilings need a signer of
    their own.
 
 ## Consequences
 
-- A ceiling reaches the cluster only with Security's signature, whoever can push. This closes the
-  hosting-plan review gap where it matters; for policies it is bounded by the ceilings, as before.
+- A ceiling reaches the cluster only with Security's signature, whoever can push, under the four
+  preconditions of decision 3 (amended 2026-12-26). This closes the hosting-plan review gap where
+  it matters; for policies it is bounded by the ceilings, as before.
 - **Accepted risk:** a `policies` artifact signed by CI proves a build, not a review. Anyone who can
   push to the default branch, or who compromises the workflow, can ship a policy, though never one
-  above its Security-signed ceiling. *Revisit when* push access is wider than Security, or a policy
+  above its Security-signed ceiling while decision 3's preconditions hold. *Revisit when* push access is wider than Security, or a policy
   can do harm inside its ceiling that review should have caught: then Security signs `policies`
   too, or the hosting enforces review (a protected environment with required reviewers can then
   gate CI's own signature).

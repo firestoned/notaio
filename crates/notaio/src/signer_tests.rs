@@ -257,3 +257,154 @@ async fn signing_logs_one_record_with_the_digest_of_the_signed_bytes() {
     // The bytes recorded are the bytes the signatures cover: the envelope verifies.
     verify_bundle(&env, &both_keys(), &default_opts()).unwrap();
 }
+
+// ADR-0045: an envelope is verified under the signer's own keys before it is returned.
+
+/// The envelope a transit signer assembles for `policy_payload()`: the Ed25519 signature, then
+/// the ML-DSA-65 one appended, each under the key id it was returned with.
+fn assembled(ed_sig: (&str, Vec<u8>), ml_sig: (&str, Vec<u8>)) -> Envelope {
+    let input = signing_input(&policy_payload()).unwrap();
+    envelope(&input, ed_sig.0, &ed_sig.1).with_signature(ml_sig.0, &ml_sig.1)
+}
+
+fn message() -> Vec<u8> {
+    signing_input(&policy_payload()).unwrap().message
+}
+
+fn refused_for(env: &Envelope) -> BundleError {
+    match checked(env, &both_keys(), &meta(), verify_bundle) {
+        Err(Error::Unverified(e)) => e,
+        other => panic!("expected Unverified, got {other:?}"),
+    }
+}
+
+#[test]
+fn the_signers_own_envelope_passes_the_check() {
+    let m = message();
+    let env = assembled(
+        ("dev", ed().sign(&m).unwrap()),
+        ("dev-mldsa", ml().sign(&m).unwrap()),
+    );
+    checked(&env, &both_keys(), &meta(), verify_bundle).unwrap();
+}
+
+/// Both halves signed by another key pair under the signer's own key ids, as a misconfigured or
+/// substituted transit key would return them: refused, never published.
+#[test]
+fn a_signature_from_another_key_is_never_published() {
+    let m = message();
+    let other_ed = Ed25519Signer::from_seed("dev", [5u8; 32]);
+    let other_ml = MlDsa65Signer::from_seed("dev-mldsa", [6u8; 32]);
+    let env = assembled(
+        ("dev", other_ed.sign(&m).unwrap()),
+        ("dev-mldsa", other_ml.sign(&m).unwrap()),
+    );
+    assert_eq!(refused_for(&env), BundleError::NoValidSignature);
+}
+
+#[test]
+fn a_classical_half_from_another_key_is_never_published() {
+    let m = message();
+    let other_ed = Ed25519Signer::from_seed("dev", [5u8; 32]);
+    let env = assembled(
+        ("dev", other_ed.sign(&m).unwrap()),
+        ("dev-mldsa", ml().sign(&m).unwrap()),
+    );
+    assert_eq!(
+        refused_for(&env),
+        BundleError::HybridIncomplete {
+            missing: "ed25519".into()
+        }
+    );
+}
+
+#[test]
+fn an_ml_dsa_half_from_another_key_is_never_published() {
+    let m = message();
+    let other_ml = MlDsa65Signer::from_seed("dev-mldsa", [6u8; 32]);
+    let env = assembled(
+        ("dev", ed().sign(&m).unwrap()),
+        ("dev-mldsa", other_ml.sign(&m).unwrap()),
+    );
+    assert_eq!(
+        refused_for(&env),
+        BundleError::HybridIncomplete {
+            missing: "ml-dsa-65".into()
+        }
+    );
+}
+
+/// The right ML-DSA-65 key in another mode: a signature over a digest of the message, as a key
+/// set to prehash would make, is the right length and still never published.
+#[test]
+fn an_ml_dsa_half_in_another_mode_is_never_published() {
+    use sha2::Digest as _;
+    let m = message();
+    let prehashed = sha2::Sha512::digest(&m);
+    let env = assembled(
+        ("dev", ed().sign(&m).unwrap()),
+        ("dev-mldsa", ml().sign(&prehashed).unwrap()),
+    );
+    assert_eq!(
+        env.signatures[1].sig.len(),
+        assembled(
+            ("dev", ed().sign(&m).unwrap()),
+            ("dev-mldsa", ml().sign(&m).unwrap())
+        )
+        .signatures[1]
+            .sig
+            .len()
+    );
+    assert_eq!(
+        refused_for(&env),
+        BundleError::HybridIncomplete {
+            missing: "ml-dsa-65".into()
+        }
+    );
+}
+
+/// A half returned under a key id the signer's keys do not hold (a version not read yet, say)
+/// is refused as missing.
+#[test]
+fn a_half_under_a_key_id_the_signer_does_not_hold_is_never_published() {
+    let m = message();
+    let env = assembled(
+        ("dev:v2", ed().sign(&m).unwrap()),
+        ("dev-mldsa", ml().sign(&m).unwrap()),
+    );
+    assert!(matches!(
+        refused_for(&env),
+        BundleError::HybridIncomplete { .. }
+    ));
+}
+
+/// The development signer goes through the same check for every kind, and passes it.
+#[tokio::test]
+async fn the_development_signer_checks_what_it_signs() {
+    let _signing = SIGNING.lock().await;
+    let s = BundleSigner::Development {
+        ed25519: ed(),
+        ml_dsa: Box::new(ml()),
+    };
+    let env = s.sign(&subject(), &policy_payload()).await.unwrap();
+    let verified = s
+        .verified(env.clone(), &meta(), verify_bundle)
+        .await
+        .unwrap();
+    assert_eq!(verified, env);
+    // An envelope another seed signed is refused by the same signer's check.
+    let other = BundleSigner::Development {
+        ed25519: Ed25519Signer::from_seed("dev", [5u8; 32]),
+        ml_dsa: Box::new(MlDsa65Signer::from_seed("dev-mldsa", [6u8; 32])),
+    };
+    let foreign = other.sign(&subject(), &policy_payload()).await.unwrap();
+    assert!(matches!(
+        s.verified(foreign, &meta(), verify_bundle).await,
+        Err(Error::Unverified(BundleError::NoValidSignature))
+    ));
+    // The audience verifier refuses a policy envelope: each kind is checked as its own kind.
+    assert!(matches!(
+        s.verified(env, &meta(), verify_audience_bundle).await,
+        Err(Error::Unverified(BundleError::PayloadType(_)))
+    ));
+}

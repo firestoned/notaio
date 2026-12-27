@@ -295,6 +295,14 @@ fn the_hybrid_suite_covers_every_case_a_consumer_can_see() {
         "refused-trap-catalogue-ml-dsa-stripped-hybrid",
         "refused-trap-catalogue-ml-dsa-forged-hybrid",
         "refused-trap-catalogue-ed25519-forged-hybrid",
+        // ADR-0044: the envelope bounds.
+        "accepted-four-signatures",
+        "refused-five-signatures",
+        "refused-oversized-envelope",
+        "accepted-audience-four-signatures",
+        "refused-audience-five-signatures",
+        "accepted-trap-catalogue-four-signatures",
+        "refused-trap-catalogue-five-signatures",
     ] {
         assert!(names.contains(name), "no hybrid vector {name}");
     }
@@ -518,4 +526,34 @@ fn only_the_v5_and_v3_schema_files_carry_key_exchange() {
         assert!(!without.contains("keyExchange"));
         assert!(!without.contains("KeyExchange"));
     }
+}
+
+/// The bound vectors sit exactly on and just past the bounds, so a consumer whose limits are
+/// looser, or tighter, than notaio's fails them (ADR-0044).
+#[test]
+fn the_bound_vectors_sit_on_the_bounds() {
+    let s = sandboxpolicy_bundle::conformance::hybrid_suite().unwrap();
+    let get = |name: &str| s.vectors.iter().find(|v| v.name == name).unwrap();
+    for kind in ["", "audience-", "trap-catalogue-"] {
+        let at = get(&format!("accepted-{kind}four-signatures"));
+        assert_eq!(
+            at.envelope.signatures.len(),
+            sandboxpolicy_bundle::MAX_SIGNATURES
+        );
+        let over = get(&format!("refused-{kind}five-signatures"));
+        assert_eq!(
+            over.envelope.signatures.len(),
+            sandboxpolicy_bundle::MAX_SIGNATURES + 1
+        );
+    }
+    let big = &get("refused-oversized-envelope").envelope;
+    assert!(big.signatures.len() <= sandboxpolicy_bundle::MAX_SIGNATURES);
+    let size: usize = big.payload_type.len()
+        + big.payload.len()
+        + big
+            .signatures
+            .iter()
+            .map(|s| s.keyid.len() + s.sig.len())
+            .sum::<usize>();
+    assert!(size > sandboxpolicy_bundle::MAX_ENVELOPE_BYTES);
 }
