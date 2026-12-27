@@ -84,6 +84,7 @@ fn run(p: &SandboxPolicy, prev: (Option<u64>, Option<String>)) -> EvalOutput {
         ceilings: &ceilings,
         audiences: None,
         includes: &[],
+        prev_ceiling_serial: None,
     })
 }
 

@@ -103,7 +103,7 @@ risks:
   ri-24:
     status: implemented
     knobs: [K5.1, K5.2, K5.3, K5.4, K5.5, K3.2, K2.1, K7.4]
-    lint: [L005, L006, L007, L008, L009, L011, L012, L013]
+    lint: [L005, L006, L007, L008, L009, L011, L012, L013, L044]
     other: [ceilings, status.maxExposure, KnobGrant]
     note: >
       Policy side: deny by default, read-only tokens, no wildcard audiences, expiring relaxations,

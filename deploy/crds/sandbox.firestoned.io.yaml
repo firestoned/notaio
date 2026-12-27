@@ -424,6 +424,16 @@ spec:
                 minimum: 0.0
                 nullable: true
                 type: integer
+              ceilingSerial:
+                description: |-
+                  The highest `sandbox.firestoned.io/ceiling-serial` notaio has accepted on this policy's
+                  ExposureCeiling (ADR-0043). A ceiling below it, or without one once it is set, publishes
+                  nothing. It only moves up; notaio's own record, like the rest of the status.
+                format: int64
+                maximum: 9223372036854774784
+                minimum: 0.0
+                nullable: true
+                type: integer
               conditions:
                 default: []
                 description: "`Ready`, `Valid` and `ProfileResolved`."
@@ -518,6 +528,15 @@ spec:
                         endpoints:
                           default: []
                           description: Where the token can be used, `host:port`.
+                          items:
+                            type: string
+                          type: array
+                        methods:
+                          default: []
+                          description: |-
+                            The methods the sandbox may call there (ADR-0042): upper case, sorted, each once, from the
+                            grant's rules or, when it has none, its definition's. `*` is every method. A ceiling that
+                            approves `Read` allows `GET` and `HEAD` only (lint L014).
                           items:
                             type: string
                           type: array

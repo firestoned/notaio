@@ -42,6 +42,12 @@ spec:
 
 Things that are refused, and why:
 
+- **`access: Read` with a rule that is not `GET` or `HEAD`, or with no rules** (`L044`). `Read`
+  means the two methods that read a resource; anything else, `*` included, is `Write`, which needs
+  K5.2 at `R1` and a ceiling that approves `Write`. A protocol that reads over `POST` (git's smart
+  HTTP fetch, a GraphQL query) is `Write` too. With no `rules`, the grant takes its audience
+  definition's, and those must all be `GET` or `HEAD`; without definitions, no rules means every
+  method and is refused.
 - **More audiences, or write access, than the profile's K5.3 and K5.2 steps allow** (`L005`,
   `L006`). Hardened is K5.3 `R1`, K5.2 `R0`: one audience, read-only. The registry the
   sandbox's image comes from (`role: registry`, a mirror or a team's private one) is not counted,

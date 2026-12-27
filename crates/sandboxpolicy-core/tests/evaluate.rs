@@ -31,7 +31,15 @@ fn audience(name: &str, access: Access) -> AudienceGrant {
         scopes: vec!["repo:read".into()],
         ttl_seconds: None,
         endpoints: vec![format!("{name}.internal.example:443")],
-        rules: vec![],
+        // A `Read` grant lists its rules, GET or HEAD only (L044, ADR-0042).
+        rules: if access == Access::Read {
+            vec![EndpointRule {
+                method: "GET".into(),
+                path: "/**".into(),
+            }]
+        } else {
+            vec![]
+        },
     }
 }
 
@@ -143,6 +151,7 @@ fn run_with_ceiling(
         ceilings: &ceilings,
         audiences: None,
         includes: &[],
+        prev_ceiling_serial: None,
     })
 }
 
@@ -440,6 +449,7 @@ fn content_without_a_canonical_form_fails_closed() {
         ceilings: &ceilings,
         audiences: None,
         includes: &[],
+        prev_ceiling_serial: None,
     });
     assert!(o.bundle.is_none(), "a bundle was compiled");
     assert!(!ready(&o));
@@ -484,7 +494,7 @@ fn rules_table_matches_the_documented_codes() {
             "{code} differs between RULES and the documented table"
         );
     }
-    assert_eq!(sandboxpolicy_core::lint::RULES.len(), 40);
+    assert_eq!(sandboxpolicy_core::lint::RULES.len(), 42);
 }
 
 fn ready_reason(o: &EvalOutput) -> Option<&str> {
@@ -596,7 +606,7 @@ fn audience_endpoints_are_brokered_so_hardened_allows_them() {
     // Hardened is K4.1 R0: no direct egress, but a brokered audience endpoint with rules is fine.
     let pr = profile("hardened");
     let mut a = audience("internal-git", Access::Read);
-    a.rules = vec![rule("GET", "/repos/**"), rule("*", "/health")];
+    a.rules = vec![rule("HEAD", "/repos/**"), rule("GET", "/health")];
     let po = policy("hardened", vec![a]);
     let o = run(&po, Some(&pr), &[], None);
     assert!(ready(&o), "{:?}", o.findings);
@@ -608,7 +618,7 @@ fn audience_endpoints_are_brokered_so_hardened_allows_them() {
     // Rules are sorted in the canonical form, so their order in the policy does not matter.
     assert_eq!(
         b.content.audiences[0].rules,
-        vec![rule("*", "/health"), rule("GET", "/repos/**")]
+        vec![rule("GET", "/health"), rule("HEAD", "/repos/**")]
     );
     assert_eq!(b.schema, "sandbox.firestoned.io/bundle/v4");
 }
@@ -927,6 +937,7 @@ fn run_with_audiences(policy: &SandboxPolicy, audiences: &[SandboxAudience]) -> 
         ceilings: &ceilings,
         audiences: Some(&catalog),
         includes: &[],
+        prev_ceiling_serial: None,
     })
 }
 
@@ -1081,6 +1092,7 @@ fn run_composite(
         ceilings: &ceilings,
         audiences: None,
         includes,
+        prev_ceiling_serial: None,
     })
 }
 
@@ -1528,4 +1540,87 @@ fn an_include_list_past_its_bound_makes_the_composite_invalid() {
     let l043: Vec<_> = o.findings.iter().filter(|f| f.code == "L043").collect();
     assert_eq!(l043.len(), 1, "{:?}", o.findings);
     assert_eq!(l043[0].path, "includes[git].audiences[github].rules");
+}
+
+/// The policy and ceiling of a "read only" approval: `hardened` (K5.2 R0) and a ceiling that
+/// approves `Read` (ADR-0042). `rules` are the grant's.
+fn read_only_approval(rules: &[(&str, &str)]) -> (SandboxPolicy, ExposureCeiling) {
+    let mut a = audience("internal-api", Access::Read);
+    a.rules = rules
+        .iter()
+        .map(|(m, p)| EndpointRule {
+            method: (*m).into(),
+            path: (*p).into(),
+        })
+        .collect();
+    let p = policy("hardened", vec![a]);
+    let mut c = covering_ceiling(&p);
+    c.spec.audiences[0].access = Access::Read;
+    (p, c)
+}
+
+#[test]
+fn a_read_ceiling_never_signs_a_write_rule() {
+    let pr = profile("hardened");
+    for rules in [
+        vec![("DELETE", "/**"), ("PUT", "/**"), ("POST", "/**")],
+        vec![("GET", "/**"), ("PATCH", "/items/*")],
+        vec![("*", "/**")],
+        // No rules is every method and path.
+        vec![],
+    ] {
+        let (p, c) = read_only_approval(&rules);
+        let o = run_with_ceiling(&p, Some(&pr), &[], None, Some(&c));
+        let signed: Vec<String> = o
+            .bundle
+            .as_ref()
+            .map(|b| {
+                b.content.audiences[0]
+                    .grant
+                    .rules
+                    .iter()
+                    .map(|r| format!("{} {}", r.method, r.path))
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert!(
+            o.bundle.is_none(),
+            "a Read approval on hardened signed {signed:?}"
+        );
+        assert!(
+            o.findings.iter().any(|f| f.code == "L044"),
+            "{rules:?}: {:?}",
+            o.findings
+        );
+    }
+}
+
+#[test]
+fn a_read_ceiling_signs_get_and_head_and_reports_the_methods() {
+    let pr = profile("hardened");
+    let (p, c) = read_only_approval(&[("GET", "/repos/**"), ("head", "/repos/**")]);
+    let o = run_with_ceiling(&p, Some(&pr), &[], None, Some(&c));
+    assert!(ready(&o), "{:?}", o.status.conditions);
+    let exposed = o.status.max_exposure.unwrap();
+    assert_eq!(exposed.audiences[0].methods, ["GET", "HEAD"]);
+}
+
+#[test]
+fn a_read_ceiling_refuses_a_write_grant_whatever_its_rules() {
+    // The access rank still decides a `Write` grant under a `Read` ceiling.
+    let pr = profile("standard");
+    let mut p = policy("standard", vec![audience("internal-api", Access::Write)]);
+    p.spec.audiences[0].rules = vec![EndpointRule {
+        method: "GET".into(),
+        path: "/**".into(),
+    }];
+    let mut c = covering_ceiling(&p);
+    c.spec.audiences[0].access = Access::Read;
+    let o = run_with_ceiling(&p, Some(&pr), &[], None, Some(&c));
+    assert!(o.bundle.is_none());
+    assert!(
+        o.findings.iter().any(|f| f.code == "L014"),
+        "{:?}",
+        o.findings
+    );
 }

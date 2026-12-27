@@ -53,6 +53,7 @@ fn examples_are_valid_and_compile() {
         ceilings: &ceilings,
         audiences: None,
         includes: &[],
+        prev_ceiling_serial: None,
     });
     assert!(out.bundle.is_some(), "{:?}", out.findings);
     assert_eq!(

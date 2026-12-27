@@ -18,6 +18,12 @@ pub const MAX_CEILING_EGRESS_HOSTS: usize = MAX_EGRESS * (1 + MAX_INCLUDES);
 /// The most tools a ceiling lists (ADR-0039), on the same reasoning.
 pub const MAX_CEILING_TOOLS: usize = MAX_TOOLS * (1 + MAX_INCLUDES);
 
+/// The annotation that carries an ExposureCeiling's serial (ADR-0043): a decimal integer from 1 to
+/// 2^53 - 1, raised by the policy repository on every change to the ceiling. It is in the object, so
+/// it is in whatever Security signs. notaio refuses a ceiling whose serial is below the highest it
+/// has recorded for the policy (`status.ceilingSerial`), so an older signed ceiling cannot return.
+pub const ANN_CEILING_SERIAL: &str = "sandbox.firestoned.io/ceiling-serial";
+
 /// One audience a policy may expose, with the most access and the longest token it may have.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]

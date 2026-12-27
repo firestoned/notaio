@@ -1,0 +1,1 @@
+--8<-- "adr/0042-read-access-is-bounded-to-get-and-head.md"

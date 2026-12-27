@@ -134,6 +134,11 @@ pub struct ExposedAudience {
     /// Where the token can be used, `host:port`.
     #[serde(default)]
     pub endpoints: Vec<String>,
+    /// The methods the sandbox may call there (ADR-0042): upper case, sorted, each once, from the
+    /// grant's rules or, when it has none, its definition's. `*` is every method. A ceiling that
+    /// approves `Read` allows `GET` and `HEAD` only (lint L014).
+    #[serde(default)]
+    pub methods: Vec<String>,
 }
 
 /// What a fully compromised sandbox under this policy could reach (objective O3): computed, not
@@ -189,4 +194,9 @@ pub struct SandboxPolicyStatus {
     /// The policies that include this one, sorted (ADR-0023). Always written, like `includes`.
     #[serde(default)]
     pub included_by: Vec<String>,
+    /// The highest `sandbox.firestoned.io/ceiling-serial` notaio has accepted on this policy's
+    /// ExposureCeiling (ADR-0043). A ceiling below it, or without one once it is set, publishes
+    /// nothing. It only moves up; notaio's own record, like the rest of the status.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ceiling_serial: Option<u64>,
 }

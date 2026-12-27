@@ -216,6 +216,8 @@ nav:
       - "ADR-0038: A bundle version is taken only from a verified envelope": adr/0038-a-bundle-version-is-taken-only-from-a-published-envelope-that-verifies.md
       - "ADR-0039: Endpoint rule paths and lists are bounded": adr/0039-endpoint-rule-paths-and-lists-are-bounded.md
       - "ADR-0040: Admission policies ship with every release; every publish is logged": adr/0040-admission-policies-ship-with-every-release-and-every-publish-is-logged.md
+      - "ADR-0042: Read access is bounded to GET and HEAD": adr/0042-read-access-is-bounded-to-get-and-head.md
+      - "ADR-0043: A ceiling serial never goes backwards": adr/0043-a-ceiling-serial-never-goes-backwards.md
   - Reference:
       - Glossary: glossary.md
       - CRD API: reference/crds.md

@@ -3,6 +3,8 @@
 - **Status:** Accepted
 - **Date:** 2026-11-02
 - **Deciders:** Erick Bourgeois
+- **Amended:** 2026-12-26 (decision 5: a signature says who, not how new; ceilings carry a serial
+  notaio holds to, by ADR-0043)
 - **Related:** roadmap 03; ADR-0007 (the ExposureCeiling and Security's approval); ADR-0002 (the
   bundle and its signature); ADR-0009 (how notaio's own releases are signed); threat model T8.2
 
@@ -56,6 +58,15 @@ signs what reaches the cluster.
    tag moved to an unsigned or wrongly signed digest is refused and the last verified content stays
    applied. `ceilings` is pushed only when its content changes, so Security signs only when there
    is something new to approve.
+
+   *Amended 2026-12-26 by [ADR-0043](0043-a-ceiling-serial-never-goes-backwards.md):* a tag moved
+   to an **older, validly signed** digest is applied: the signature says who signed, not that
+   nothing newer exists. Each ceiling therefore carries a serial, raised on every change and
+   checked by the policy repository's CI and Security's script, and notaio refuses a ceiling below
+   the serial it recorded for the policy. The `policies` artifact has no serial; a rollback of it
+   stays inside the current ceilings. The registry settings that make a rollback harder (package
+   write limited to the publishing workflow, immutable content tags, an alert when `latest` moves
+   without a publish run) are the policy repository owner's, listed in the guide.
 6. **GitOps-only admission stays** (`deploy/admission/gitops-only.yaml`): it is what stops an edit
    made after Flux applied. notaio's bundle signature stays, unchanged.
 7. **Git delivery stays the documented simple path.** Signed delivery is the recommended one when

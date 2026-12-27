@@ -82,6 +82,7 @@ Binds subjects to a profile and adds the concrete audiences, egress entries and 
 | `bundleDigest` | string |  | `sha256:<hex>` of the canonical bundle content. |
 | `bundleNotAfter` | string |  | When the published bundle stops being valid. |
 | `bundleVersion` | integer |  | Monotonic version of the compiled content. Bumps only when the content changes. |
+| `ceilingSerial` | integer |  | The highest `sandbox.firestoned.io/ceiling-serial` notaio has accepted on this policy's ExposureCeiling (ADR-0043). A ceiling below it, or without one once it is set, publishes nothing. It only moves up; notaio's own record, like the rest of the status. |
 | `conditions` | array of object |  | `Ready`, `Valid` and `ProfileResolved`. |
 | `conditions[].lastTransitionTime` | string | yes | When the status last changed. |
 | `conditions[].message` | string | yes | A human-readable explanation, with lint codes when findings caused it. |
@@ -98,6 +99,7 @@ Binds subjects to a profile and adds the concrete audiences, egress entries and 
 | `maxExposure.audiences` | array of object | yes | Every audience the sandbox can get a token for. |
 | `maxExposure.audiences[].access` | string: `Read`, `Write` | yes | `Read` or `Write`. |
 | `maxExposure.audiences[].endpoints` | array of string |  | Where the token can be used, `host:port`. |
+| `maxExposure.audiences[].methods` | array of string |  | The methods the sandbox may call there (ADR-0042): upper case, sorted, each once, from the grant's rules or, when it has none, its definition's. `*` is every method. A ceiling that approves `Read` allows `GET` and `HEAD` only (lint L014). |
 | `maxExposure.audiences[].name` | string | yes | The audience. |
 | `maxExposure.audiences[].ttlSeconds` | integer | yes | The token lifetime, in seconds. |
 | `maxExposure.egressHosts` | array of string | yes | Every `host:port` it can reach. |

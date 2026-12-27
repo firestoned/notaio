@@ -2,6 +2,90 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-26 12:00] - A ceiling carries a serial, and notaio never lets it go backwards (ADR-0043)
+
+**Author:** Erick Bourgeois
+
+### Added
+- `docs/adr/0043-a-ceiling-serial-never-goes-backwards.md`, with its site stub, index row and nav
+  entry. Amends ADR-0007 (decision 3) and ADR-0015 (decision 5). CALM step deferred;
+  `docs/architecture.md` records the change.
+- `ANN_CEILING_SERIAL` (`sandbox.firestoned.io/ceiling-serial`) in `sandboxpolicy-api`: a decimal
+  integer from 1 to 2^53 - 1 on an ExposureCeiling, raised on every change to it.
+- `SandboxPolicyStatus.ceilingSerial`: the highest serial accepted for the policy's ceiling. CRD
+  regenerated (`make manifests`).
+- Lint rule L045 (`ceiling_serial` in `crates/sandboxpolicy-core/src/lint.rs`): a serial that is
+  not a plain decimal integer in range is refused (`Ready=False`, `CeilingNotApproved`), in the
+  controller and `notaio lint`.
+- `evaluate` compares the serial with `EvalInput::prev_ceiling_serial` before the ceiling check: a
+  lower serial, or none once one was recorded, publishes nothing (`Ready=False`,
+  `CeilingSerialBelowRecorded`, the record unchanged); otherwise the record is raised. The
+  controller passes the policy's `status.ceilingSerial`; `notaio lint` passes none.
+- Tests: `evaluate_tests::a_ceiling_with_a_lower_serial_than_recorded_publishes_nothing` and the
+  edge cases (no serial after a record, equal, higher, first, none at all, malformed, invalid policy
+  keeps the record, a narrower newer ceiling still raises it); `lint_tests` for L045;
+  `tests/lint.rs::l045_a_malformed_ceiling_serial_fails_at_pull_request_time`;
+  `e2e_bundle::a_ceiling_serial_below_the_record_publishes_nothing`.
+
+### Changed
+- `examples/exposureceiling-*.yaml` carry a serial.
+- Docs: `docs/src/concepts/ceilings.md` and `policies.md` (the serial, `ceilingSerial`,
+  `CeilingSerialBelowRecorded`), `docs/src/guides/deliver-signed-policies.md` (a new step 3: serials,
+  the CI and signing checks, and the registry settings the owner should apply), the threat model
+  mapping pass (stamp bumped; ceiling, status and T8.2 rows changed; a "Not covered yet" row for the
+  `policies` artifact's freshness).
+
+### Why
+- A signature over a digest says who signed it, not that nothing newer exists: a ceiling artifact
+  Security signed earlier still verifies after Security has narrowed it. The serial is in the
+  signed content, and the record is notaio's own status, so the controller gains no permission.
+
+### Impact
+- [ ] Breaking change: no. A ceiling without a serial on a policy without a record behaves as
+  before. Once a serial has been accepted, a ceiling without one is refused.
+- [x] Requires cluster rollout: the CRD gains a status field.
+- [ ] Config change only
+- [ ] Documentation only
+
+## [2026-12-26 11:00] - Read access is bounded to GET and HEAD, and the ceiling sees the methods (ADR-0042)
+
+**Author:** Erick Bourgeois
+
+### Added
+- `docs/adr/0042-read-access-is-bounded-to-get-and-head.md`, with its site stub, index row and nav
+  entry. Amends ADR-0007 (decision 2). CALM step deferred; `docs/architecture.md` records the change.
+- Lint rule L044 (`lint_read_access` in `crates/sandboxpolicy-core/src/lint.rs`, checked in
+  `evaluate`): a grant with `access: Read` carries only `GET` and `HEAD` rules, in any case; with no
+  rules it passes only when its audience definition lists rules and all are `GET` or `HEAD`, and
+  without definitions no rules (every method) is refused. OPTIONS and TRACE are left out: neither
+  reads a resource, and TRACE echoes the injected credential back.
+- `ExposedAudience.methods` in `status.maxExposure` (`exposed_methods`): the methods the sandbox may
+  call, from the grant's rules or its definition's, `*` for every method. CRD regenerated.
+- `lint_exposure`: an audience the ceiling approves as `Read` may expose `GET` and `HEAD` only
+  (L014 on `audiences[<name>].methods`).
+- Tests: `lint_tests::read_access_with_a_write_method_is_refused`,
+  `read_access_with_empty_rules_over_a_writable_definition_is_refused` and the passing cases;
+  `tests/evaluate.rs::a_read_ceiling_never_signs_a_write_rule`, `a_read_ceiling_signs_get_and_head_and_reports_the_methods`;
+  `tests/lint.rs::l044_a_read_grant_with_a_write_rule_fails_at_pull_request_time`.
+
+### Changed
+- Test fixtures (`tests/evaluate.rs`, `tests/cli.rs`, `tests/lint.rs`, `tests/common` and
+  `e2e_compose`) give their `Read` grants a `GET` rule.
+- `docs/air/mapping.yaml`: L044 added to `ri-24`; `make air`.
+- Docs: `docs/src/concepts/policies.md`, `ceilings.md`, `docs/src/guides/write-a-policy.md`, the
+  threat model mapping (K5.2 and ceiling rows).
+
+### Why
+- `access` was a label: no check read the rules, and the consumer enforces rules, not `access`.
+
+### Impact
+- [x] Breaking change: a `Read` grant with a method other than `GET` or `HEAD`, or with no rules
+  that resolve to reads, publishes nothing new (`Valid=False`, L044). Run `notaio lint` from this
+  release over the policy repository before upgrading the controller.
+- [x] Requires cluster rollout: the CRD's `maxExposure` gains a field.
+- [ ] Config change only
+- [ ] Documentation only
+
 ## [2026-12-21 16:00] - Admission policies ship with every release and their absence is reported; every signature is logged (ADR-0040)
 
 **Author:** Erick Bourgeois

@@ -46,6 +46,8 @@ code that implements it, and every implemented ADR ends with a full pass over th
 | [ADR-0038](0038-a-bundle-version-is-taken-only-from-a-published-envelope-that-verifies.md) | A bundle version is taken only from a published envelope that verifies |
 | [ADR-0039](0039-endpoint-rule-paths-and-lists-are-bounded.md) | Endpoint rule paths and lists are bounded; coverage is matched in polynomial time |
 | [ADR-0040](0040-admission-policies-ship-with-every-release-and-every-publish-is-logged.md) | Admission policies ship with every release and their absence is reported; every publish is logged |
+| [ADR-0042](0042-read-access-is-bounded-to-get-and-head.md) | Read access is bounded to GET and HEAD, and the ceiling sees the methods |
+| [ADR-0043](0043-a-ceiling-serial-never-goes-backwards.md) | A ceiling carries a serial, and notaio never lets it go backwards |
 
 ADRs live in [`docs/adr/`](https://github.com/firestoned/notaio/tree/main/docs/adr) in the
 repository and are never renumbered.
