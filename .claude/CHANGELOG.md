@@ -2,6 +2,33 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-27 14:00] - The image says its release in its version label (ADR-0046)
+
+**Author:** Erick Bourgeois
+
+### Fixed
+- `.github/workflows/build.yaml`: the image's `org.opencontainers.image.version` label is set to the
+  release's tag (`v1.2.3`), or to the build's version off a release. Since ADR-0046 the image is
+  pushed under `sha-<commit>` only, and docker/metadata-action takes the label from that tag and
+  overrides the Dockerfile's, so the v0.16.0 image said `sha-5ce80e3`.
+
+### Added
+- `make image-version-check IMAGE=... VERSION=...`: reads the label of every platform back from the
+  registry. The Build workflow runs it on each image it pushes, before the image is attested,
+  scanned, signed or tagged, so a wrong label stops a release.
+- `scripts/test_image_version_check.sh` and `make image-version-check-test`, in `release-tests` and
+  as a Build step: a build tag, one platform that differs, a missing label and a missing image are
+  each refused.
+
+### Tests
+`make release-tests`, `workflow-gates-check`, `workflow-gates-test`, `license-check`. Against the
+published images, `image-version-check` accepts v0.15.1 and refuses v0.16.0.
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [ ] Requires cluster rollout (CRDs, profiles or controller)
+- [x] Build and release only
+
 ## [2026-12-27 14:00] - Tokens for notaio only to its Pods; impersonated appliers guarded (ADR-0059)
 
 **Author:** Erick Bourgeois

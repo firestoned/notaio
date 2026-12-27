@@ -192,6 +192,9 @@ jobs:
       - name: Release tags are pointed at the scanned digest, one tag per line
         run: make image-tag-test
 
+      - name: An image that does not say its version is refused
+        run: make image-version-check-test
+
       - name: A release version that is not a version is refused
         run: make check-version-test
 
@@ -363,6 +366,9 @@ jobs:
       id-token: write
     outputs:
       digest: ${{ steps.docker_build.outputs.digest }}
+    env:
+      # What the image says it is: the release's tag (v1.2.3), or the build's version.
+      IMAGE_VERSION: ${{ github.event.release.tag_name || needs.extract-version.outputs.version }}
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -385,6 +391,9 @@ jobs:
           tags: |
             type=ref,event=pr
             type=raw,value=sha-${{ needs.extract-version.outputs.short-sha }}
+          # Without this the version label is the tag above, not the release.
+          labels: |
+            org.opencontainers.image.version=${{ env.IMAGE_VERSION }}
 
       - name: Build and push
         id: docker_build
@@ -403,6 +412,10 @@ jobs:
           cache-to: type=gha,mode=max,scope=notaio
           sbom: true
           provenance: true
+
+      - name: The image says its version
+        if: github.event_name != 'pull_request'
+        run: make image-version-check IMAGE="ghcr.io/${{ github.repository }}@${{ steps.docker_build.outputs.digest }}" VERSION="$IMAGE_VERSION"
 
       - name: Image SBOM (CycloneDX)
         if: github.event_name != 'pull_request'
