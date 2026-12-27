@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use anyhow::Context as _;
-use notaio::openbao::{choose_signer, SignerChoice, TransitSigner};
+use notaio::openbao::{choose_signer, unpinned_key_versions, SignerChoice, TransitSigner};
 use notaio::signing_log::{self, Signed, Subject};
 use sandboxpolicy_bundle::BundleMeta;
 use sandboxpolicy_bundle::{
@@ -318,9 +318,21 @@ pub fn from_env() -> anyhow::Result<Option<SharedSigner>> {
                 ml_dsa,
             })))
         }
-        SignerChoice::OpenBao(cfg) => Ok(Some(Arc::new(BundleSigner::OpenBao(
-            TransitSigner::new(cfg)?,
-        )))),
+        SignerChoice::OpenBao(cfg) => {
+            let unpinned = unpinned_key_versions(&cfg);
+            if !unpinned.is_empty() {
+                // ADR-0004 decision 4, as amended by ADR-0052: pinned is the production setting.
+                tracing::warn!(
+                    unpinned = ?unpinned,
+                    "transit key versions not pinned: notaio signs with the latest, so a rotation \
+                     in OpenBao changes the signing key before consumers trust it; pin both in \
+                     production"
+                );
+            }
+            Ok(Some(Arc::new(BundleSigner::OpenBao(TransitSigner::new(
+                cfg,
+            )?))))
+        }
     }
 }
 

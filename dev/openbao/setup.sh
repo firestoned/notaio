@@ -21,10 +21,25 @@
 #      openbao, 15 minute tokens
 #   7. print the public keys consumers trust (key ids notaio:v<N> and notaio-mldsa:v<N>)
 #
-# The recovery key and root token are written to <state dir>/init.json, mode 600, on the machine
-# that runs this. They never go into the repository or the cluster. (For a migrated instance the
-# file keeps its old shape: `unseal_keys_b64` holds what is now the recovery key.) The seal key
-# lives only in Secret openbao-seal; it is never printed.
+# No root token is kept (ADR-0052). The one init returns configures steps 4 to 7 and is revoked
+# when this script exits, whatever the outcome; so is one an earlier setup left in init.json, used
+# once to bring that instance to this shape. That run also creates openbao-dev-audit, a periodic
+# token that can read what this script and check.sh verify and change nothing. Every later run
+# verifies with it and writes nothing: a change to a configured instance needs a root token, from
+# the recovery key (docs/src/developer/index.md), or a new instance. No token or key is ever an
+# argument of `kubectl exec`: they go on its stdin (lib.sh).
+#
+# The recovery key and the audit token are written to <state dir>/init.json, mode 600, on the
+# machine that runs this. They never go into the repository or the cluster. The recovery key is
+# the break-glass credential: whoever holds it can generate a root token. (For a migrated instance the file keeps its old shape:
+# `unseal_keys_b64` holds what is now the recovery key.) The seal key lives only in Secret
+# openbao-seal; it is never printed.
+#
+# Custody: this is a test instance. Its seal key is a Secret in the cluster, beside the PostgreSQL
+# storage it unwraps and that storage's password, so a cluster administrator, or anyone who can
+# read Secrets in namespace openbao, can bring up a copy of OpenBao and use the keys outside its
+# audit device. The private keys stay out of the administrator's reach only with a seal and
+# storage the cluster administrator cannot read (docs/src/guides/openbao-signer.md).
 #
 #   setup.sh <kubeconfig> <state dir>
 set -euo pipefail
@@ -63,7 +78,9 @@ fi
 "${K[@]}" rollout status deployment/openbao --timeout=300s >/dev/null
 echo "openbao: PostgreSQL and OpenBao are up"
 
-bao() { "${K[@]}" exec deploy/openbao -- bao "$@"; }
+# bao, bao_as, bao_as_stdin, recovery_key, revoke_token.
+# shellcheck source=lib.sh
+. "$HERE/lib.sh"
 # `bao status` exits 2 while sealed and still prints its JSON; use the JSON when there is one.
 status() {
   local out
@@ -78,13 +95,21 @@ for _ in $(seq 1 12); do
     || [ "$(jq -r '.migration // false' <<<"$s")" = "true" ] && break
   sleep 5
 done
+# The root token of this run, revoked on exit whatever happens (ADR-0052).
+ROOT=""
+trap 'revoke_token "$ROOT"' EXIT
 if [ "$(status | jq -r .initialized)" != "true" ]; then
-  bao operator init -recovery-shares=1 -recovery-threshold=1 -format=json > "$STATE/init.json"
-  echo "openbao: initialised on the static seal (recovery key and root token in $STATE/init.json)"
+  INIT=$(bao operator init -recovery-shares=1 -recovery-threshold=1 -format=json)
+  ROOT=$(jq -r .root_token <<<"$INIT")
+  jq 'del(.root_token)' <<<"$INIT" > "$STATE/init.json"
+  unset INIT
+  echo "openbao: initialised on the static seal (recovery key in $STATE/init.json; the root token is revoked when setup ends)"
 fi
 if [ "$(status | jq -r '.migration // false')" = "true" ]; then
   # Initialised before roadmap 02: its Shamir key unwraps it once more and becomes the recovery key.
-  bao operator unseal -migrate "$(jq -r '.unseal_keys_b64[0]' "$STATE/init.json")" >/dev/null
+  # The key goes on stdin, never into the exec request.
+  recovery_key "$STATE" | "${K[@]}" exec -i deploy/openbao -- \
+    sh -c 'IFS= read -r KEY; exec bao operator unseal -migrate "$KEY"' >/dev/null
   echo "openbao: migrated from Shamir to the static seal; the old unseal key is now the recovery key"
 fi
 if [ "$(status | jq -r .sealed)" = "true" ]; then
@@ -96,35 +121,18 @@ fi
   || { echo "openbao: seal type is $(status | jq -r .type), not static" >&2; exit 1; }
 echo "openbao: unsealed by the static seal"
 
-ROOT=$(jq -r .root_token "$STATE/init.json")
-bao_root() { "${K[@]}" exec deploy/openbao -- env BAO_TOKEN="$ROOT" bao "$@"; }
-bao_root_stdin() { "${K[@]}" exec -i deploy/openbao -- env BAO_TOKEN="$ROOT" bao "$@"; }
+# A root token is held only by the run that initialises OpenBao, or by the first run against an
+# instance whose earlier setup kept one in init.json. That run configures everything, creates the
+# read-only token openbao-dev-audit for later runs, and revokes the root token on exit. Every later
+# run only verifies, with the audit token (ADR-0052).
+if [ -z "$ROOT" ] && OLD=$(jq -er '.root_token // empty' "$STATE/init.json"); then
+  ROOT=$OLD
+  unset OLD
+  echo "openbao: an earlier setup kept a root token in $STATE/init.json: using it once, then revoking it"
+fi
 
-# Declared in openbao.hcl (OpenBao 2.x refuses API-created audit devices); check it is active.
-bao_root audit list -format=json | jq -e '."to-stdout/"' >/dev/null 2>&1 \
-  || { echo "openbao: audit device to-stdout is not active; restart deploy/openbao to load the config" >&2; exit 1; }
-echo "openbao: audit device on (stdout)"
-
-bao_root secrets list -format=json | jq -e '."transit/"' >/dev/null 2>&1 \
-  || bao_root secrets enable transit >/dev/null
-bao_root read transit/keys/notaio >/dev/null 2>&1 \
-  || bao_root write -f transit/keys/notaio type=ed25519 exportable=false >/dev/null
-bao_root read -format=json transit/keys/notaio \
-  | jq -e '.data.type == "ed25519" and .data.exportable == false' >/dev/null \
-  || { echo "openbao: transit key notaio is not a non-exportable ed25519 key" >&2; exit 1; }
-echo "openbao: transit key notaio (ed25519, not exportable)"
-bao_root read transit/keys/notaio-mldsa >/dev/null 2>&1 \
-  || bao_root write -f transit/keys/notaio-mldsa type=mldsa-65 exportable=false >/dev/null
-bao_root read -format=json transit/keys/notaio-mldsa \
-  | jq -e '.data.type == "mldsa-65" and .data.exportable == false' >/dev/null \
-  || { echo "openbao: transit key notaio-mldsa is not a non-exportable mldsa-65 key" >&2; exit 1; }
-echo "openbao: transit key notaio-mldsa (mldsa-65, not exportable; ADR-0030)"
-
-bao_root auth list -format=json | jq -e '."kubernetes/"' >/dev/null 2>&1 \
-  || bao_root auth enable kubernetes >/dev/null
-# In-cluster: OpenBao reviews tokens with its own ServiceAccount (system:auth-delegator).
-bao_root write auth/kubernetes/config kubernetes_host=https://kubernetes.default.svc:443 >/dev/null
-bao_root_stdin policy write notaio-sign - >/dev/null <<'HCL'
+# notaio may request signatures from its keys and read their public halves, nothing else.
+NOTAIO_SIGN_POLICY=$(cat <<'HCL'
 # notaio may request signatures from its keys and read their public halves, nothing else
 # (ADR-0004, decision 2, as amended by ADR-0038).
 path "transit/sign/notaio" { capabilities = ["update"] }
@@ -133,20 +141,100 @@ path "transit/sign/notaio-mldsa" { capabilities = ["update"] }
 # public keys only, never the private part.
 path "transit/keys/notaio" { capabilities = ["read"] }
 path "transit/keys/notaio-mldsa" { capabilities = ["read"] }
+# Refused by name as well, for every key, so that another policy attached to this role later
+# cannot grant them: a deny in any policy wins (ADR-0052). Configuring a key could make it
+# exportable, and that cannot be undone.
+path "transit/keys/+/config" { capabilities = ["deny"] }
+path "transit/keys/+/rotate" { capabilities = ["deny"] }
+path "transit/export/*" { capabilities = ["deny"] }
+path "transit/backup/*" { capabilities = ["deny"] }
+path "transit/restore" { capabilities = ["deny"] }
+path "transit/restore/*" { capabilities = ["deny"] }
 HCL
-bao_root write auth/kubernetes/role/notaio \
-  bound_service_account_names=notaio \
-  bound_service_account_namespaces=notaio-system \
-  audience=openbao \
-  token_policies=notaio-sign \
-  token_ttl=15m token_max_ttl=15m >/dev/null
+)
+
+# What later runs of this script and check.sh may do: read, never write (ADR-0052).
+AUDIT_POLICY=$(cat <<'HCL'
+# setup.sh and check.sh verify with this token; it changes nothing (ADR-0052).
+path "sys/audit" { capabilities = ["read", "sudo"] }
+path "sys/mounts" { capabilities = ["read"] }
+path "sys/auth" { capabilities = ["read"] }
+path "sys/policies/acl/notaio-sign" { capabilities = ["read"] }
+path "auth/kubernetes/role/notaio" { capabilities = ["read"] }
+path "transit/keys/notaio" { capabilities = ["read"] }
+path "transit/keys/notaio-mldsa" { capabilities = ["read"] }
+# To count root tokens: token accessors and their metadata, never a token.
+path "auth/token/accessors" { capabilities = ["list", "sudo"] }
+path "auth/token/lookup-accessor" { capabilities = ["update"] }
+HCL
+)
+
+BREAK_GLASS="changing a configured OpenBao needs a new instance, or a root token generated from the recovery key in $STATE/init.json (docs/src/developer/index.md, \"A test OpenBao for the signer\")"
+
+if [ -n "$ROOT" ]; then
+  as() { bao_as "$ROOT" "$@"; }
+else
+  AUDIT=$(jq -er '.audit_token // empty' "$STATE/init.json") \
+    || { echo "openbao: no root token and no audit token in $STATE/init.json; $BREAK_GLASS" >&2; exit 1; }
+  as() { bao_as "$AUDIT" "$@"; }
+  as token renew >/dev/null \
+    || { echo "openbao: the audit token in $STATE/init.json is no longer valid; $BREAK_GLASS" >&2; exit 1; }
+fi
+
+# Declared in openbao.hcl (OpenBao 2.x refuses API-created audit devices); check it is active.
+as audit list -format=json | jq -e '."to-stdout/"' >/dev/null 2>&1 \
+  || { echo "openbao: audit device to-stdout is not active; restart deploy/openbao to load the config" >&2; exit 1; }
+echo "openbao: audit device on (stdout)"
+
+if [ -n "$ROOT" ]; then
+  as secrets list -format=json | jq -e '."transit/"' >/dev/null 2>&1 \
+    || as secrets enable transit >/dev/null
+  as read transit/keys/notaio >/dev/null 2>&1 \
+    || as write -f transit/keys/notaio type=ed25519 exportable=false >/dev/null
+  as read transit/keys/notaio-mldsa >/dev/null 2>&1 \
+    || as write -f transit/keys/notaio-mldsa type=mldsa-65 exportable=false >/dev/null
+  as auth list -format=json | jq -e '."kubernetes/"' >/dev/null 2>&1 \
+    || as auth enable kubernetes >/dev/null
+  # In-cluster: OpenBao reviews tokens with its own ServiceAccount (system:auth-delegator).
+  as write auth/kubernetes/config kubernetes_host=https://kubernetes.default.svc:443 >/dev/null
+  printf '%s\n' "$NOTAIO_SIGN_POLICY" | bao_as_stdin "$ROOT" policy write notaio-sign - >/dev/null
+  as write auth/kubernetes/role/notaio \
+    bound_service_account_names=notaio \
+    bound_service_account_namespaces=notaio-system \
+    audience=openbao \
+    token_policies=notaio-sign \
+    token_ttl=15m token_max_ttl=15m >/dev/null
+  printf '%s\n' "$AUDIT_POLICY" | bao_as_stdin "$ROOT" policy write openbao-dev-audit - >/dev/null
+  # Periodic: renewed by every run, so it lasts as long as the instance is in use.
+  AUDIT=$(as token create -orphan -policy=openbao-dev-audit -period=720h \
+    -display-name=openbao-dev-audit -field=token)
+  jq --arg t "$AUDIT" '.audit_token = $t | del(.root_token)' "$STATE/init.json" > "$STATE/init.json.new"
+  mv "$STATE/init.json.new" "$STATE/init.json"
+  echo "openbao: configured; read-only token openbao-dev-audit in $STATE/init.json for later runs"
+fi
+
+as read -format=json transit/keys/notaio \
+  | jq -e '.data.type == "ed25519" and .data.exportable == false' >/dev/null \
+  || { echo "openbao: transit key notaio is not a non-exportable ed25519 key" >&2; exit 1; }
+echo "openbao: transit key notaio (ed25519, not exportable)"
+as read -format=json transit/keys/notaio-mldsa \
+  | jq -e '.data.type == "mldsa-65" and .data.exportable == false' >/dev/null \
+  || { echo "openbao: transit key notaio-mldsa is not a non-exportable mldsa-65 key" >&2; exit 1; }
+echo "openbao: transit key notaio-mldsa (mldsa-65, not exportable; ADR-0030)"
+[ "$(as read -field=policy sys/policies/acl/notaio-sign)" = "$NOTAIO_SIGN_POLICY" ] \
+  || { echo "openbao: policy notaio-sign differs from the one this script writes; $BREAK_GLASS" >&2; exit 1; }
+as read -format=json auth/kubernetes/role/notaio | jq -e '.data
+  | .bound_service_account_names == ["notaio"] and .bound_service_account_namespaces == ["notaio-system"]
+    and .audience == "openbao" and .token_policies == ["notaio-sign"]' >/dev/null \
+  || { echo "openbao: role notaio differs from the one this script writes; $BREAK_GLASS" >&2; exit 1; }
 echo "openbao: policy notaio-sign, Kubernetes auth role notaio for notaio-system/notaio (audience openbao)"
 
-bao_root read -format=json transit/keys/notaio \
+as read -format=json transit/keys/notaio \
   | jq -r '.data.keys | to_entries | max_by(.key | tonumber) | "notaio:v\(.key) \(.value.public_key)"' \
   > "$STATE/notaio-public-key.txt"
 echo "openbao: consumers trust key $(cut -d' ' -f1 "$STATE/notaio-public-key.txt"), public key in $STATE/notaio-public-key.txt"
-bao_root read -format=json transit/keys/notaio-mldsa \
+as read -format=json transit/keys/notaio-mldsa \
   | jq -r '.data.keys | to_entries | max_by(.key | tonumber) | "notaio-mldsa:v\(.key) \(.value.public_key)"' \
   > "$STATE/notaio-mldsa-public-key.txt"
 echo "openbao: consumers trust ML-DSA-65 key $(cut -d' ' -f1 "$STATE/notaio-mldsa-public-key.txt"), public key in $STATE/notaio-mldsa-public-key.txt"
+[ -z "$ROOT" ] || echo "openbao: revoking this run's root token"

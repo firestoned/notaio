@@ -54,7 +54,10 @@ The full policy, including response times and scope, is in
 
 The default deployment signs with non-exportable OpenBao transit keys, one Ed25519 and one
 ML-DSA-65: notaio may ask for
-signatures and can never take either key. The
+signatures and can never take either key. Whether anyone else can take them depends on how
+OpenBao is sealed and where its storage lives: see the custody section of the
+[OpenBao signer guide](../guides/openbao-signer.md#custody-who-can-take-the-keys). The test
+OpenBao in `dev/openbao` does not keep them from a cluster administrator. The
 development seed, which anyone who can read its Secret could use, survives only as an opt-in
 patch for local experiments (`deploy/signer/development-patch.yaml`). The other open items
 are listed under "Known gaps in v0" in the [Architecture](../architecture.md#known-gaps-in-v0).

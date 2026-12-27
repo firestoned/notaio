@@ -221,6 +221,8 @@ nav:
       - "ADR-0043: A ceiling serial never goes backwards": adr/0043-a-ceiling-serial-never-goes-backwards.md
       - "ADR-0044: The verifier bounds an envelope before it decodes it": adr/0044-the-verifier-bounds-an-envelope-before-it-decodes-it.md
       - "ADR-0045: A signed envelope is verified before it is published": adr/0045-a-signed-envelope-is-verified-before-it-is-published.md
+      - "ADR-0052: OpenBao custody keeps no standing root token": adr/0052-openbao-custody-keeps-no-standing-root-token.md
+      - "ADR-0053: The audience verifier checks content as signed": adr/0053-the-audience-verifier-checks-content-as-signed.md
   - Reference:
       - Glossary: glossary.md
       - CRD API: reference/crds.md

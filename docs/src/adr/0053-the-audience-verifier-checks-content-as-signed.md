@@ -1,0 +1,1 @@
+--8<-- "adr/0053-the-audience-verifier-checks-content-as-signed.md"

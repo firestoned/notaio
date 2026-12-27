@@ -51,6 +51,8 @@ code that implements it, and every implemented ADR ends with a full pass over th
 | [ADR-0043](0043-a-ceiling-serial-never-goes-backwards.md) | A ceiling carries a serial, and notaio never lets it go backwards |
 | [ADR-0044](0044-the-verifier-bounds-an-envelope-before-it-decodes-it.md) | The verifier bounds an envelope before it decodes it |
 | [ADR-0045](0045-a-signed-envelope-is-verified-before-it-is-published.md) | A signed envelope is verified under the signer's own keys before it is published |
+| [ADR-0052](0052-openbao-custody-keeps-no-standing-root-token.md) | OpenBao custody keeps no standing root token, and says what the seal gives |
+| [ADR-0053](0053-the-audience-verifier-checks-content-as-signed.md) | The audience verifier checks content as signed, and a consumer bounds lifetime to what its controller signs |
 
 ADRs live in [`docs/adr/`](https://github.com/firestoned/notaio/tree/main/docs/adr) in the
 repository and are never renumbered.

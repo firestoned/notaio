@@ -11,6 +11,7 @@
 - Amended: 2026-12-06 (decisions 1, 2 and 5: schema v5 beside v4, for a `keyExchange` on an egress entry, by ADR-0034)
 - Amended: 2026-12-21 (decisions 3 and 5: where the previous version comes from, and the bounds on `meta`, by ADR-0038)
 - Amended: 2026-12-26 (decision 5: the envelope's signature count and size are bounded before anything is decoded, by ADR-0044)
+- Amended: 2026-12-26 (decision 5: a consumer bounds the lifetime to what its controller signs, by ADR-0053)
 
 ## Context
 
@@ -70,6 +71,12 @@ loosen a running sandbox.
    the signature requirement is met, refuses a small-order Ed25519 trusted key, and checks Ed25519
    signatures strictly. No schema change: `SCHEMA` does not move. The hybrid conformance suite
    gains four- and five-entry envelopes for each kind and an oversized one.
+
+   *Amended 2026-12-26 by [ADR-0053](0053-the-audience-verifier-checks-content-as-signed.md):*
+   the one-day default admits every lifetime any notaio can sign, far above the 900 seconds the
+   controller signs by default. A consumer sets `max_lifetime` to its controller's
+   `NOTAIO_BUNDLE_LIFETIME_SECONDS` (`VerifyOptions::with_max_lifetime`). The default does not
+   change, so no consumer starts refusing what a controller configured for longer signs.
 
 ## Open decisions
 

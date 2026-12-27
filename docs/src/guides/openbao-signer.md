@@ -9,7 +9,9 @@ guide sets that up in an OpenBao you run.
     `make openbao-dev` stands up a complete test OpenBao (PostgreSQL storage, TLS, audit, the key,
     the policy and the role) on a test cluster. See
     [Local Development](../developer/index.md#a-test-openbao-for-the-signer). Never use it for
-    production: it has one key share and one replica.
+    production: it has one key share and one replica, and its seal key is a Secret beside its
+    storage, so it does not keep the keys from a cluster administrator
+    ([custody](#custody-who-can-take-the-keys)).
 
 ## What notaio needs
 
@@ -36,11 +38,19 @@ key of type `mldsa-65` (OpenBao 2.7 or later), also not exportable:
 bao write -f transit/keys/notaio-mldsa type=mldsa-65 exportable=false
 ```
 
-The deployment names it with `NOTAIO_OPENBAO_ML_DSA_KEY=notaio-mldsa` (and, to stage a rotation,
-`NOTAIO_OPENBAO_ML_DSA_KEY_VERSION`). The variable is required: the controller does not start
+The deployment names it with `NOTAIO_OPENBAO_ML_DSA_KEY=notaio-mldsa`. The variable is required: the controller does not start
 with an Ed25519 key alone. Every bundle carries both signatures, and nothing is published if
 either fails. Give consumers both public keys ([step 4](#4-give-consumers-the-public-keys)):
 they require a valid signature from each.
+
+### Pin the key versions
+
+In production, pin the version of each key notaio signs with: `NOTAIO_OPENBAO_KEY_VERSION` and
+`NOTAIO_OPENBAO_ML_DSA_KEY_VERSION` on the Deployment. Unpinned, notaio signs with each key's
+latest version, so a rotation in OpenBao changes the key it signs with before any consumer has
+the new public key, and every consumer refuses the bundles until it does. Pinned, a rotation is
+staged: rotate, give consumers the new public key, then move the pin. The controller logs a
+`warn` at startup naming each version variable left unset.
 
 ## 2. The policy
 
@@ -53,6 +63,14 @@ path "transit/sign/notaio-mldsa" { capabilities = ["update"] }
 # Public keys only: a read of a transit key never returns its private part.
 path "transit/keys/notaio" { capabilities = ["read"] }
 path "transit/keys/notaio-mldsa" { capabilities = ["read"] }
+# Refused by name for every key, so no policy attached to the role later can grant them: a deny
+# in any policy wins. Configuring a key could make it exportable, which cannot be undone.
+path "transit/keys/+/config" { capabilities = ["deny"] }
+path "transit/keys/+/rotate" { capabilities = ["deny"] }
+path "transit/export/*" { capabilities = ["deny"] }
+path "transit/backup/*" { capabilities = ["deny"] }
+path "transit/restore" { capabilities = ["deny"] }
+path "transit/restore/*" { capabilities = ["deny"] }
 HCL
 ```
 
@@ -127,11 +145,34 @@ After the first policy publishes, OpenBao's audit log shows a `transit/sign/nota
 `transit/sign/notaio-mldsa` request from the `notaio` role, and the bundle carries two signatures,
 key ids `notaio:v1` and `notaio-mldsa:v1`.
 
+## Custody: who can take the keys
+
+notaio's role can only ask for signatures. Whether anyone else can take the keys out of OpenBao
+depends on choices outside notaio, and the keys stay in OpenBao only when all three hold:
+
+- **The seal key is outside the cluster administrator's reach:** a `transit` seal against an
+  OpenBao outside the cluster, a cloud KMS, or an HSM. With the `static` seal, whoever reads the
+  Secret that holds the seal key and can read OpenBao's storage can bring up a copy of OpenBao and
+  use the keys outside its audit device.
+- **OpenBao's storage is outside the cluster administrator's reach**, or encrypted under that seal
+  and its credentials not readable by them.
+- **No root token is kept.** A root token passes every policy, including the denies above: it can
+  make a key exportable and export it. Revoke the one initialisation returns once setup is done,
+  and generate one from the recovery keys only for a change made by hand, revoking it after.
+  OpenBao refuses its unauthenticated generate-root endpoints by default
+  (`disable_unauthed_generate_root_endpoints` on the listener); keep it that way outside that
+  operation.
+
+Where they do not hold, a cluster administrator can take the keys, not only request signatures.
+The test instance (`dev/openbao`) keeps no root token, but its `static` seal key is a Secret beside
+its storage, so it meets only the third.
+
 ## What happens when OpenBao is down
 
 Nothing new is published. Each affected policy reports `Ready=False, SigningFailed` with the
 reason, a `SigningFailed` warning Event is recorded once, and `notaio_signing_failures_total`
-rises. Bundles already published stay valid until their `notAfter`, so a short outage is
+rises. Status carries OpenBao's HTTP status and at most 256 printable characters of what it
+answered; the controller log has the whole response. Bundles already published stay valid until their `notAfter`, so a short outage is
 invisible to consumers. Alert on it (see [Observe notaio](observability.md)).
 
 ## Unsealing after a restart

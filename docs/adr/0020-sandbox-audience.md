@@ -5,7 +5,8 @@
 - **Proposed:** 2026-11-20
 - **Deciders:** Erick Bourgeois
 - **Amended:** 2026-11-21 (decision 6: an audience that was never published refuses nothing, and
-  the platform wins a tie between two changed audiences; decision 7: header values are checked)
+  the platform wins a tie between two changed audiences; decision 7: header values are checked);
+  2026-12-26 (decision 9: the verifier checks the content as signed, by ADR-0053)
 - **Related:** ADR-0002 (the bundle contract); ADR-0003 (distribution through a ConfigMap);
   ADR-0004 (signing key custody); ADR-0007 (the ExposureCeiling and Security's approval);
   ADR-0008 (the consumer's version floor); ADR-0013 (audiences in v1alpha2, schema v3);
@@ -196,6 +197,11 @@ definition belongs beside them, delivered and signed the same way.
    audience's namespace, name and `uid`, a monotonic version that moves only with the content
    digest, and `issuedAt` and `notAfter` on the policy bundle's lifetime (ADR-0018). Consumers keep
    a version floor per audience namespace and name, with the rules of ADR-0008.
+
+   *Amended 2026-12-26 by [ADR-0053](0053-the-audience-verifier-checks-content-as-signed.md):* the
+   verifier takes the content digest over the content exactly as signed and refuses content that
+   holds a member written `null`, or one its schema does not model, as the policy verifier does
+   (ADR-0026 decision 8). No schema change.
 
 10. **Distribution as for policy bundles** (ADR-0003). notaio publishes the envelope to a
     ConfigMap `<audience>-audience` in the audience's namespace, under `audience.dsse.json`,

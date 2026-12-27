@@ -665,3 +665,76 @@ fn an_audience_bundle_above_max_safe_or_with_an_inverted_window_is_rejected() {
     let err = verify_audience_bundle(&env, &trusted(&s), &any_at(now())).unwrap_err();
     assert!(matches!(err, BundleError::InvertedWindow { .. }), "{err}");
 }
+
+// ADR-0053: the content digest is taken over the content exactly as signed, and the content holds
+// only what its schema models, as for a policy bundle (ADR-0026, decision 8).
+
+/// `json`, an audience payload, signed exactly as it stands: what a misbehaving signer could
+/// produce.
+fn sign_json(json: &serde_json::Value) -> Envelope {
+    let s = signer();
+    let body = serde_json::to_vec(json).unwrap();
+    let sig = s.sign(&pae(AUDIENCE_PAYLOAD_TYPE, &body)).unwrap();
+    audience_envelope(&body, s.key_id(), &sig)
+}
+
+fn digest_of(v: &serde_json::Value) -> String {
+    use sha2::{Digest, Sha256};
+    let bytes = sandboxpolicy_bundle::jcs::canonicalize(v).unwrap();
+    let hex: String = Sha256::digest(&bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    format!("sha256:{hex}")
+}
+
+fn verify_json(json: &serde_json::Value) -> Result<AudienceBundlePayload, BundleError> {
+    verify_audience_bundle(&sign_json(json), &trusted(&signer()), &any_at(now()))
+}
+
+#[test]
+fn a_member_the_schema_does_not_model_is_refused() {
+    // The digest the types give, which a verifier that re-serialised the content would match.
+    let mut json = serde_json::to_value(payload(2)).unwrap();
+    json["content"]["definition"]["upstreamOverride"] = serde_json::json!("bar.foo.io:443");
+    assert_eq!(
+        verify_json(&json).unwrap_err(),
+        BundleError::DigestMismatch,
+        "the digest of the content as signed differs"
+    );
+    // Digested with the member: the digest matches, the content still is not what v1 models.
+    json["contentDigest"] = serde_json::json!(digest_of(&json["content"]));
+    assert!(matches!(
+        verify_json(&json).unwrap_err(),
+        BundleError::Malformed(_)
+    ));
+}
+
+#[test]
+fn a_member_written_null_is_refused() {
+    let mut json = serde_json::to_value(payload(2)).unwrap();
+    json["content"]["definition"]["caRef"] = serde_json::Value::Null;
+    assert_eq!(verify_json(&json).unwrap_err(), BundleError::DigestMismatch);
+    json["contentDigest"] = serde_json::json!(digest_of(&json["content"]));
+    assert!(matches!(
+        verify_json(&json).unwrap_err(),
+        BundleError::Malformed(_)
+    ));
+}
+
+#[test]
+fn content_signed_by_notaio_still_verifies_byte_for_byte() {
+    // Every bundle notaio signs serialises its content from the types, so the stricter check
+    // refuses none of them: the plain, CA, registry, hybrid-only and skip-mark shapes.
+    for p in [
+        payload(2),
+        AudienceBundlePayload::new(meta(2, now()), ca_content())
+            .unwrap()
+            .with_ca_sha256(Some("a".repeat(64))),
+        AudienceBundlePayload::new(meta(2, now()), registry_content()).unwrap(),
+        skip_payload(),
+    ] {
+        sign_and_verify(&p).unwrap();
+        verify_json(&serde_json::to_value(&p).unwrap()).unwrap();
+    }
+}

@@ -2,6 +2,83 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-26 20:00] - OpenBao custody keeps no standing root token; the audience verifier checks content as signed (ADR-0052, ADR-0053)
+
+**Author:** Erick Bourgeois
+
+### Added
+- `docs/adr/0052-openbao-custody-keeps-no-standing-root-token.md` and
+  `docs/adr/0053-the-audience-verifier-checks-content-as-signed.md`, with their site stubs, index
+  rows and nav entries. ADR-0052 amends ADR-0004 (decisions 2, 4 and 6, and the accepted risks);
+  ADR-0053 amends ADR-0020 decision 9 and ADR-0002 decision 5. CALM step deferred;
+  `docs/architecture.md` records both.
+- `dev/openbao/lib.sh`: the harness's OpenBao calls. A token or the recovery key goes to
+  `kubectl exec` on stdin, never as an argument (exec arguments travel in the request URI).
+- `make scripts-secret-argv-check`, run in the Build workflow: fails when a script under `dev/` or
+  `scripts/` puts an OpenBao or Vault token in exec arguments, after proving its pattern matches a
+  known bad line.
+- `dev/openbao/check.sh`: `init.json` holds no root token; no token carries the root policy; the
+  audit token can neither write notaio's policy nor configure a key; notaio's token cannot
+  configure either key. The key type and exportability checks run as notaio, not as root.
+- `notaio::openbao::bounded_detail` and `MAX_DETAIL_BYTES` (256), and
+  `notaio::openbao::unpinned_key_versions`, with `openbao_tests`
+  (`an_error_body_is_bounded_and_sanitised_in_the_message`, `an_unpinned_key_version_is_reported`
+  and four more).
+- `sandboxpolicy_bundle::VerifyOptions::with_max_lifetime`, and
+  `tests/bundle.rs::max_lifetime_is_honoured_below_the_default`.
+- Audience conformance vectors `refused-null-member`, `refused-unmodelled-member`
+  (`DigestMismatch`) and `refused-unmodelled-member-digested` (`Malformed`); `tests/audience.rs`
+  `a_member_the_schema_does_not_model_is_refused`, `a_member_written_null_is_refused`,
+  `content_signed_by_notaio_still_verifies_byte_for_byte`.
+
+### Changed
+- `dev/openbao/setup.sh` keeps no root token: only the run that configures an instance holds one
+  (from initialisation, or one an earlier setup left in `init.json`, used once), and revokes it on
+  exit whatever the outcome. That run creates `openbao-dev-audit`, a periodic read-only token kept
+  in `init.json` beside the recovery key; later runs verify with it and write nothing, and fail if
+  the policy or role differs. A change to a configured instance needs a new instance or a root
+  token from the recovery key (developer guide). The migration from Shamir passes the recovery key on stdin. Policy `notaio-sign` also
+  denies `transit/keys/+/config`, `transit/keys/+/rotate`, `transit/export/*`, `transit/backup/*`
+  and `transit/restore` by name.
+- `make kind-e2e-openbao` runs `dev/openbao/check.sh` after the suite, so the `openbao` e2e job
+  gates on it.
+- `SignError`'s `Transport`, `Status` and `Response` messages show what came from OpenBao through
+  `bounded_detail`: at most 256 bytes of printable ASCII. A refusal's whole body is logged at
+  `warn` by the controller instead of reaching `Ready`.
+- The controller logs a `warn` at startup naming each unset transit key version variable.
+  `deploy/controller/20-deployment.yaml` and the signer guide document pinning as the production
+  setting; the shipped default stays unpinned.
+- **Breaking (bundle consumers, behaviour only):** `verify_audience_bundle` takes the content digest
+  over the content as signed and refuses content holding a member its schema does not model, or
+  one written `null` (`check_content_as_signed`, shared with `verify_bundle`). No bundle notaio
+  publishes has either; no schema, type or enum changes. The audience vector
+  `refused-key-exchange-hybrid-first-written` now expects `Malformed`, not `DigestMismatch`.
+- Docs: the signer guide (custody section, pinning, the policy's denies, bounded status), the
+  consumer guide (bounding the lifetime to what the controller signs), `docs/src/concepts/bundle.md`,
+  `docs/src/security/index.md`, `docs/src/developer/index.md`, `docs/architecture.md`; the
+  generated conformance reference.
+- Threat model pass: stamp bumped to ADR-0052 and ADR-0053; the T8.2 signing key, T5.4 and
+  "Downgrade protection at each consumer" rows changed; every other row walked, unchanged; no AIR
+  control moved.
+
+### Why
+"A cluster administrator cannot take the key" holds only with a seal and storage outside their
+reach and no root token kept; the test OpenBao kept a root token and passed it in exec arguments,
+and the documents did not say what its static seal gives. What OpenBao answers no longer reaches
+tenant-readable status unbounded, and an unpinned key version is no longer silent. The audience
+verifier now reaches the verdict a verifier in another language reaches, as the policy and trap
+catalogue verifiers already did, and a consumer can bound the lifetime it accepts to what its
+controller signs.
+
+### Impact
+- [x] Breaking change: for bundle consumers, behaviour only, as above. mediatore picks it up with
+  the crate; nothing to change unless its conformance runner compares refusal names. A setting
+  for `max_lifetime` is mediatore's to add.
+- [ ] Requires cluster rollout: no. An existing `dev/openbao` is converted on the next
+  `make openbao-dev` (its kept root token used once, then revoked); keep `init.json`, the recovery
+  key is now the only way to change OpenBao by hand, and a later change to `setup.sh`'s policy
+  needs it or a new instance.
+
 ## [2026-12-26 18:00] - Each delivery identity admitted for its own kinds; notaio's ServiceAccount runs only from its Deployment (ADR-0041)
 
 **Author:** Erick Bourgeois

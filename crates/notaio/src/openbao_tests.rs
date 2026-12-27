@@ -392,3 +392,91 @@ fn a_version_without_a_public_key_or_with_a_bad_one_is_refused() {
     }
     assert!(parse_public_keys("notaio", ED25519_KEY_TYPE, b"{}").is_err());
 }
+
+// ADR-0004 decision 4, as amended by ADR-0052: what OpenBao answers reaches a policy's status
+// bounded, printable and short; the whole body goes to the controller's log only.
+
+#[test]
+fn an_error_body_is_bounded_and_sanitised_in_the_message() {
+    let mut body = String::from("permission denied\n\u{1b}[31mred\u{0}\t");
+    body.push_str(&"\u{e9}x".repeat(40_000));
+    let err = status_error(StatusCode::INTERNAL_SERVER_ERROR, body.as_bytes());
+    let message = err.to_string();
+    let detail = message
+        .strip_prefix("OpenBao answered 500: ")
+        .expect("the status stays in the message");
+    assert!(detail.len() <= MAX_DETAIL_BYTES, "{} bytes", detail.len());
+    assert!(
+        detail.bytes().all(|b| b == b' ' || b.is_ascii_graphic()),
+        "{detail:?}"
+    );
+    assert!(detail.starts_with("permission denied "), "{detail:?}");
+    assert!(detail.ends_with("..."), "a cut detail says so: {detail:?}");
+}
+
+#[test]
+fn a_short_error_body_is_kept_whole() {
+    let err = status_error(StatusCode::BAD_REQUEST, b"  {\"errors\":[\"bad input\"]}\n");
+    assert_eq!(
+        err.to_string(),
+        "OpenBao answered 400: {\"errors\":[\"bad input\"]}"
+    );
+}
+
+#[test]
+fn a_response_error_carrying_what_openbao_sent_is_bounded() {
+    let body = serde_json::to_vec(&serde_json::json!({
+        "data": { "type": "x\n".repeat(10_000), "keys": {} }
+    }))
+    .unwrap();
+    let message = parse_public_keys("notaio", ED25519_KEY_TYPE, &body)
+        .unwrap_err()
+        .to_string();
+    let detail = message
+        .strip_prefix("unexpected response from OpenBao: ")
+        .unwrap();
+    assert!(detail.len() <= MAX_DETAIL_BYTES, "{} bytes", detail.len());
+    assert!(detail.bytes().all(|b| b == b' ' || b.is_ascii_graphic()));
+}
+
+#[test]
+fn a_transport_error_is_bounded() {
+    let message = SignError::Transport("\u{7}".repeat(1_000)).to_string();
+    let detail = message.strip_prefix("cannot reach OpenBao: ").unwrap();
+    assert!(detail.len() <= MAX_DETAIL_BYTES);
+    assert!(detail.bytes().all(|b| b == b' ' || b.is_ascii_graphic()));
+}
+
+// ADR-0004 decision 4, as amended by ADR-0052: signing with whatever version is latest is reported
+// at startup, since a rotation in OpenBao then changes the key before consumers trust it.
+
+fn transit(extra: &[(&str, &str)]) -> TransitConfig {
+    let mut pairs = vec![ML_DSA];
+    pairs.extend_from_slice(extra);
+    match openbao(&pairs).unwrap() {
+        SignerChoice::OpenBao(cfg) => cfg,
+        other => panic!("not OpenBao: {other:?}"),
+    }
+}
+
+#[test]
+fn an_unpinned_key_version_is_reported() {
+    assert_eq!(
+        unpinned_key_versions(&transit(&[])),
+        vec![ENV_KEY_VERSION, ENV_ML_DSA_KEY_VERSION]
+    );
+    assert_eq!(
+        unpinned_key_versions(&transit(&[(ENV_KEY_VERSION, "2")])),
+        vec![ENV_ML_DSA_KEY_VERSION]
+    );
+    assert_eq!(
+        unpinned_key_versions(&transit(&[(ENV_ML_DSA_KEY_VERSION, "1")])),
+        vec![ENV_KEY_VERSION]
+    );
+}
+
+#[test]
+fn pinned_key_versions_report_nothing() {
+    let cfg = transit(&[(ENV_KEY_VERSION, "3"), (ENV_ML_DSA_KEY_VERSION, "1")]);
+    assert!(unpinned_key_versions(&cfg).is_empty());
+}

@@ -74,8 +74,10 @@ payload type since v0.10.0, however it is signed.
    content holds no member its schema does not model (`hybrid-first` written out is such a member:
    only absent is canonical). The schema is also the one the content calls for: v5 exactly when an
    egress entry carries `keyExchange`.
-5. `notAfter` is at most one day after `issuedAt`, the longest lifetime notaio signs. A consumer
-   may demand less (`VerifyOptions::max_lifetime`).
+5. `notAfter` is at most one day after `issuedAt`, the longest lifetime notaio can be configured
+   to sign. A consumer should demand no more than its controller signs, 900 seconds by default
+   (`VerifyOptions::with_max_lifetime`; see
+   [Consume a bundle](../guides/consume-a-bundle.md#bound-the-lifetime-to-what-your-controller-signs)).
 6. `issuedAt` is not in the future, allowing 60 seconds of clock skew.
 7. `notAfter` has not passed.
 8. The version is not below the consumer's floor.

@@ -88,7 +88,7 @@ change, which is why they sit in small crates with their own ADR.
 | Trap catalogue bundle location | notaio | mediatore's broker, through a Role with one `resourceNames` entry | **Secret** `<name>-traps` in notaio's own namespace, key `traps.dsse.json`, the same annotations, owned by the `SandboxTrapCatalogue` (`deploy/trap-catalogue/notaio-traps.yaml`) | implemented |
 | Platform audience namespace: which namespace holds platform audiences; every other holds team audiences | the operator, on both sides | notaio (`NOTAIO_AUDIENCE_PLATFORM_NAMESPACE`), each consumer | [ADR-0020](adr/0020-sandbox-audience.md), decision 2 | implemented; no default |
 | Consumer version floor: the highest version accepted per policy, keyed by namespace and name, with the incarnation's `uid` | each consumer, on its own disk | that consumer | `crates/sandboxpolicy-bundle/src/floor.rs`, [ADR-0008](adr/0008-consumer-version-floor.md) | implemented; consumers adopt it in M3 |
-| Signing keys (Ed25519, ML-DSA-65) and their public halves | OpenBao transit, two non-exportable keys; notaio may only request signatures | every consumer, configured out of band, each key id `<name>:v<N>` with its algorithm | [ADR-0004](adr/0004-signing-key-custody.md), [ADR-0030](adr/0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md), `deploy/signer/` | implemented, and the default |
+| Signing keys (Ed25519, ML-DSA-65) and their public halves | OpenBao transit, two non-exportable keys; notaio may only request signatures, and its policy denies configuration, rotation, export, backup and restore by name. They stay out of a cluster administrator's reach only with a seal and storage outside it and no root token kept; `dev/openbao` keeps no root token but its `static` seal key is a Secret ([ADR-0052](adr/0052-openbao-custody-keeps-no-standing-root-token.md), CALM step deferred: this row is the record) | every consumer, configured out of band, each key id `<name>:v<N>` with its algorithm | [ADR-0004](adr/0004-signing-key-custody.md), [ADR-0030](adr/0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md), `deploy/signer/` | implemented, and the default |
 | Policy status: `Ready`, version, digest, `maxExposure`, active grants | notaio | operators, reviewers, dashboards | `crates/sandboxpolicy-api` | implemented |
 
 ### The life of a change
@@ -447,7 +447,12 @@ and that the version is not below the highest it has accepted. Every failure is 
 
 An audience bundle is checked the same way (`verify_audience_bundle`, `floor::accept_audience`),
 under its own payload type and schema, with its own floor per audience namespace and name
-([ADR-0020](adr/0020-sandbox-audience.md)).
+([ADR-0020](adr/0020-sandbox-audience.md)). Its content digest is taken over the content as
+signed, and content holding a member its schema does not model, or one written `null`, is
+refused, through the same check as a policy bundle's (`check_content_as_signed`,
+[ADR-0053](adr/0053-the-audience-verifier-checks-content-as-signed.md)). A consumer bounds the
+lifetime it accepts with `VerifyOptions::with_max_lifetime`, best set to the lifetime its
+controller signs. CALM step deferred for ADR-0053: this section is the record.
 
 Before any of that, every verifier, for every bundle kind, refuses an envelope with more than
 four signature entries (`TooManySignatures`) or more than 1 MiB of payload type, payload, key ids
