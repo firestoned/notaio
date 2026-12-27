@@ -1,0 +1,11 @@
+# Copyright (c) 2026 Erick Bourgeois, notaio
+# SPDX-License-Identifier: Apache-2.0
+#
+# One exact Rust release for every build: local, CI and release (ADR-0046). The workflows pass
+# the same version to dtolnay/rust-toolchain; `make toolchain-pinned-check` fails when any of
+# them differs, or when this stops being an exact X.Y.Z. Bump it deliberately, in its own pull
+# request, with `make lint test` green on the new version.
+[toolchain]
+channel = "1.101.0"
+components = ["clippy", "rustfmt"]
+profile = "minimal"

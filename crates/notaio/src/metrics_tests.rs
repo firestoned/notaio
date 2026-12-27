@@ -403,3 +403,11 @@ fn republished_objects_are_counted_by_kind_from_zero() {
         "notaio_bundles_republished_total{kind=\"SandboxPolicy\"} 1",
     );
 }
+
+#[test]
+fn the_audience_catalog_mode_is_a_series() {
+    let c = Counters::default();
+    has(&scrape(&[], &[], &c), "notaio_audience_catalog_enabled 0");
+    c.audience_catalog_enabled.set(1);
+    has(&scrape(&[], &[], &c), "notaio_audience_catalog_enabled 1");
+}

@@ -16,9 +16,12 @@ the finding it covers can now be fixed. This rule covers those two questions.
 runs `scripts/check_vex_review.py`: it names every statement no finding
 matches (stale) and every statement covering a finding that has a fix. The
 Build workflow runs it on each image it publishes and shows both as warning
-annotations on the run. It warns and does not fail, because a statement may
-wait on a rebuilt base; `VEX_REVIEW_STRICT=1` makes it fail, for a local run
-that must come out clean.
+annotations on the run. On `main` it warns and does not fail, because a
+statement may wait on a rebuilt base. On a release it runs with
+`VEX_REVIEW_STRICT=stale` (ADR-0046): a stale statement fails the release,
+since removing one waits on nobody, while a statement covering a fix still only
+warns. `VEX_REVIEW_STRICT=1` fails on both, for a local run that must come out
+clean.
 
 CI cannot tell whether the base has moved, and it runs only when something is
 pushed. The review below is still yours at each trigger: read the warnings of

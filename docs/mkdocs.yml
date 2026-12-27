@@ -221,6 +221,10 @@ nav:
       - "ADR-0043: A ceiling serial never goes backwards": adr/0043-a-ceiling-serial-never-goes-backwards.md
       - "ADR-0044: The verifier bounds an envelope before it decodes it": adr/0044-the-verifier-bounds-an-envelope-before-it-decodes-it.md
       - "ADR-0045: A signed envelope is verified before it is published": adr/0045-a-signed-envelope-is-verified-before-it-is-published.md
+      - "ADR-0046: Nothing is published before its gates": adr/0046-nothing-is-published-before-its-gates.md
+      - "ADR-0047: A grant's lifetime is measured from its creation": adr/0047-a-grant-lifetime-is-measured-from-its-creation.md
+      - "ADR-0048: The ceiling names the profiles it approves": adr/0048-the-ceiling-names-the-profiles-it-approves.md
+      - "ADR-0049: An endpoint host has one spelling": adr/0049-an-endpoint-host-has-one-spelling.md
       - "ADR-0050: The leader and the API server connection trust no value they cannot bound": adr/0050-the-leader-and-the-api-server-connection-trust-no-value-they-cannot-bound.md
       - "ADR-0051: Published objects are checked every minute, and the alert rules ship": adr/0051-published-objects-are-checked-every-minute-and-the-alert-rules-ship.md
   - Reference:

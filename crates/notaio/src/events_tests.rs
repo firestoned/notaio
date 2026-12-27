@@ -131,3 +131,15 @@ fn an_audience_publishes_and_refuses_like_a_policy() {
     assert!(n.warning);
     assert_eq!(n.reason, "InvalidAudience");
 }
+
+#[test]
+fn rejected_to_active_records_an_event() {
+    use GrantPhase::*;
+    for prev in [Rejected, Expired] {
+        let note = grant(prev, Active, "applied").expect("an Event");
+        assert!(!note.warning, "{prev:?} to Active is Normal");
+        assert_eq!(note.reason, REASON_GRANT_APPLIED);
+    }
+    // The ordinary path, a new grant applying, records none: the policy's Published marks it.
+    assert_eq!(grant(Pending, Active, "applied"), None);
+}

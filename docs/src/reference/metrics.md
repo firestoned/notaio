@@ -18,6 +18,7 @@ Served on `GET /metrics`, port 8080, in the OpenMetrics text format ([ADR-0010](
 | `notaio_audience_bundle_expires_in_seconds` | gauge | `audience`, `namespace` | Time until each audience's published bundle passes notAfter. |
 | `notaio_trap_catalogue_bundle_expires_in_seconds` | gauge | `catalogue`, `namespace` | Time until the trap catalogue's published bundle passes notAfter. |
 | `notaio_leader` | gauge |  | 1 on the replica holding the leader Lease, 0 on the others. |
+| `notaio_audience_catalog_enabled` | gauge |  | 1 when the platform audience namespace is set and grants are checked against audience definitions, 0 when it is unset. |
 | `notaio_bundles_published_total` | counter |  | Bundles signed and published. |
 | `notaio_signing_failures_total` | counter | `kind` | Signing attempts that failed, so nothing was published, by the kind of the object signed. |
 | `notaio_bundles_republished_total` | counter | `kind` | Published objects found missing or not matching status, and written again. |

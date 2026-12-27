@@ -421,10 +421,20 @@ pub async fn reconcile_policy(policy: Arc<SandboxPolicy>, ctx: Arc<Ctx>) -> Resu
                     .map(|g| (n.clone(), g.spec.expires_at))
             })
             .collect();
+        // The ceiling's coverage is recomputed from the compiled content (ADR-0048).
+        let coverage = exposure_ceiling
+            .as_ref()
+            .zip(profile.as_ref())
+            .map(|(c, p)| guard::Coverage {
+                content: &bundle.content,
+                ceiling: &c.spec,
+                profile_scope: p.spec.data_scope,
+            });
         let failed_checks = guard::check(
             &Evaluated {
                 not_after: bundle.meta.not_after,
                 has_ceiling: exposure_ceiling.is_some(),
+                coverage,
                 findings: &out.findings,
                 active_grant_expiries: &active_grant_expiries,
                 signed_groups: &bundle.content.subjects.groups,

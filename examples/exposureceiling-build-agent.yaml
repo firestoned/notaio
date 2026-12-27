@@ -18,6 +18,9 @@ spec:
       maxTtlSeconds: 300
       endpoints: ["git.foo.io:443"]
       dataScope: Internal
+  # The profiles the policy may use (ADR-0048). Moving the policy to another profile, a looser
+  # one above all, needs this widened, with its own Security approval.
+  profiles: [standard]
   egressHosts: ["packages.foo.io:443"]
   tools: []
   # Standard is K7.3 R1: the lease defaults to 8 hours.

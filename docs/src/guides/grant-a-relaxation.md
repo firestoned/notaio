@@ -71,6 +71,7 @@ kubectl -n team-docs get knobgrant docs-agent-pkg-mirror
 ## When it ends
 
 On its own. At `expiresAt` the bundle carrying it expires, the grant becomes `Expired`, and a new
-bundle without it is published. To keep it, move `expiresAt` out through another reviewed change
-before then; the cap is measured from the time of evaluation, so the new date must still be within
-it. Delete the grant when it is no longer needed, so the dashboard stays honest.
+bundle without it is published. The cap is measured from when the grant was created, so moving
+`expiresAt` out works only while the total stays within it. To keep a relaxation past the cap, add
+a new grant under a new name through another reviewed change, and remove the old one. Delete the
+grant when it is no longer needed, so the dashboard stays honest.

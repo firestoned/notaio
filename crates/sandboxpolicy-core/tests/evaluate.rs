@@ -109,6 +109,7 @@ fn covering_ceiling(policy: &SandboxPolicy) -> ExposureCeiling {
                 .collect(),
             egress_hosts: spec.egress.iter().map(|e| e.endpoint.clone()).collect(),
             tools: spec.tools.iter().map(|t| t.name.clone()).collect(),
+            profiles: vec![spec.profile_ref.clone()],
             max_lease_seconds: u32::MAX,
             approvals: vec![Approval {
                 role: Role::Security,
@@ -494,7 +495,7 @@ fn rules_table_matches_the_documented_codes() {
             "{code} differs between RULES and the documented table"
         );
     }
-    assert_eq!(sandboxpolicy_core::lint::RULES.len(), 42);
+    assert_eq!(sandboxpolicy_core::lint::RULES.len(), 43);
 }
 
 fn ready_reason(o: &EvalOutput) -> Option<&str> {
@@ -1647,4 +1648,62 @@ fn a_read_ceiling_refuses_a_write_grant_whatever_its_rules() {
         "{:?}",
         o.findings
     );
+}
+
+// ADR-0048: the ceiling names the profiles it approves (L046).
+
+#[test]
+fn a_profile_the_ceiling_does_not_list_publishes_nothing() {
+    // The ceiling covers everything the policy exposes, and approves `standard` only.
+    let po = policy("lab", vec![]);
+    let mut c = covering_ceiling(&po);
+    c.spec.profiles = vec!["standard".into()];
+    let o = run_with_ceiling(&po, Some(&profile("lab")), &[], None, Some(&c));
+    assert!(
+        o.bundle.is_none(),
+        "a profile the ceiling does not list was signed"
+    );
+    assert!(codes_of(&o).contains(&"L046"), "{:?}", o.findings);
+    assert_eq!(ready_reason(&o), Some("ExposureAboveCeiling"));
+
+    // The same policy on the listed profile publishes.
+    let po = policy("standard", vec![]);
+    let mut c = covering_ceiling(&po);
+    c.spec.profiles = vec!["standard".into()];
+    let o = run_with_ceiling(&po, Some(&profile("standard")), &[], None, Some(&c));
+    assert!(o.bundle.is_some(), "{:?}", o.findings);
+    assert!(!codes_of(&o).contains(&"L046"), "{:?}", o.findings);
+}
+
+#[test]
+fn a_lab_profile_under_a_ceiling_that_lists_none_publishes_nothing() {
+    // A lab policy with no audience passes L020; the ceiling must still name the profile.
+    let po = policy("lab", vec![]);
+    let mut c = covering_ceiling(&po);
+    c.spec.profiles = vec![];
+    let o = run_with_ceiling(&po, Some(&profile("lab")), &[], None, Some(&c));
+    assert!(
+        o.bundle.is_none(),
+        "a lab profile was signed under a ceiling naming none"
+    );
+    assert!(codes_of(&o).contains(&"L046"), "{:?}", o.findings);
+}
+
+#[test]
+fn a_ceiling_that_lists_no_profiles_publishes_with_a_warning() {
+    let po = policy("standard", vec![]);
+    let mut c = covering_ceiling(&po);
+    c.spec.profiles = vec![];
+    let o = run_with_ceiling(&po, Some(&profile("standard")), &[], None, Some(&c));
+    assert!(o.bundle.is_some(), "{:?}", o.findings);
+    let l046: Vec<_> = o.findings.iter().filter(|f| f.code == "L046").collect();
+    assert_eq!(l046.len(), 1, "{:?}", o.findings);
+    assert_eq!(l046[0].severity, Severity::Warning);
+    let valid = o
+        .status
+        .conditions
+        .iter()
+        .find(|c| c.type_ == "Valid")
+        .expect("Valid");
+    assert!(valid.message.contains("L046"), "{}", valid.message);
 }

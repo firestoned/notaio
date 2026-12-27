@@ -1,0 +1,1 @@
+--8<-- "adr/0047-a-grant-lifetime-is-measured-from-its-creation.md"

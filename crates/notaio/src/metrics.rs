@@ -25,12 +25,14 @@ pub const CONTENT_TYPE: &str = "application/openmetrics-text; version=1.0.0; cha
 type Labels = Vec<(String, String)>;
 
 /// The fail-open checks (`crate::guard`), each a stable label value of `notaio_fail_open_total`.
-pub const FAIL_OPEN_CHECKS: [&str; 5] = [
+pub const FAIL_OPEN_CHECKS: [&str; 7] = [
     "no-ceiling",
     "error-findings",
     "expired-relaxation",
     "already-expired",
     "subjects-mismatch",
+    "grant-clamp",
+    "ceiling-coverage",
 ];
 
 /// Every kind notaio watches, each a stable label value of `notaio_undecodable_objects_total`.
@@ -57,6 +59,9 @@ pub struct Counters {
     pub reconcile_errors: Counter,
     /// 1 on the replica holding the leader Lease, 0 on the others (ADR-0011).
     pub leader: Gauge,
+    /// 1 when the platform audience namespace is set and audience definitions are checked, 0 when
+    /// it is unset (ADR-0020, decision 2, amended). Set once at start.
+    pub audience_catalog_enabled: Gauge,
     fail_open: Family<Labels, Counter>,
     undecodable: Family<Labels, Counter>,
     version_annotation_ignored: Family<Labels, Counter>,
@@ -377,6 +382,11 @@ pub fn render(counters: &Counters, snap: &Snapshot<'_>) -> String {
         "notaio_leader",
         "1 on the replica holding the leader Lease, 0 on the others",
         counters.leader.clone(),
+    );
+    registry.register(
+        "notaio_audience_catalog_enabled",
+        "1 when the platform audience namespace is set and grants are checked against audience definitions, 0 when it is unset",
+        counters.audience_catalog_enabled.clone(),
     );
     registry.register(
         "notaio_bundles_published",

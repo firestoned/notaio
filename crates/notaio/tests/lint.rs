@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 
 use jiff::Timestamp;
-use notaio::lint::{lint_sources, lint_sources_with, load, Level, Report, Source};
+use notaio::lint::{lint_sources, lint_sources_with, load, render_text, Level, Report, Source};
 use sandboxpolicy_core::ceilings::Ceilings;
 
 fn now() -> Timestamp {
@@ -83,6 +83,7 @@ spec:
       maxTtlSeconds: {max_ttl}
   egressHosts: []
   tools: []
+  profiles: [hardened, standard]
   maxLeaseSeconds: 86400
   approvals:
     - role: Security
@@ -792,4 +793,43 @@ fn l045_a_malformed_ceiling_serial_fails_at_pull_request_time() {
     )
     .unwrap();
     assert!(errors(&bad).contains(&"L045"), "{:#?}", bad.diagnostics);
+}
+
+#[test]
+fn text_output_escapes_control_characters() {
+    // An endpoint carrying a line feed and an escape: refused (L017, ADR-0049), and printed on one
+    // line, so it cannot start a workflow command or colour a terminal in a CI log.
+    let text = r#"apiVersion: sandbox.firestoned.io/v1alpha2
+kind: SandboxPolicy
+metadata:
+  name: agent-default
+  namespace: sandboxes
+spec:
+  profileRef: hardened
+  subjects:
+    groups: ["00000000-0000-0000-0000-000000000000"]
+  audiences:
+    - name: internal-git
+      access: Read
+      scopes: ["repo:read"]
+      endpoints: ["git.example\n::error file=x::forged\u001b[31m:443"]
+      rules:
+        - { method: GET, path: "/repos/**" }
+  egress: []
+  tools: []
+"#;
+    let r = lint_sources(&[src("policies.yaml", text)], now()).unwrap();
+    assert!(errors(&r).contains(&"L017"), "{:#?}", r.diagnostics);
+    let out = render_text(&r);
+    assert!(
+        !out.lines().any(|l| l.starts_with("::")),
+        "a finding started a line of its own: {out}"
+    );
+    assert!(
+        !out.contains('\u{1b}'),
+        "an escape byte reached the output: {out}"
+    );
+    assert!(out.contains("\\n::error"), "{out}");
+    // One line per finding and the summary.
+    assert_eq!(out.lines().count(), r.diagnostics.len() + 1, "{out}");
 }

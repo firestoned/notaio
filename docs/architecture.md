@@ -217,7 +217,9 @@ optionally lease and budget limits. It can only narrow what its profile allows.
 **KnobGrant** (namespaced). A relaxation of one knob for one policy. It must be exactly one step
 above the profile, carry an owner, a reason, an expiry inside the cap for its step (R1 90 days, R2 30,
 R3 7) and an approval from every role the register names for that knob, each with a reference to the
-reviewed change.
+reviewed change. The cap is counted from the grant's `creationTimestamp`, so a grant refused for
+its lifetime stays refused as time passes, and a relaxation is renewed past its cap by a new grant
+([ADR-0047](adr/0047-a-grant-lifetime-is-measured-from-its-creation.md)).
 
 **ExposureCeiling** (namespaced, named after its policy). The approved maximum exposure of one
 policy: the audiences it may expose (each with the most access and the longest token), its egress
@@ -229,7 +231,10 @@ and the ceiling change. An audience approved as `Read` may expose `GET` and `HEA
 the annotation `sandbox.firestoned.io/ceiling-serial`; the controller records the highest it has
 accepted in the policy's `status.ceilingSerial` and refuses a ceiling below it, so an older signed
 ceiling cannot return through the registry
-([ADR-0043](adr/0043-a-ceiling-serial-never-goes-backwards.md)). The controller only reads
+([ADR-0043](adr/0043-a-ceiling-serial-never-goes-backwards.md)). A ceiling names the profiles it
+approves in `profiles`; a policy on another publishes nothing, and with none listed a `LabOnly`
+profile publishes nothing and any other publishes with a warning (L046,
+[ADR-0048](adr/0048-the-ceiling-names-the-profiles-it-approves.md)). The controller only reads
 ceilings; the record is the policy's status, which it already writes.
 
 **SandboxAudience** (namespaced). The definition of one audience: how the consumer obtains the
@@ -241,7 +246,8 @@ it is a team audience, usable and grantable only in its own namespace, with a `s
 backend and a Secret in its own namespace as its source. It grants nothing: a policy grants it, and
 the policy's ceiling must approve its endpoints and lifetime. Each valid one is signed into its own
 bundle. Off until `NOTAIO_AUDIENCE_PLATFORM_NAMESPACE` is set; while it is unset, policies are
-checked exactly as before.
+checked exactly as before. Once any `SandboxAudience` exists the controller refuses to start
+without it, and `notaio_audience_catalog_enabled` reports the mode (ADR-0020 decision 2, amended).
 
 **SandboxTrapCatalogue** (namespaced, read in notaio's own namespace only). The deployment's
 trap catalogue for mediatore's VM tripwires: seed ports, host stems and suffixes, and variable
@@ -263,7 +269,9 @@ built-in `view` role cannot read it; the broker reads that one Secret. Off until
 3. The policy is linted against the effective knobs (L005 to L010), and its endpoints and rules
    checked (L017, L018): each audience's endpoints are reached brokered, so any K4.1 step allows
    them, and an endpoint is reachable one way only
-   ([ADR-0013](adr/0013-bundle-v3-routes-and-v1alpha2.md)). L005 counts every audience grant
+   ([ADR-0013](adr/0013-bundle-v3-routes-and-v1alpha2.md)). A host is a lowercase name with one
+   spelling, and one whose last label is numeric is an IP literal (L007, L017,
+   [ADR-0049](adr/0049-an-endpoint-host-has-one-spelling.md)). L005 counts every audience grant
    against K5.3 but a registry (`role: registry`, served to the image puller alone) whose credential,
    if any, is placed at the gateway, so none is in the pool VM; read from the audience definitions
    when they are on ([ADR-0028](adr/0028-a-pull-only-registry-is-outside-the-audience-set.md)).
@@ -280,7 +288,7 @@ built-in `view` role cannot read it; the broker reads that one Secret. Off until
    absent once one is recorded, is `CeilingSerialBelowRecorded` and nothing else is compared;
    otherwise it raises the record ([ADR-0043](adr/0043-a-ceiling-serial-never-goes-backwards.md)).
    Then the exposure, grants included, must be covered by the policy's ExposureCeiling (L014 to
-   L016). If it is not, or there is none, no bundle is compiled, `Ready` is `False` with the
+   L016), and the ceiling must approve the profile (L046, ADR-0048). If it is not, or there is none, no bundle is compiled, `Ready` is `False` with the
    reason, and `maxExposure` is still reported so the approvers can see what to approve.
 8. With audiences on (ADR-0020), step 3 also resolves each granted audience to its definition (a
    platform audience, else a team audience in the policy's namespace; L027) and checks the grant
@@ -394,11 +402,15 @@ API to resolve includes and to write `status.includedBy`.
   policy or audience reports `Ready=False, BundleNameTaken`
   ([ADR-0003](adr/0003-bundle-distribution.md), decision 1).
 - **Checks the bundle twice.** Before signing, a guard independent of the evaluator checks that a
-  ceiling exists, the evaluation found no error, every relaxation in the bundle is unexpired, and the
-  bundle is not already past `notAfter`. A failure publishes nothing, reports
+  ceiling exists, the evaluation found no error, every relaxation in the bundle is unexpired, the
+  bundle is not already past `notAfter` nor past any relaxation it applies (`grant-clamp`), and the
+  ceiling covers the compiled content, recomputed from the content alone (`ceiling-coverage`:
+  Security's approval, the profile, each audience's access, lifetime, endpoints, classification
+  and read rules, egress hosts, tools, lease; ADR-0010 decision 4, amended). A failure publishes nothing, reports
   `Ready=False, FailOpenRefused`, and counts in `notaio_fail_open_total`, which must stay 0.
 - **Observable.** `GET /healthz`, `/readyz` and `/metrics` on port 8080, and Events on transitions
-  (a new bundle version, a failure, a grant lapsing or refused, a profile turning invalid). The
+  (a new bundle version, a failure, a grant lapsing, refused or applying again, a profile turning
+  invalid). The
   metrics are computed at scrape time from the listener's own caches of profiles, policies and
   grants: policies by `Ready` reason, lint failures, relaxations by phase, age and time to expiry,
   bundle age, and two series that must be 0, `notaio_relaxations_past_expiry` and `notaio_fail_open_total`
@@ -476,6 +488,22 @@ and signatures (`EnvelopeTooLarge`), and nothing is decoded until both bounds ho
 requirement is met (both halves under the default), a small-order Ed25519 key is never trusted,
 and Ed25519 signatures are checked strictly
 ([ADR-0044](adr/0044-the-verifier-bounds-an-envelope-before-it-decodes-it.md)). CALM step
+deferred: this section is the record.
+
+## Building and publishing notaio
+
+The bundle is only as trustworthy as the binary that signs it, so the Build workflow publishes
+nothing before its gates ([ADR-0009](adr/0009-release-and-supply-chain.md),
+[ADR-0046](adr/0046-nothing-is-published-before-its-gates.md)). A pull request runs every build
+job unless all it touches is documentation. The image job needs lint, the tests, the audit and
+cargo-deny, and pushes the image under `sha-<commit>` only; the scan and its gate run on that
+digest, and only then does a `publish` job sign it and point `latest` or `vX.Y.Z` at it. The
+release assets wait for `publish`. `make workflow-gates-check` reads the workflow and fails when a
+job could publish ahead of a gate. Every build uses the one Rust release `rust-toolchain.toml`
+names; `deny.toml` bans `ring`, OpenSSL and `native-tls`; an update to a crypto or TLS crate, or a
+breaking 0.x update, waits for a maintainer even when Dependabot calls it minor. Semgrep fails a
+pull request on an error-level result, and a stale VEX statement fails a release. The parsers that
+read untrusted bytes have cargo-fuzz targets in `fuzz/` (`make fuzz-smoke`, nightly). CALM step
 deferred: this section is the record.
 
 ## What this project does not do

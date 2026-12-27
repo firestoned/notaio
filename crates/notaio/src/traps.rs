@@ -233,6 +233,7 @@ pub async fn reconcile_trap_catalogue(
             &Evaluated {
                 not_after: bundle.meta.not_after,
                 has_ceiling: true,
+                coverage: None,
                 findings: &out.findings,
                 active_grant_expiries: &[],
                 signed_groups: &[],

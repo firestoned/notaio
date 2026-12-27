@@ -9,12 +9,14 @@ is still needed, and whether the finding it covers can now be fixed (`.claude/ru
     fixable  the statement covers a finding that has a fix: bump the base image once a published
              base carries it; the statement must not stand in for the bump
 
-    check_vex_review.py <grype scan, JSON, no VEX applied> [<vex dir>] [--strict]
+    check_vex_review.py <grype scan, JSON, no VEX applied> [<vex dir>] [--strict | --strict=stale]
 
 Both are reported, as warning annotations under GitHub Actions. Neither fails the run unless
-`--strict` is given: a statement that waits on a rebuilt base is allowed to wait. A scan that
-cannot be trusted (no findings at all, or an invalid database) always fails, since every statement
-would look stale against it.
+`--strict` is given: a statement that waits on a rebuilt base is allowed to wait. `--strict=stale`
+fails on a stale statement only, which is what a release runs (ADR-0046): removing a stale
+statement never waits on anyone, while a fixable one may be waiting on a base that has not been
+rebuilt. A scan that cannot be trusted (no findings at all, or an invalid database) always fails,
+since every statement would look stale against it.
 """
 
 import dataclasses
@@ -83,12 +85,33 @@ def review(statements: set[str], scan: dict) -> Review:
     return out
 
 
-def exit_code(r: Review, strict: bool) -> int:
+# What `--strict` fails on: nothing (no flag), stale statements, or both kinds.
+STRICT_OFF = ""
+STRICT_STALE = "stale"
+STRICT_ALL = "all"
+
+
+def exit_code(r: Review, strict: str) -> int:
     if r.errors:
         return 1
-    if strict and (r.stale or r.fixable):
+    if strict == STRICT_ALL and (r.stale or r.fixable):
+        return 1
+    if strict == STRICT_STALE and r.stale:
         return 1
     return 0
+
+
+def strict_mode(argv: list[str]) -> str | None:
+    """The strict mode the flags ask for, or None for a flag this does not know."""
+    mode = STRICT_OFF
+    for a in argv:
+        if a == "--strict":
+            mode = STRICT_ALL
+        elif a == "--strict=stale":
+            mode = STRICT_STALE
+        elif a.startswith("--"):
+            return None
+    return mode
 
 
 def lines(r: Review, annotate: bool) -> list[str]:
@@ -123,9 +146,9 @@ def statements_in(vex_dir: pathlib.Path) -> set[str]:
 
 
 def main() -> int:
-    args = [a for a in sys.argv[1:] if a != "--strict"]
-    strict = "--strict" in sys.argv[1:]
-    if not args:
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    strict = strict_mode(sys.argv[1:])
+    if not args or strict is None:
         print(__doc__, file=sys.stderr)
         return 2
     scan = json.loads(pathlib.Path(args[0]).read_text(encoding="utf-8"))

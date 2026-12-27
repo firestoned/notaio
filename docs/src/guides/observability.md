@@ -38,7 +38,9 @@ generated from what notaio serves. Two must stay at 0: `notaio_relaxations_past_
 `notaio_fail_open_total`. One must stay at 1: `notaio_admission_installed`, for each of the two
 admission policies. `notaio_signer_configured{kind}` is 1 for the signer in use (`openbao`,
 `development` or `none`). `notaio_signing_failures_total` and `notaio_bundles_republished_total`
-carry the `kind` of the object (`SandboxPolicy`, `SandboxAudience`, `SandboxTrapCatalogue`). Gauges are computed at scrape time, so a deleted object leaves no stale
+carry the `kind` of the object (`SandboxPolicy`, `SandboxAudience`, `SandboxTrapCatalogue`).
+`notaio_audience_catalog_enabled` says whether audience definitions are checked (1) or not (0).
+Gauges are computed at scrape time, so a deleted object leaves no stale
 series. Counters reset when the pod restarts. The must-be-zero series exist at 0 from the start,
 and the admission series at 0 until the first check finds the policies, so an alert compares a
 value, not an absence.
@@ -198,6 +200,7 @@ kubectl -n team-docs describe sandboxpolicy docs-agent    # Events at the bottom
 | SandboxPolicy | the `Ready` reason | Warning | `Ready` turns false, or its reason changes |
 | KnobGrant | `Expired` | Normal | the grant lapses |
 | KnobGrant | `Rejected` | Warning | the grant breaks a rule |
+| KnobGrant | `Applied` | Normal | the grant applies again after it was rejected or lapsed |
 | SandboxProfile | `Invalid` | Warning | the profile turns invalid, or its findings change |
 
 A steady state records nothing, so Events are a log of changes, not a heartbeat. Events for

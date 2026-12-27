@@ -16,7 +16,7 @@ Checked by the controller and by `notaio lint`, from `crates/sandboxpolicy-core/
 | `L004` | Lab-only knob relaxed on a profile that is not LabOnly |
 | `L005` | Audience set does not fit K5.3, or an audience is malformed or a wildcard |
 | `L006` | Write access without K5.2, or token TTL above the K5.1 ceiling |
-| `L007` | Egress entry does not fit K4.1 |
+| `L007` | Egress entry does not fit K4.1, or its host is not a lowercase name or is an IP literal in any spelling |
 | `L008` | Tool entry does not fit K1.3, or is not pinned by digest |
 | `L009` | Lease or budget above the K7.3 or K4.3 ceiling |
 | `L010` | Policy binds no subjects |
@@ -26,7 +26,7 @@ Checked by the controller and by `notaio lint`, from `crates/sandboxpolicy-core/
 | `L014` | The policy's exposure is not covered by its approved ceiling |
 | `L015` | The policy has no approved ceiling |
 | `L016` | The ceiling lacks an approval from the `Security` role |
-| `L017` | An audience endpoint or rule is malformed, a rule path past its bounds included (more than one `**`, 64 segments or 1024 bytes) |
+| `L017` | An audience endpoint or rule is malformed (a host that is not a lowercase name, or is an IP literal in any spelling, included), a rule path past its bounds included (more than one `**`, 64 segments or 1024 bytes) |
 | `L018` | An endpoint is reachable two ways: in two audiences, or in an audience and direct egress |
 | `L019` | A direct egress entry the gateway cannot enforce: method and path rules, or a wildcard host |
 | `L020` | A policy on a LabOnly profile exposes an audience its ceiling does not classify LabOnly |
@@ -49,9 +49,10 @@ Checked by the controller and by `notaio lint`, from `crates/sandboxpolicy-core/
 | `L032` | An include that has includes of its own, more than four includes, one named twice, or includes on a policy with `publish: false` |
 | `L033` | The including policy's groups are not all in an included policy's groups |
 | `L034` | A subject group that is empty, has leading or trailing whitespace, holds a pattern character (`*?[]{}`), or repeats another |
-| `L043` | A policy, audience, grant or ceiling list longer than its bound: 32 audiences or rules, 16 endpoints, headers or approvals, 32 scopes, 64 groups, egress entries or tools; a ceiling's audiences, egress hosts and tools five times the policy's |
+| `L043` | A policy, audience, grant or ceiling list longer than its bound: 32 audiences or rules, 16 endpoints, headers or approvals, 32 scopes, 64 groups, egress entries or tools; a ceiling's audiences, egress hosts and tools five times the policy's, and 16 profiles |
 | `L044` | A grant with `access: Read` and a rule that does not read (`GET`, `HEAD`, or `POST` to a path ending in `/git-upload-pack`, a git fetch), or with no rules where they do not resolve to such rules of its definition |
 | `L045` | A ceiling serial (`sandbox.firestoned.io/ceiling-serial`) that is not a decimal integer from 1 to 2^53 - 1 |
+| `L046` | A policy whose profile its ceiling does not list, or a LabOnly profile under a ceiling that lists none (with none listed, any other profile is a warning, it publishes) |
 
 ## Input rules
 
