@@ -726,7 +726,7 @@ pub fn evaluate_audience(input: &AudienceEvalInput<'_>) -> AudienceEvalOutput {
     let traps = input.audience.spec.traps;
     let same_traps = input.prev_traps == traps;
     let unchanged = input.prev_digest == Some(digest.as_str()) && same_ca && same_traps;
-    let Some(version) = version_for(input.prev_version, unchanged) else {
+    let Some(version) = version_for(input.prev_version, unchanged, now) else {
         // Fail closed, keeping the last version and digest in status.
         status.conditions = vec![
             cond("Valid", true, "Valid", &valid_msg),

@@ -5,7 +5,9 @@
 - **Deciders:** Erick Bourgeois
 - **Amended:** 2026-11-01 (decision 5, `next_floor`); 2026-11-22 (decision 5, the temporary file;
   decision 6, the example's arguments; decision 7, new); 2026-12-05 (decision 4, the signature
-  requirement, by ADR-0030); 2026-12-21 (Consequences: resetting a floor, by ADR-0038)
+  requirement, by ADR-0030); 2026-12-21 (Consequences: resetting a floor, by ADR-0038);
+  2026-12-26 (decisions 1 and 2, the content digest, by ADR-0054; decision 5, writers on one file
+  are serialised)
 - **Related:** [ADR-0002](0002-bundle-contract.md) decision 5 (verification refuses a version below
   the highest accepted); threat model T5.4 (bundle downgrade); ROADMAP M1 ("example verifier for
   mediatore and mediatore-guest, with persisted highest version accepted")
@@ -32,8 +34,16 @@ would bypass the floor.
 
 1. **The floor is kept per policy namespace and name,** and records the `uid`, the highest
    version accepted and that bundle's `issuedAt`.
+
+   *Amended 2026-12-26 by [ADR-0054](0054-the-floor-records-the-content-it-accepted-at-each-version.md):*
+   and the content digest accepted at that version. An entry written before has none and still
+   loads; the next bundle accepted records it.
 2. **Same `uid`: the version must not go down.** A lower version is refused (`Downgrade`); the
    same version again is a re-delivery and is accepted.
+
+   *Amended 2026-12-26 by [ADR-0054](0054-the-floor-records-the-content-it-accepted-at-each-version.md):*
+   only with the content digest the floor recorded at that version. Another digest at the same
+   version is refused (`ConflictingContent`).
 3. **A different `uid` is a new incarnation,** accepted only if it was issued after the bundle
    the floor holds, which then resets the floor to it. A bundle from an older incarnation is older
    by construction, so a replay is refused (`StaleIncarnation`). This relies on notaio's clock
@@ -67,6 +77,23 @@ would bypass the floor.
    fails the write, and so refuses the bundle. mediatore-guest runs as root: a write through a
    planted symlink would have overwritten any file on the VM. The directory must still be
    writable by the consumer alone, because whoever can replace the file can lower the floor.
+
+   *Amended 2026-12-26:* writers on one file are serialised. `FileFloor` read the file once, at
+   `open`, and wrote its whole in-memory map on every `set`, so two instances on one path (two
+   processes, or two floors in one process) each overwrote the other's entries with what they had
+   read: an entry could go back to a lower version, or disappear, and the next bundle below it was
+   accepted. Each `set` now takes an exclusive advisory lock (`flock`, through `std::fs::File::lock`)
+   on the floor's directory, reads the file again under it, keeps every entry it finds, and
+   replaces only its own. When the entry it replaces is not the one this instance last read,
+   another writer moved it in between, and the write is refused (`Floor`) with the fresh floor
+   adopted, so the caller's retry applies the rule to what is on disk. The lock is on the
+   directory, not a file: the floor file is replaced by a rename on every write, so a lock on it
+   would be on an inode the next writer never opens, and a lock file would be one more path a
+   planted symlink could redirect in a root process. Opening the directory read-only creates
+   nothing. No new dependency: `File::lock` is in the standard library from Rust 1.89, the
+   workspace's minimum. One writer per path is still the intended use; the lock makes a second
+   one safe, not supported. A filesystem whose `flock` is not shared between hosts (some network
+   filesystems) does not serialise writers on different hosts.
 6. **A runnable example** shows the whole consumer loop: read an envelope, verify it against a
    trusted key, check and record the floor, report the result. *Amended 2026-11-22:* it takes the
    namespace and name of the policy asked for (decision 7).

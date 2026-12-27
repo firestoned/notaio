@@ -96,16 +96,24 @@ its own public keys. A raised `bundle-version` annotation on the ConfigMap is ne
 own: notaio records a `VersionAnnotationIgnored` Warning Event on the policy and counts it in
 `notaio_version_annotation_ignored_total`.
 
-Two situations leave a consumer's floor above what notaio publishes next:
+When a policy's version series has to start again (its status was lost and the published bundle
+no longer verifies, or the cluster's state was restored from a backup), notaio moves the version,
+at the next content change, to at least the current time in Unix seconds. Every version notaio
+issued before was at most the time it was issued, so the new one passes every consumer's floor
+with no reset.
 
-- a policy's status was lost and the published bundle no longer verifies (its key version was
-  removed from OpenBao, or the controller cannot read its public keys), so the series starts
-  again at version 1;
+Two situations still leave a consumer's floor above what notaio publishes next:
+
+- the cluster was restored from a backup and the policy's content is the same as in the backup:
+  notaio signs that content again at the version the backup recorded, below what consumers
+  accepted after the backup was taken, until the content next changes;
 - a consumer accepted a version above 9007199254740991 (2^53 - 1) before it was upgraded to a
   verifier that refuses one.
 
-The consumer then refuses every new bundle for that policy as `Downgrade`. The floor is never
-lowered by notaio; reset it in one of two ways:
+The consumer then refuses every new bundle for that policy as `Downgrade` (watch for those
+refusals on your consumers after any restore). The floor is never lowered by notaio. After a
+restore, the first situation clears at the policy's next content change; to clear it now, or for
+the second situation, reset it in one of two ways:
 
 1. **Recreate the policy** through your GitOps repository: remove it, let the GitOps controller
    prune it (its bundle ConfigMap goes with it), then add it back. The new object has a new `uid`,

@@ -45,8 +45,13 @@ fn keys() -> TrustedKeys {
 
 /// A signed bundle for incarnation `uid` at `version`, issued at `issued`, valid for a day.
 fn bundle(uid: &str, version: u64, issued: Timestamp) -> Envelope {
+    bundle_with(uid, version, issued, Step::R0)
+}
+
+/// [`bundle`] with knob K4.1 at `step`: another step is another content, so another digest.
+fn bundle_with(uid: &str, version: u64, issued: Timestamp, step: Step) -> Envelope {
     let mut knobs = BTreeMap::new();
-    knobs.insert(KnobId::new("K4.1"), Step::R0);
+    knobs.insert(KnobId::new("K4.1"), step);
     let content = BundleContent {
         policy: PolicyRef {
             namespace: NS.into(),
@@ -365,11 +370,21 @@ fn verified(uid: &str, version: u64, issued: Timestamp) -> BundlePayload {
     .unwrap()
 }
 
+/// A floor entry as a consumer recorded it before the floor kept digests: no `contentDigest`.
 fn entry(uid: &str, version: u64, issued: Timestamp) -> FloorEntry {
     FloorEntry {
         uid: uid.into(),
         version,
         issued_at: issued,
+        content_digest: None,
+    }
+}
+
+/// `held` with `digest` recorded at its version (ADR-0054).
+fn with_digest(held: FloorEntry, digest: &str) -> FloorEntry {
+    FloorEntry {
+        content_digest: Some(digest.into()),
+        ..held
     }
 }
 
@@ -377,24 +392,42 @@ fn entry(uid: &str, version: u64, issued: Timestamp) -> FloorEntry {
 fn next_floor_is_the_rule_accept_applies() {
     // Every case above, through the pure decision a consumer with its own storage calls.
     let p = verified("uid-1", 3, t(1));
-    assert_eq!(next_floor(None, &p).unwrap(), entry("uid-1", 3, t(1)));
+    let d = p.content_digest.as_str();
+    assert_eq!(
+        next_floor(None, &p).unwrap(),
+        with_digest(entry("uid-1", 3, t(1)), d)
+    );
     assert_eq!(
         next_floor(Some(&entry("uid-1", 4, t(1))), &p).unwrap_err(),
         BundleError::Downgrade { got: 3, min: 4 }
     );
     assert_eq!(
-        next_floor(Some(&entry("uid-1", 3, t(2))), &p).unwrap(),
-        entry("uid-1", 3, t(2)),
+        next_floor(Some(&with_digest(entry("uid-1", 3, t(2)), d)), &p).unwrap(),
+        with_digest(entry("uid-1", 3, t(2)), d),
         "a re-delivery keeps the later issuedAt"
     );
     assert_eq!(
         next_floor(Some(&entry("uid-1", 2, t(0))), &p).unwrap(),
-        entry("uid-1", 3, t(1))
+        with_digest(entry("uid-1", 3, t(1)), d)
     );
     assert_eq!(
         next_floor(Some(&entry("uid-0", 9, t(0))), &p).unwrap(),
-        entry("uid-1", 3, t(1)),
+        with_digest(entry("uid-1", 3, t(1)), d),
         "a newer incarnation resets the floor"
+    );
+    assert_eq!(
+        next_floor(
+            Some(&with_digest(entry("uid-1", 3, t(0)), "sha256:other")),
+            &p
+        )
+        .unwrap_err(),
+        BundleError::ConflictingContent { version: 3 },
+        "the floor's version with another content is refused"
+    );
+    assert_eq!(
+        next_floor(Some(&entry("uid-1", 3, t(0))), &p).unwrap(),
+        with_digest(entry("uid-1", 3, t(1)), d),
+        "an entry without a digest records the one accepted"
     );
     assert!(matches!(
         next_floor(Some(&entry("uid-2", 1, t(1))), &p),
@@ -536,4 +569,162 @@ fn the_floor_file_is_readable_by_its_owner_only() {
     .unwrap();
     let mode = std::fs::metadata(&path).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o600, "mode {mode:o}");
+}
+
+// ADR-0054: one version names one content.
+
+#[test]
+fn same_version_different_content_is_refused() {
+    let mut floor = MemoryFloor::default();
+    let first = accept(
+        &bundle("uid-1", 3, t(1)),
+        &keys(),
+        t(2),
+        NS,
+        NAME,
+        &mut floor,
+    )
+    .unwrap();
+    let held = floor.get(NS, NAME).unwrap();
+    assert_eq!(
+        held.content_digest.as_deref(),
+        Some(first.content_digest.as_str())
+    );
+
+    // Validly signed, inside its window, at the version the floor holds, but another content.
+    let err = accept(
+        &bundle_with("uid-1", 3, t(2), Step::R1),
+        &keys(),
+        t(3),
+        NS,
+        NAME,
+        &mut floor,
+    )
+    .unwrap_err();
+    assert_eq!(err, BundleError::ConflictingContent { version: 3 });
+    assert_eq!(
+        floor.get(NS, NAME).unwrap(),
+        held,
+        "a refusal never moves the floor"
+    );
+
+    // The same content at a higher version moves on as before.
+    accept(
+        &bundle_with("uid-1", 4, t(3), Step::R1),
+        &keys(),
+        t(4),
+        NS,
+        NAME,
+        &mut floor,
+    )
+    .unwrap();
+    assert_eq!(floor.get(NS, NAME).unwrap().version, 4);
+}
+
+#[test]
+fn a_floor_file_written_before_digests_still_loads_and_learns_the_digest() {
+    // The file an older consumer wrote: the same schema, entries without contentDigest. It is
+    // migrated in place, never reset: the version it holds still refuses a downgrade.
+    let path = dir("floor-migrate").join("floor.json");
+    std::fs::write(
+        &path,
+        format!(
+            r#"{{"schema":"sandbox.firestoned.io/floor/v1","entries":{{"{NS}/{NAME}":{{"uid":"uid-1","version":3,"issuedAt":"2026-10-21T01:00:00Z"}}}}}}"#
+        ),
+    )
+    .unwrap();
+    let mut floor = FileFloor::open(&path).unwrap();
+    assert_eq!(floor.get(NS, NAME).unwrap(), entry("uid-1", 3, t(1)));
+    assert_eq!(
+        accept(
+            &bundle("uid-1", 2, t(1)),
+            &keys(),
+            t(2),
+            NS,
+            NAME,
+            &mut floor
+        )
+        .unwrap_err(),
+        BundleError::Downgrade { got: 2, min: 3 }
+    );
+
+    // The first bundle at the held version is accepted and its digest recorded on disk.
+    let p = accept(
+        &bundle("uid-1", 3, t(2)),
+        &keys(),
+        t(3),
+        NS,
+        NAME,
+        &mut floor,
+    )
+    .unwrap();
+    let mut reopened = FileFloor::open(&path).unwrap();
+    assert_eq!(
+        reopened.get(NS, NAME).unwrap().content_digest.as_deref(),
+        Some(p.content_digest.as_str())
+    );
+    // From then on another content at that version is refused.
+    assert_eq!(
+        accept(
+            &bundle_with("uid-1", 3, t(2), Step::R1),
+            &keys(),
+            t(3),
+            NS,
+            NAME,
+            &mut reopened
+        )
+        .unwrap_err(),
+        BundleError::ConflictingContent { version: 3 }
+    );
+}
+
+// ADR-0008, decision 5 (amended 2026-12-26): writers on one path are serialised.
+
+#[test]
+fn two_file_floors_on_one_path_never_lower_an_entry() {
+    let path = dir("floor-two-writers").join("floor.json");
+    let mut a = FileFloor::open(&path).unwrap();
+    let mut b = FileFloor::open(&path).unwrap();
+    accept(&bundle("uid-1", 4, t(2)), &keys(), t(3), NS, NAME, &mut a).unwrap();
+
+    // `b` read the floor before `a` wrote it: its write would put the entry back to version 3.
+    let err = accept(&bundle("uid-1", 3, t(1)), &keys(), t(3), NS, NAME, &mut b).unwrap_err();
+    assert!(matches!(err, BundleError::Floor(_)), "{err:?}");
+    assert_eq!(
+        FileFloor::open(&path)
+            .unwrap()
+            .get(NS, NAME)
+            .unwrap()
+            .version,
+        4
+    );
+
+    // The refusal left `b` holding the fresh floor: a retry is a downgrade, refused as such.
+    assert_eq!(
+        accept(&bundle("uid-1", 3, t(1)), &keys(), t(3), NS, NAME, &mut b).unwrap_err(),
+        BundleError::Downgrade { got: 3, min: 4 }
+    );
+    assert_eq!(
+        FileFloor::open(&path)
+            .unwrap()
+            .get(NS, NAME)
+            .unwrap()
+            .version,
+        4
+    );
+}
+
+#[test]
+fn two_file_floors_on_one_path_keep_each_others_entries() {
+    // Each write starts from the file as it is now, not from what the instance read at open.
+    let path = dir("floor-two-writers-keys").join("floor.json");
+    let mut a = FileFloor::open(&path).unwrap();
+    let mut b = FileFloor::open(&path).unwrap();
+    let held = entry("uid-9", 9, t(1));
+    a.set(NS, "first", held.clone()).unwrap();
+    b.set(NS, "second", entry("uid-8", 8, t(1))).unwrap();
+
+    let reopened = FileFloor::open(&path).unwrap();
+    assert_eq!(reopened.get(NS, "first"), Some(held));
+    assert_eq!(reopened.get(NS, "second").unwrap().version, 8);
 }
