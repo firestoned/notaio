@@ -13,6 +13,11 @@ fn now() -> Timestamp {
     "2026-12-04T12:00:00Z".parse().unwrap()
 }
 
+/// `now()` in Unix seconds: a changed content's version is at least this (ADR-0055).
+fn clock() -> u64 {
+    u64::try_from(now().as_second()).unwrap()
+}
+
 fn spec() -> SandboxTrapCatalogueSpec {
     SandboxTrapCatalogueSpec {
         ports: vec![47311],
@@ -126,7 +131,7 @@ fn a_valid_catalogue_compiles_and_its_version_moves_only_with_its_content() {
     let c = object(spec());
     let first = eval(&c, None, None);
     let b = first.bundle.as_ref().unwrap();
-    assert_eq!(b.meta.version, 1);
+    assert_eq!(b.meta.version, clock(), "a first version is the clock");
     assert_eq!(b.content.catalogue.uid, "uid-t1");
     assert_eq!(b.content.catalogue.namespace, "notaio-system");
     assert_eq!(b.content.traps, spec().catalogue());
@@ -135,14 +140,14 @@ fn a_valid_catalogue_compiles_and_its_version_moves_only_with_its_content() {
     let digest = first.status.bundle_digest.clone().unwrap();
 
     // Same content: the same version, re-signed with a fresh window.
-    let again = eval(&c, Some(1), Some(&digest));
-    assert_eq!(again.bundle.unwrap().meta.version, 1);
+    let again = eval(&c, Some(clock()), Some(&digest));
+    assert_eq!(again.bundle.unwrap().meta.version, clock());
 
     // New content: the next version.
     let mut changed = spec();
     changed.ports.push(47312);
-    let next = eval(&object(changed), Some(1), Some(&digest));
-    assert_eq!(next.bundle.unwrap().meta.version, 2);
+    let next = eval(&object(changed), Some(clock()), Some(&digest));
+    assert_eq!(next.bundle.unwrap().meta.version, clock() + 1);
     assert_ne!(next.status.bundle_digest.unwrap(), digest);
 }
 

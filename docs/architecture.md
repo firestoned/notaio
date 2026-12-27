@@ -164,7 +164,13 @@ sequenceDiagram
   bundle fails the signature, and an older one fails the version floor and expiry. The floor is
   persisted before a bundle is acted on, so a restart does not reopen the downgrade; a recreated
   policy is accepted because its bundle was issued later, and a replay from the old incarnation is
-  refused ([ADR-0008](adr/0008-consumer-version-floor.md)).
+  refused ([ADR-0008](adr/0008-consumer-version-floor.md)). The floor records the content digest
+  accepted at its version, so a second content signed at that version is refused
+  (`ConflictingContent`), and a floor file written before it kept digests loads and learns them
+  ([ADR-0054](adr/0054-the-floor-records-the-content-it-accepted-at-each-version.md)).
+  `FileFloor` serialises writers on one file with a lock on its directory and re-reads under it, so
+  a second instance on the same path never lowers or drops an entry (ADR-0008, decision 5, amended
+  2026-12-26).
 - **notaio trusts only the API server.** It takes no inbound connection that can influence what it
   signs: its one listener serves health and metrics, reads nothing from a request but its path, and
   admits only the monitoring namespace ([ADR-0010](adr/0010-health-metrics-and-events.md)). It
@@ -396,7 +402,12 @@ API to resolve includes and to write `status.includedBy`.
   `VersionAnnotationIgnored` and `notaio_version_annotation_ignored_total{kind}`. No version above
   2^53 - 1 is signed, kept or (by the verifier) accepted
   ([ADR-0038](adr/0038-a-bundle-version-is-taken-only-from-a-published-envelope-that-verifies.md)).
-  CALM step deferred: this section is the record.
+  A version that moves moves to at least the controller's clock in Unix seconds, so a series
+  restored from older state (an etcd restore, a lost status) passes every consumer's floor at its
+  first content change; an unchanged content keeps its version, and right after a restore it is
+  re-signed below the floors until it changes, the case
+  [ADR-0055](adr/0055-a-changed-bundles-version-is-never-below-the-clock.md) leaves open with its
+  options. CALM step deferred: this section is the record.
 - **Writes only its own ConfigMaps.** A ConfigMap that already holds a bundle's name without the
   `app.kubernetes.io/managed-by: notaio` label is left untouched: nothing is published and the
   policy or audience reports `Ready=False, BundleNameTaken`
@@ -475,7 +486,8 @@ API to resolve includes and to write `status.includedBy`.
 
 Defined in `sandboxpolicy-bundle`, described in [ADR-0002](adr/0002-bundle-contract.md). A consumer
 verifies the DSSE signature, the payload type, the schema, the content digest, the validity window
-and that the version is not below the highest it has accepted. Every failure is a refusal.
+and that the version is not below the highest it has accepted, nor that version with another content
+digest than the one accepted at it. Every failure is a refusal.
 
 An audience bundle is checked the same way (`verify_audience_bundle`, `floor::accept_audience`),
 under its own payload type and schema, with its own floor per audience namespace and name

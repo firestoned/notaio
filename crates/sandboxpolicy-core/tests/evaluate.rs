@@ -18,6 +18,11 @@ fn now() -> Timestamp {
     "2026-09-30T12:00:00Z".parse().unwrap()
 }
 
+/// `now()` in Unix seconds: a changed content's version is at least this (ADR-0055).
+fn clock() -> u64 {
+    u64::try_from(now().as_second()).unwrap()
+}
+
 fn profile(name: &str) -> SandboxProfile {
     let mut p = SandboxProfile::new(name, builtin::profile(name).unwrap());
     p.metadata.generation = Some(1);
@@ -188,7 +193,7 @@ fn hardened_read_only_policy_compiles() {
     let o = run(&po, Some(&pr), &[], None);
     assert!(ready(&o), "{:?}", o.status.conditions);
     let b = o.bundle.unwrap();
-    assert_eq!(b.meta.version, 1);
+    assert_eq!(b.meta.version, clock());
     assert_eq!(b.content.audiences[0].ttl_seconds, Some(300)); // K5.1 R0 ceiling
     assert_eq!(b.content.knobs.len(), registry::REGISTRY.len());
     assert_eq!(b.meta.not_after, now() + SignedDuration::from_hours(1));
@@ -210,7 +215,13 @@ fn version_is_stable_until_content_changes() {
     let mut changed = policy("hardened", vec![audience("internal-wiki", Access::Read)]);
     changed.metadata.generation = Some(2);
     let bumped = run(&changed, Some(&pr), &[], Some((1, &digest)));
-    assert_eq!(bumped.status.bundle_version, Some(2));
+    assert_eq!(
+        bumped.status.bundle_version,
+        Some(clock()),
+        "to the clock, above 2"
+    );
+    let bumped = run(&changed, Some(&pr), &[], Some((clock(), &digest)));
+    assert_eq!(bumped.status.bundle_version, Some(clock() + 1));
 }
 
 #[test]

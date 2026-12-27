@@ -1,0 +1,1 @@
+--8<-- "adr/0055-a-changed-bundles-version-is-never-below-the-clock.md"

@@ -5,8 +5,11 @@
 //! is still signed and still valid (threat model T5.4).
 //!
 //! The floor is kept per policy namespace and name, with the `uid` of the incarnation it holds.
-//! A recreated policy has a new `uid` and restarts at version 1: it is accepted if it was issued
-//! after the bundle the floor holds, and a replay from the older incarnation is refused.
+//! A recreated policy has a new `uid` and starts a new version series: it is accepted if it was
+//! issued after the bundle the floor holds, and a replay from the older incarnation is refused.
+//!
+//! The floor also records the content digest it accepted at its version (ADR-0054): one version
+//! names one content, so a second content signed at the version the floor holds is refused.
 
 use std::collections::BTreeMap;
 use std::io::Write as _;
@@ -34,6 +37,14 @@ pub struct FloorEntry {
     pub version: u64,
     /// `issuedAt` of the latest bundle accepted, to order incarnations.
     pub issued_at: Timestamp,
+    /// `contentDigest` of the bundle accepted at `version` (ADR-0054). A bundle at the same
+    /// version with another digest is refused (`ConflictingContent`).
+    ///
+    /// `None` only for an entry recorded before the floor kept digests (a floor file written by
+    /// an older consumer, which still loads): the next bundle accepted for the policy records its
+    /// digest, and from then on the rule holds. An entry this crate writes always has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_digest: Option<String>,
 }
 
 /// Where a consumer keeps its floor.
@@ -81,6 +92,13 @@ struct FloorFile {
 /// The temporary file is created exclusively, never through an existing path or symlink, and is
 /// readable and writable by its owner only (ADR-0008, decision 5). Keep the floor in a directory
 /// only the consumer can write: anyone who can replace the file can lower the floor.
+///
+/// Writers are serialised (ADR-0008, decision 5, amended 2026-12-26): each write holds an
+/// exclusive lock on the floor's directory, reads the file again under it, keeps every entry
+/// another writer recorded, and refuses the write (`BundleError::Floor`) when the entry it
+/// replaces changed since this instance read it. Two instances on one path therefore never lower
+/// an entry or drop each other's; the refused caller retries against the fresh floor. One writer
+/// per path is still the intended use.
 #[derive(Debug)]
 pub struct FileFloor {
     path: PathBuf,
@@ -94,29 +112,18 @@ impl FileFloor {
     /// `BundleError::Floor` for a file that cannot be read or does not parse. A damaged floor is
     /// never treated as an empty one, which would accept any old bundle.
     pub fn open(path: &Path) -> Result<Self, BundleError> {
-        let text = match std::fs::read_to_string(path) {
-            Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(FileFloor {
-                    path: path.to_path_buf(),
-                    entries: BTreeMap::new(),
-                });
-            }
-            Err(e) => return Err(floor_err(path, &e)),
-        };
-        let file: FloorFile = serde_json::from_str(&text)
-            .map_err(|e| BundleError::Floor(format!("{}: {e}", path.display())))?;
-        if file.schema != FILE_SCHEMA {
-            return Err(BundleError::Floor(format!(
-                "{}: unsupported schema {:?}",
-                path.display(),
-                file.schema
-            )));
-        }
         Ok(FileFloor {
             path: path.to_path_buf(),
-            entries: file.entries,
+            entries: read_entries(path)?,
         })
+    }
+
+    /// The directory the floor file lives in, which the temporary file and the lock share.
+    fn dir(&self) -> &Path {
+        self.path
+            .parent()
+            .filter(|d| !d.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."))
     }
 
     fn write(&self, entries: &BTreeMap<String, FloorEntry>) -> Result<(), BundleError> {
@@ -126,11 +133,7 @@ impl FileFloor {
         };
         let bytes =
             serde_json::to_vec_pretty(&file).map_err(|e| BundleError::Floor(e.to_string()))?;
-        let dir = self
-            .path
-            .parent()
-            .filter(|d| !d.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
+        let dir = self.dir();
         let name = self
             .path
             .file_name()
@@ -187,14 +190,60 @@ fn floor_err(path: &Path, e: &std::io::Error) -> BundleError {
     BundleError::Floor(format!("{}: {e}", path.display()))
 }
 
+/// The entries of the floor file at `path`. A missing file is an empty floor; a file that cannot
+/// be read or does not parse is an error, never an empty floor, which would accept any old bundle.
+/// An entry without `contentDigest`, as an older consumer wrote it, loads with `None`.
+fn read_entries(path: &Path) -> Result<BTreeMap<String, FloorEntry>, BundleError> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(e) => return Err(floor_err(path, &e)),
+    };
+    let file: FloorFile = serde_json::from_str(&text)
+        .map_err(|e| BundleError::Floor(format!("{}: {e}", path.display())))?;
+    if file.schema != FILE_SCHEMA {
+        return Err(BundleError::Floor(format!(
+            "{}: unsupported schema {:?}",
+            path.display(),
+            file.schema
+        )));
+    }
+    Ok(file.entries)
+}
+
+/// Takes an exclusive advisory lock on `dir`, blocking until any other writer releases it. The
+/// lock is on the directory, not on a file in it: the floor file is replaced by a rename on every
+/// write, so a lock on it would be on an inode the next writer no longer opens, and a separate
+/// lock file would be one more path a planted symlink could redirect. Opening a directory
+/// read-only creates nothing. The lock is released when the returned handle is dropped.
+fn lock_dir(dir: &Path) -> std::io::Result<std::fs::File> {
+    let handle = std::fs::File::open(dir)?;
+    handle.lock()?;
+    Ok(handle)
+}
+
 impl VersionFloor for FileFloor {
     fn get(&self, namespace: &str, name: &str) -> Option<FloorEntry> {
         self.entries.get(&key(namespace, name)).cloned()
     }
 
+    /// Records `entry` under the directory lock, against the file as it is now (ADR-0008,
+    /// decision 5): entries other writers recorded are kept, and when the entry being replaced is
+    /// not the one this instance last read, another writer moved it in between and the write is
+    /// refused. This instance then holds the fresh floor, so a retry applies the rule to it.
     fn set(&mut self, namespace: &str, name: &str, entry: FloorEntry) -> Result<(), BundleError> {
-        let mut next = self.entries.clone();
-        next.insert(key(namespace, name), entry);
+        let k = key(namespace, name);
+        let _lock = lock_dir(self.dir()).map_err(|e| floor_err(&self.path, &e))?;
+        let mut next = read_entries(&self.path)?;
+        if next.get(&k) != self.entries.get(&k) {
+            self.entries = next;
+            return Err(BundleError::Floor(format!(
+                "{}: the entry for {k} was changed by another writer since it was read; \
+                 refused, retry against the current floor",
+                self.path.display()
+            )));
+        }
+        next.insert(k, entry);
         // Only adopt the new floor once it is on disk.
         self.write(&next)?;
         self.entries = next;
@@ -212,13 +261,20 @@ impl VersionFloor for FileFloor {
 ///
 /// # Errors
 /// - `BundleError::Downgrade` for a lower version of the incarnation the floor holds;
+/// - `BundleError::ConflictingContent` for the version the floor holds with another content
+///   digest than the one it recorded there (ADR-0054);
 /// - `BundleError::StaleIncarnation` for a different incarnation issued no later than the one
 ///   the floor holds (a replay from before a recreation).
 pub fn next_floor(
     held: Option<&FloorEntry>,
     payload: &BundlePayload,
 ) -> Result<FloorEntry, BundleError> {
-    next_floor_for(held, &payload.content.policy.uid, &payload.meta)
+    next_floor_for(
+        held,
+        &payload.content.policy.uid,
+        &payload.meta,
+        &payload.content_digest,
+    )
 }
 
 /// [`next_floor`] for an audience bundle (ADR-0020, decision 9): the same rule, on the audience's
@@ -230,7 +286,12 @@ pub fn next_audience_floor(
     held: Option<&FloorEntry>,
     payload: &AudienceBundlePayload,
 ) -> Result<FloorEntry, BundleError> {
-    next_floor_for(held, &payload.content.audience.uid, &payload.meta)
+    next_floor_for(
+        held,
+        &payload.content.audience.uid,
+        &payload.meta,
+        &payload.content_digest,
+    )
 }
 
 /// [`next_floor`] for a trap catalogue bundle (ADR-0033, decision 5): the same rule, on the
@@ -242,47 +303,54 @@ pub fn next_trap_catalogue_floor(
     held: Option<&FloorEntry>,
     payload: &TrapCatalogueBundlePayload,
 ) -> Result<FloorEntry, BundleError> {
-    next_floor_for(held, &payload.content.catalogue.uid, &payload.meta)
+    next_floor_for(
+        held,
+        &payload.content.catalogue.uid,
+        &payload.meta,
+        &payload.content_digest,
+    )
 }
 
-/// The floor rule on an incarnation `uid` and a bundle's `meta`, whatever the bundle kind.
+/// The floor rule on an incarnation `uid`, a bundle's `meta` and its verified `digest`, whatever
+/// the bundle kind.
 fn next_floor_for(
     held: Option<&FloorEntry>,
     uid: &str,
     meta: &BundleMeta,
+    digest: &str,
 ) -> Result<FloorEntry, BundleError> {
-    match held {
-        None => Ok(FloorEntry {
-            uid: uid.to_string(),
-            version: meta.version,
-            issued_at: meta.issued_at,
-        }),
-        Some(held) if held.uid == uid => {
-            if meta.version < held.version {
-                return Err(BundleError::Downgrade {
-                    got: meta.version,
-                    min: held.version,
-                });
-            }
-            Ok(FloorEntry {
-                uid: held.uid.clone(),
-                version: meta.version,
-                issued_at: meta.issued_at.max(held.issued_at),
-            })
-        }
-        Some(held) => {
-            if meta.issued_at <= held.issued_at {
-                return Err(BundleError::StaleIncarnation {
-                    uid: uid.to_string(),
-                });
-            }
-            Ok(FloorEntry {
+    let recorded = |version: u64, issued_at: Timestamp| FloorEntry {
+        uid: uid.to_string(),
+        version,
+        issued_at,
+        content_digest: Some(digest.to_string()),
+    };
+    let Some(held) = held else {
+        return Ok(recorded(meta.version, meta.issued_at));
+    };
+    if held.uid != uid {
+        if meta.issued_at <= held.issued_at {
+            return Err(BundleError::StaleIncarnation {
                 uid: uid.to_string(),
-                version: meta.version,
-                issued_at: meta.issued_at,
-            })
+            });
         }
+        return Ok(recorded(meta.version, meta.issued_at));
     }
+    if meta.version < held.version {
+        return Err(BundleError::Downgrade {
+            got: meta.version,
+            min: held.version,
+        });
+    }
+    // One version, one content (ADR-0054). An entry an older consumer wrote has no digest; the
+    // bundle accepted now records one.
+    let conflicting = held.content_digest.as_deref().is_some_and(|d| d != digest);
+    if meta.version == held.version && conflicting {
+        return Err(BundleError::ConflictingContent {
+            version: meta.version,
+        });
+    }
+    Ok(recorded(meta.version, meta.issued_at.max(held.issued_at)))
 }
 
 /// Refuses a policy bundle whose signed content names another policy than `namespace`/`name`,
@@ -352,7 +420,8 @@ fn check_subject(
 /// - `BundleError::WrongSubject` for another policy's bundle ([`check_policy`]): the floor is
 ///   not touched;
 /// - any error from [`next_floor`];
-/// - `BundleError::Floor` when the new floor cannot be stored: the bundle is refused.
+/// - `BundleError::Floor` when the new floor cannot be stored, or (a [`FileFloor`]) another
+///   writer moved the entry since it was read: the bundle is refused.
 pub fn accept(
     env: &Envelope,
     keys: &TrustedKeys,
