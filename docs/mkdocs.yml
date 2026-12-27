@@ -217,6 +217,8 @@ nav:
       - "ADR-0039: Endpoint rule paths and lists are bounded": adr/0039-endpoint-rule-paths-and-lists-are-bounded.md
       - "ADR-0040: Admission policies ship with every release; every publish is logged": adr/0040-admission-policies-ship-with-every-release-and-every-publish-is-logged.md
       - "ADR-0041: Each delivery identity admitted for its own kinds; notaio runs only from its Deployment": adr/0041-each-delivery-identity-admitted-for-its-own-kinds-and-notaios-identity-only-from-its-deployment.md
+      - "ADR-0042: Read access is bounded to GET and HEAD": adr/0042-read-access-is-bounded-to-get-and-head.md
+      - "ADR-0043: A ceiling serial never goes backwards": adr/0043-a-ceiling-serial-never-goes-backwards.md
       - "ADR-0044: The verifier bounds an envelope before it decodes it": adr/0044-the-verifier-bounds-an-envelope-before-it-decodes-it.md
       - "ADR-0045: A signed envelope is verified before it is published": adr/0045-a-signed-envelope-is-verified-before-it-is-published.md
   - Reference:

@@ -145,7 +145,37 @@ Keep this in a script in the policy repository, so every signature follows the s
 `verify` with `--insecure-ignore-tlog` warns that skipping the transparency log is insecure.
 Security's signatures have no log entry by design, so that warning is expected.
 
-## 3. Flux verifies the sources
+## 3. Give every ceiling a serial
+
+A signature says who signed an artifact, not that it is the newest. Flux follows a tag, so whoever
+can move the tag in the registry can point it at any ceiling Security ever signed, and Flux applies
+it. notaio closes that for ceilings with a serial:
+
+- Each ExposureCeiling carries `sandbox.firestoned.io/ceiling-serial: "<n>"` in its annotations,
+  a decimal integer from 1 up. It is part of the artifact, so Security's signature covers it.
+- Every change to a ceiling raises its serial. To undo a change, make a new one with a higher
+  serial; never go back to a lower one.
+- notaio records the highest serial it has accepted in the policy's `status.ceilingSerial` and
+  refuses a ceiling below it, or one without a serial once one was recorded:
+  `Ready=False, CeilingSerialBelowRecorded`, nothing new published.
+
+In the policy repository, check it on every pull request: a CI step that compares each changed
+ceiling's serial with the default branch and fails when a ceiling's content changed without a
+higher serial, or a serial went down. Security's signing script checks it again before signing:
+every serial in the artifact at least as high as in the ceilings currently at `latest`. The script
+signs CI's digest, so it checks the serial; it cannot set it.
+
+Then close what the serial does not cover, in the registry, where nothing in either repository can:
+
+1. Limit write access to both packages to the publishing workflow. Nobody's personal token needs
+   to push to them.
+2. Make the content tags immutable, so a digest, once tagged, keeps its tag.
+3. Alert when `latest` resolves to a new digest without a matching publish run.
+
+The `policies` artifact has no serial: a rollback of it can bring back an older policy or remove a
+newer one, but never past the current ceilings. The registry steps above are what protect it.
+
+## 4. Flux verifies the sources
 
 Two Secrets in `flux-system`, created by hand, never in git:
 
@@ -191,7 +221,7 @@ Merge these alone first and check both report `Ready=True` and `SourceVerified=T
 verification needs source-controller to reach Sigstore's public trust root, which Flux's default
 egress policy allows.
 
-## 4. Move the namespaces over, without a gap
+## 5. Move the namespaces over, without a gap
 
 Done in this order, nothing is deleted or recreated and no policy changes version:
 
@@ -320,6 +350,7 @@ reviewed path.
 | A ceiling change merged, not yet signed by Security | the `ceilings` source `SourceVerified=False`, `no matching signatures were found`; the previous ceiling stays applied |
 | Security signs it | applied at the next interval |
 | An artifact pushed to `policies:latest` without CI | `SourceVerified=False`, `no signatures found`; the last signed one stays applied |
+| `ceilings:latest` moved back to an older signed digest | Flux applies it; every policy whose ceiling went below its recorded serial is `Ready=False, CeilingSerialBelowRecorded` and publishes nothing new until `latest` points at the newest artifact again |
 
 A refused source leaves the cluster as it was: Flux keeps the last verified artifact and applies
 nothing new. Restore a tag that was moved to an unsigned digest with `flux tag artifact

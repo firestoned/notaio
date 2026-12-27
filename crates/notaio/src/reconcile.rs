@@ -276,6 +276,8 @@ pub async fn reconcile_policy(policy: Arc<SandboxPolicy>, ctx: Arc<Ctx>) -> Resu
         ceilings: &ctx.ceilings,
         audiences: catalog.as_ref(),
         includes: &namespace_policies,
+        // The highest ceiling serial accepted for this policy, notaio's own record (ADR-0043).
+        prev_ceiling_serial: prev.ceiling_serial,
     });
     for f in &out.findings {
         tracing::debug!(policy = %name, namespace = %ns, code = f.code, path = %f.path, "{}", f.message);

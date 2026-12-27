@@ -26,6 +26,8 @@ spec:
     - name: internal-git
       access: Read
       scopes: ["repo:read"]
+      rules:
+        - { method: GET, path: "/repos/**" }
   egress: []
   tools: []
 "#;

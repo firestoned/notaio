@@ -593,3 +593,320 @@ fn l043_a_ceiling_list_past_its_bound_is_refused_before_any_lookup() {
 fn l043_is_in_the_rule_table() {
     assert!(RULES.iter().any(|(c, _)| *c == "L043"));
 }
+
+// L044 (ADR-0042): `access: Read` bounds methods to GET and HEAD.
+
+fn read_grant(rules: &[(&str, &str)]) -> AudienceGrant {
+    AudienceGrant {
+        name: "internal-api".into(),
+        access: Access::Read,
+        scopes: vec![],
+        ttl_seconds: None,
+        endpoints: vec!["api.foo.io:443".into()],
+        rules: rules
+            .iter()
+            .map(|(m, p)| EndpointRule {
+                method: (*m).into(),
+                path: (*p).into(),
+            })
+            .collect(),
+    }
+}
+
+fn rules(pairs: &[(&str, &str)]) -> Vec<EndpointRule> {
+    read_grant(pairs).rules
+}
+
+fn l044(f: &[Finding]) -> Vec<&str> {
+    f.iter()
+        .filter(|f| f.code == "L044")
+        .map(|f| f.path.as_str())
+        .collect()
+}
+
+#[test]
+fn read_access_with_a_write_method_is_refused() {
+    for method in [
+        "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE", "*", "post",
+    ] {
+        let g = read_grant(&[("GET", "/repos/**"), (method, "/repos/**")]);
+        let f = lint_read_access("audiences[0]", &g, None);
+        assert_eq!(l044(&f), ["audiences[0].rules[1]"], "{method}");
+        assert!(has_errors(&f), "{method} is an error, not a warning");
+    }
+}
+
+#[test]
+fn read_access_with_get_and_head_passes_in_any_case() {
+    let g = read_grant(&[
+        ("GET", "/a/**"),
+        ("HEAD", "/a/**"),
+        ("get", "/b"),
+        ("Head", "/b"),
+    ]);
+    assert!(lint_read_access("audiences[0]", &g, None).is_empty());
+}
+
+#[test]
+fn write_access_is_not_bounded_by_l044() {
+    let mut g = read_grant(&[("DELETE", "/**")]);
+    g.access = Access::Write;
+    assert!(lint_read_access("audiences[0]", &g, None).is_empty());
+    g.rules.clear();
+    assert!(lint_read_access("audiences[0]", &g, None).is_empty());
+}
+
+#[test]
+fn read_access_with_empty_rules_over_a_writable_definition_is_refused() {
+    let g = read_grant(&[]);
+    for def in [
+        rules(&[("GET", "/**"), ("POST", "/v1/messages")]),
+        rules(&[("*", "/**")]),
+        // A definition with no rules means every method and path.
+        vec![],
+    ] {
+        let f = lint_read_access("audiences[0]", &g, Some(&def));
+        assert_eq!(l044(&f), ["audiences[0].rules"], "{def:?}");
+    }
+}
+
+#[test]
+fn read_access_with_empty_rules_and_no_definition_is_refused() {
+    // Without definitions, an empty `rules` is every method and path.
+    let f = lint_read_access("audiences[0]", &read_grant(&[]), None);
+    assert_eq!(l044(&f), ["audiences[0].rules"]);
+}
+
+#[test]
+fn read_access_with_empty_rules_over_a_read_only_definition_passes() {
+    let def = rules(&[("GET", "/v2/**"), ("HEAD", "/v2/**")]);
+    assert!(lint_read_access("audiences[0]", &read_grant(&[]), Some(&def)).is_empty());
+}
+
+#[test]
+fn read_access_allows_a_git_fetch() {
+    // git's smart-HTTP fetch is a POST to `.../git-upload-pack`: a read sent as POST.
+    for (m, p) in [
+        ("POST", "/firestoned/*/git-upload-pack"),
+        ("post", "/org/repo.git/git-upload-pack"),
+        ("POST", "/**/git-upload-pack"),
+    ] {
+        let g = read_grant(&[("GET", "/firestoned/*/info/refs"), (m, p)]);
+        let f = lint_read_access("audiences[0]", &g, None);
+        assert!(f.is_empty(), "{m} {p}: {f:?}");
+    }
+}
+
+#[test]
+fn read_access_refuses_what_only_looks_like_a_git_fetch() {
+    for (m, p) in [
+        // A push is a write.
+        ("POST", "/org/repo/git-receive-pack"),
+        // The last segment must be exactly `git-upload-pack`, never a glob that covers more.
+        ("POST", "/org/repo/git-upload-pack/more"),
+        ("POST", "/org/repo/git-upload-pack*"),
+        ("POST", "/org/repo/*"),
+        ("POST", "/org/**"),
+        ("POST", "/org/repo/git-upload-packs"),
+        ("POST", "/org/repo/x-git-upload-pack"),
+        ("POST", "git-upload-pack"),
+        // Only POST: other write methods never get the exception.
+        ("PUT", "/org/repo/git-upload-pack"),
+        ("*", "/org/repo/git-upload-pack"),
+    ] {
+        let g = read_grant(&[(m, p)]);
+        let f = lint_read_access("audiences[0]", &g, None);
+        assert_eq!(l044(&f), ["audiences[0].rules[0]"], "{m} {p}");
+    }
+}
+
+#[test]
+fn read_access_with_empty_rules_over_a_fetch_only_definition_passes() {
+    let def = rules(&[
+        ("GET", "/org/*/info/refs"),
+        ("POST", "/org/*/git-upload-pack"),
+    ]);
+    assert!(lint_read_access("audiences[0]", &read_grant(&[]), Some(&def)).is_empty());
+}
+
+#[test]
+fn exposed_read_only_is_true_only_when_every_rule_reads() {
+    let fetch = rules(&[
+        ("GET", "/org/*/info/refs"),
+        ("POST", "/org/*/git-upload-pack"),
+    ]);
+    assert!(exposed_read_only(&fetch, None));
+    assert!(exposed_read_only(&[], Some(&fetch)));
+    assert!(!exposed_read_only(
+        &rules(&[("POST", "/org/*/git-receive-pack")]),
+        None
+    ));
+    assert!(!exposed_read_only(
+        &rules(&[("GET", "/"), ("*", "/")]),
+        None
+    ));
+    // Empty all the way down is every method.
+    assert!(!exposed_read_only(&[], None));
+    assert!(!exposed_read_only(&[], Some(&[])));
+}
+
+#[test]
+fn a_read_ceiling_allows_a_git_fetch_and_nothing_else_as_post() {
+    let c = read_ceiling();
+    let f = lint_exposure(
+        &exposing_read_only(&["GET", "POST"], true),
+        Some(&c),
+        DataScope::Internal,
+    );
+    assert!(!has_errors(&f), "{f:?}");
+    // POST from anything but a git fetch is refused, and read_only never lets other methods by.
+    for (methods, read_only) in [
+        (&["GET", "POST"][..], false),
+        (&["GET", "DELETE"][..], true),
+    ] {
+        let f = lint_exposure(
+            &exposing_read_only(methods, read_only),
+            Some(&c),
+            DataScope::Internal,
+        );
+        assert!(
+            f.iter()
+                .any(|f| f.code == "L014" && f.path == "audiences[internal-api].methods"),
+            "{methods:?} {read_only}: {f:?}"
+        );
+    }
+}
+
+#[test]
+fn exposed_methods_come_from_the_grant_then_the_definition() {
+    let grant = rules(&[("get", "/a"), ("HEAD", "/a"), ("GET", "/b")]);
+    assert_eq!(exposed_methods(&grant, None), ["GET", "HEAD"]);
+    let def = rules(&[("POST", "/x"), ("GET", "/y")]);
+    assert_eq!(exposed_methods(&[], Some(&def)), ["GET", "POST"]);
+    // Empty all the way down is every method.
+    assert_eq!(exposed_methods(&[], None), ["*"]);
+    assert_eq!(exposed_methods(&[], Some(&[])), ["*"]);
+    // A `*` rule is every method, whatever else is listed.
+    assert_eq!(
+        exposed_methods(&rules(&[("GET", "/"), ("*", "/")]), None),
+        ["*"]
+    );
+}
+
+fn read_ceiling() -> ExposureCeilingSpec {
+    ExposureCeilingSpec {
+        audiences: vec![CeilingAudience {
+            name: "internal-api".into(),
+            access: Access::Read,
+            max_ttl_seconds: 300,
+            endpoints: vec!["api.foo.io:443".into()],
+            data_scope: None,
+            traps: Default::default(),
+        }],
+        egress_hosts: vec![],
+        tools: vec![],
+        max_lease_seconds: 3600,
+        approvals: vec![sandboxpolicy_api::Approval {
+            role: Role::Security,
+            reference: "https://example.com/pr/2".into(),
+        }],
+    }
+}
+
+fn exposing(methods: &[&str]) -> MaxExposure {
+    exposing_read_only(methods, false)
+}
+
+fn exposing_read_only(methods: &[&str], read_only: bool) -> MaxExposure {
+    MaxExposure {
+        audiences: vec![sandboxpolicy_api::ExposedAudience {
+            name: "internal-api".into(),
+            access: Access::Read,
+            ttl_seconds: 300,
+            endpoints: vec!["api.foo.io:443".into()],
+            methods: methods.iter().map(|m| (*m).to_string()).collect(),
+            read_only,
+        }],
+        ..MaxExposure::default()
+    }
+}
+
+#[test]
+fn a_read_ceiling_refuses_an_exposed_write_method() {
+    let c = read_ceiling();
+    let ok = lint_exposure(&exposing(&["GET", "HEAD"]), Some(&c), DataScope::Internal);
+    assert!(!has_errors(&ok), "{ok:?}");
+    for m in ["POST", "*", "DELETE"] {
+        let f = lint_exposure(&exposing(&["GET", m]), Some(&c), DataScope::Internal);
+        assert!(
+            f.iter()
+                .any(|f| f.code == "L014" && f.path == "audiences[internal-api].methods"),
+            "{m}: {f:?}"
+        );
+    }
+}
+
+#[test]
+fn a_write_ceiling_allows_any_exposed_method() {
+    let mut c = read_ceiling();
+    c.audiences[0].access = Access::Write;
+    let f = lint_exposure(&exposing(&["*"]), Some(&c), DataScope::Internal);
+    assert!(!has_errors(&f), "{f:?}");
+}
+
+#[test]
+fn l044_is_in_the_rule_table() {
+    assert!(RULES.iter().any(|(c, _)| *c == "L044"));
+}
+
+// L045 (ADR-0043): a ceiling's serial is a decimal integer from 1 to 2^53 - 1.
+
+fn ceiling_with_serial(serial: Option<&str>) -> sandboxpolicy_api::ExposureCeiling {
+    let mut c = sandboxpolicy_api::ExposureCeiling::new("agent", read_ceiling());
+    if let Some(s) = serial {
+        c.metadata.annotations = Some(BTreeMap::from([(
+            sandboxpolicy_api::ANN_CEILING_SERIAL.to_string(),
+            s.to_string(),
+        )]));
+    }
+    c
+}
+
+#[test]
+fn a_ceiling_serial_is_read_from_its_annotation() {
+    assert_eq!(ceiling_serial(&ceiling_with_serial(None)), Ok(None));
+    assert_eq!(ceiling_serial(&ceiling_with_serial(Some("1"))), Ok(Some(1)));
+    assert_eq!(
+        ceiling_serial(&ceiling_with_serial(Some("9007199254740991"))),
+        Ok(Some(9_007_199_254_740_991))
+    );
+}
+
+#[test]
+fn a_malformed_ceiling_serial_is_refused() {
+    for bad in [
+        "",
+        "0",
+        "-1",
+        "+1",
+        " 1",
+        "1 ",
+        "01",
+        "1.0",
+        "0x10",
+        "one",
+        "9007199254740992",
+        "18446744073709551616",
+    ] {
+        let Err(f) = ceiling_serial(&ceiling_with_serial(Some(bad))) else {
+            panic!("{bad:?} was accepted");
+        };
+        assert_eq!(f.code, "L045", "{bad:?}");
+        assert_eq!(f.severity, Severity::Error, "{bad:?}");
+    }
+}
+
+#[test]
+fn l045_is_in_the_rule_table() {
+    assert!(RULES.iter().any(|(c, _)| *c == "L045"));
+}

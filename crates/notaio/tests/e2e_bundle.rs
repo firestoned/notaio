@@ -15,7 +15,9 @@ use jiff::Timestamp;
 use k8s_openapi::api::core::v1::ConfigMap;
 use kube::api::{DeleteParams, Patch, PatchParams, PostParams};
 use kube::{Api, ResourceExt};
-use sandboxpolicy_api::{ExposureCeiling, GrantPhase, KnobGrant, SandboxPolicy};
+use sandboxpolicy_api::{
+    ExposureCeiling, GrantPhase, KnobGrant, SandboxPolicy, ANN_CEILING_SERIAL,
+};
 use sandboxpolicy_bundle::floor::{accept, FileFloor};
 use sandboxpolicy_bundle::{
     verify_bundle, BundleError, BundlePayload, Ed25519Signer, Envelope, Signer, TrustedKeys,
@@ -466,6 +468,109 @@ async fn a_forged_version_annotation_is_ignored_and_reported() {
     let payload2 = verify_bundle(&env2, &trusted_keys(), &VerifyOptions::at(Timestamp::now()))
         .expect("bundle verifies");
     assert_eq!(payload2.meta.version, v2);
+
+    policies
+        .delete(&name, &DeleteParams::default())
+        .await
+        .expect("delete SandboxPolicy");
+    ceilings
+        .delete(&name, &DeleteParams::default())
+        .await
+        .expect("delete ExposureCeiling");
+}
+
+/// Sets the ceiling's serial annotation (ADR-0043) to `serial`.
+async fn set_ceiling_serial(ceilings: &Api<ExposureCeiling>, name: &str, serial: &str) {
+    ceilings
+        .patch(
+            name,
+            &PatchParams::default(),
+            &Patch::Merge(serde_json::json!({
+                "metadata": { "annotations": { ANN_CEILING_SERIAL: serial } }
+            })),
+        )
+        .await
+        .expect("patch the ceiling serial");
+}
+
+/// ADR-0043: the highest ceiling serial is recorded in the policy's status, which only a cluster
+/// can show persists (the field must be in the CRD's status schema), and a ceiling that goes below
+/// it publishes nothing until a serial at least as high returns.
+#[tokio::test]
+#[ignore = "needs a kind cluster: make kind-e2e-bundle"]
+async fn a_ceiling_serial_below_the_record_publishes_nothing() {
+    let client = client().await;
+    let ns = policy_namespace();
+    let policies: Api<SandboxPolicy> = Api::namespaced(client.clone(), &ns);
+    let ceilings: Api<ExposureCeiling> = Api::namespaced(client.clone(), &ns);
+    let cms: Api<ConfigMap> = Api::namespaced(client.clone(), &ns);
+    let name = unique_name("serial");
+
+    let mut c = hardened_ceiling(&name, &ns);
+    c["metadata"]["annotations"] = serde_json::json!({ ANN_CEILING_SERIAL: "2" });
+    let ceiling: ExposureCeiling =
+        serde_json::from_value(c).expect("fixture is an ExposureCeiling");
+    ceilings
+        .create(&PostParams::default(), &ceiling)
+        .await
+        .expect("create ExposureCeiling");
+    let policy: SandboxPolicy =
+        serde_json::from_value(hardened_policy(&name, &ns)).expect("fixture is a SandboxPolicy");
+    policies
+        .create(&PostParams::default(), &policy)
+        .await
+        .expect("create SandboxPolicy");
+
+    // 1. Published, and the serial recorded in status.
+    let p1 = wait_published(&policies, &name, 0).await;
+    let s1 = p1.status.expect("status");
+    assert_eq!(s1.ceiling_serial, Some(2), "the serial was not recorded");
+    let v1 = s1.bundle_version.expect("bundle version");
+
+    // 2. An older ceiling comes back: refused, the record and the published version unchanged.
+    set_ceiling_serial(&ceilings, &name, "1").await;
+    let refused = wait_for(
+        &format!("{name} refused as CeilingSerialBelowRecorded"),
+        || {
+            let policies = policies.clone();
+            let name = name.clone();
+            async move {
+                let s = policies.get(&name).await.ok()?.status?;
+                s.conditions
+                    .iter()
+                    .any(|c| {
+                        c.type_ == "Ready"
+                            && c.status == "False"
+                            && c.reason == "CeilingSerialBelowRecorded"
+                    })
+                    .then_some(s)
+            }
+        },
+    )
+    .await;
+    assert_eq!(refused.ceiling_serial, Some(2), "the record moved down");
+    let cm = cms
+        .get(&bundle_object_name(&name))
+        .await
+        .expect("the last bundle is kept");
+    assert_eq!(
+        cm.annotations().get(ANN_VERSION).map(String::as_str),
+        Some(v1.to_string().as_str())
+    );
+
+    // 3. A newer serial publishes again and raises the record.
+    set_ceiling_serial(&ceilings, &name, "3").await;
+    wait_for(&format!("{name} Ready with ceiling serial 3"), || {
+        let policies = policies.clone();
+        let name = name.clone();
+        async move {
+            let s = policies.get(&name).await.ok()?.status?;
+            (condition_true(&s.conditions, "Ready", Some("Published"))
+                && s.ceiling_serial == Some(3))
+            .then_some(())
+        }
+    })
+    .await;
 
     policies
         .delete(&name, &DeleteParams::default())

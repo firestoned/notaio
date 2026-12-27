@@ -7,7 +7,7 @@ use crate::builtin;
 use crate::ceilings::Ceilings;
 use sandboxpolicy_api::{
     Approval, ExposureCeiling, ExposureCeilingSpec, SandboxPolicy, SandboxPolicySpec,
-    SandboxProfile, Subjects,
+    SandboxProfile, Subjects, ANN_CEILING_SERIAL,
 };
 use sandboxpolicy_types::Role;
 
@@ -57,14 +57,30 @@ fn ceiling() -> ExposureCeiling {
 }
 
 fn run(prev: Option<(u64, &str)>) -> EvalOutput {
-    let p = policy();
+    run_serial(&policy(), prev, None, None)
+}
+
+/// Evaluate `p` with `recorded` as the highest ceiling serial status holds and `serial` as the
+/// ceiling's annotation, if any (ADR-0043).
+fn run_serial(
+    p: &SandboxPolicy,
+    prev: Option<(u64, &str)>,
+    recorded: Option<u64>,
+    serial: Option<&str>,
+) -> EvalOutput {
     let mut profile = SandboxProfile::new("hardened", builtin::profile("hardened").unwrap());
     profile.metadata.generation = Some(1);
-    let c = ceiling();
+    let mut c = ceiling();
+    if let Some(s) = serial {
+        c.metadata.annotations = Some(std::collections::BTreeMap::from([(
+            ANN_CEILING_SERIAL.to_string(),
+            s.to_string(),
+        )]));
+    }
     let ceilings = Ceilings::default();
     evaluate(&EvalInput {
         now: now(),
-        policy: &p,
+        policy: p,
         profile: Some(&profile),
         exposure_ceiling: Some(&c),
         grants: &[],
@@ -75,6 +91,7 @@ fn run(prev: Option<(u64, &str)>) -> EvalOutput {
         ceilings: &ceilings,
         audiences: None,
         includes: &[],
+        prev_ceiling_serial: recorded,
     })
 }
 
@@ -113,4 +130,120 @@ fn keepable_version_is_bounded_by_max_safe() {
     assert_eq!(keepable_version(MAX_SAFE_INTEGER), Some(MAX_SAFE_INTEGER));
     assert_eq!(keepable_version(MAX_SAFE_INTEGER + 1), None);
     assert_eq!(keepable_version(u64::MAX), None);
+}
+
+// ADR-0043: a ceiling's serial never goes backwards.
+
+#[test]
+fn a_ceiling_with_a_lower_serial_than_recorded_publishes_nothing() {
+    let o = run_serial(&policy(), None, Some(7), Some("6"));
+    assert!(
+        o.bundle.is_none(),
+        "a ceiling that went backwards signed a bundle"
+    );
+    assert_eq!(ready_reason(&o), REASON_CEILING_SERIAL_BELOW_RECORDED);
+    assert_eq!(
+        o.status.ceiling_serial,
+        Some(7),
+        "the record never moves down"
+    );
+    assert!(
+        o.status.max_exposure.is_some(),
+        "the exposure is still reported"
+    );
+}
+
+#[test]
+fn a_ceiling_with_no_serial_after_a_recorded_one_publishes_nothing() {
+    // An artifact from before the serial was adopted holds ceilings with none.
+    let o = run_serial(&policy(), None, Some(1), None);
+    assert!(o.bundle.is_none());
+    assert_eq!(ready_reason(&o), REASON_CEILING_SERIAL_BELOW_RECORDED);
+    assert_eq!(o.status.ceiling_serial, Some(1));
+}
+
+#[test]
+fn a_ceiling_with_the_recorded_serial_publishes_and_keeps_the_record() {
+    let o = run_serial(&policy(), None, Some(7), Some("7"));
+    assert!(o.bundle.is_some(), "{:?}", o.status.conditions);
+    assert_eq!(o.status.ceiling_serial, Some(7));
+}
+
+#[test]
+fn a_higher_ceiling_serial_raises_the_record() {
+    let o = run_serial(&policy(), None, Some(7), Some("8"));
+    assert!(o.bundle.is_some(), "{:?}", o.status.conditions);
+    assert_eq!(o.status.ceiling_serial, Some(8));
+}
+
+#[test]
+fn a_first_ceiling_serial_starts_the_record() {
+    let o = run_serial(&policy(), None, None, Some("3"));
+    assert!(o.bundle.is_some(), "{:?}", o.status.conditions);
+    assert_eq!(o.status.ceiling_serial, Some(3));
+}
+
+#[test]
+fn no_serial_and_no_record_publishes_as_before() {
+    let o = run_serial(&policy(), None, None, None);
+    assert!(o.bundle.is_some(), "{:?}", o.status.conditions);
+    assert_eq!(o.status.ceiling_serial, None);
+}
+
+#[test]
+fn a_malformed_ceiling_serial_publishes_nothing() {
+    let o = run_serial(&policy(), None, None, Some("01"));
+    assert!(o.bundle.is_none());
+    assert_eq!(ready_reason(&o), "CeilingNotApproved");
+    assert!(
+        o.findings.iter().any(|f| f.code == "L045"),
+        "{:?}",
+        o.findings
+    );
+    assert_eq!(o.status.ceiling_serial, None);
+}
+
+#[test]
+fn a_malformed_ceiling_serial_keeps_the_record() {
+    let o = run_serial(&policy(), None, Some(4), Some("x"));
+    assert!(o.bundle.is_none());
+    assert_eq!(o.status.ceiling_serial, Some(4));
+}
+
+#[test]
+fn an_invalid_policy_keeps_the_recorded_serial() {
+    let mut p = policy();
+    p.spec.tools = vec![sandboxpolicy_types::ToolRef {
+        name: "t".into(),
+        manifest_digest: "not-a-digest".into(),
+    }];
+    let o = run_serial(&p, None, Some(5), Some("9"));
+    assert!(o.bundle.is_none());
+    assert_eq!(
+        o.status.ceiling_serial,
+        Some(5),
+        "only a ceiling that was compared moves it"
+    );
+}
+
+#[test]
+fn a_raised_record_survives_a_ceiling_that_does_not_cover_the_policy() {
+    // The serial is the ceiling's freshness, decided before coverage: a newer ceiling that is
+    // narrower than the policy still raises the record, so the older, wider one cannot return.
+    let mut p = policy();
+    p.spec.audiences = vec![sandboxpolicy_types::AudienceGrant {
+        name: "not-approved".into(),
+        access: sandboxpolicy_types::Access::Read,
+        scopes: vec![],
+        ttl_seconds: None,
+        endpoints: vec![],
+        rules: vec![sandboxpolicy_types::EndpointRule {
+            method: "GET".into(),
+            path: "/".into(),
+        }],
+    }];
+    let o = run_serial(&p, None, Some(2), Some("3"));
+    assert!(o.bundle.is_none());
+    assert_eq!(ready_reason(&o), "ExposureAboveCeiling");
+    assert_eq!(o.status.ceiling_serial, Some(3));
 }

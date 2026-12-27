@@ -567,6 +567,9 @@ fn lint_policy(
         ceilings,
         audiences,
         includes: policies,
+        // A lint run has no history: a ceiling's serial is checked for its shape (L045), never
+        // against a record (ADR-0043).
+        prev_ceiling_serial: None,
     });
 
     let condition = |t: &str| out.status.conditions.iter().find(|c| c.type_ == t);

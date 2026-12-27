@@ -12,10 +12,12 @@ kind: ExposureCeiling
 metadata:
   name: agent-default        # the policy's name
   namespace: sandboxes
+  annotations:
+    sandbox.firestoned.io/ceiling-serial: "1"   # raised on every change, see below
 spec:
   audiences:
     - name: internal-git
-      access: Read           # Write would allow Read too
+      access: Read           # GET, HEAD and git fetch; Write allows any method
       maxTtlSeconds: 300
       endpoints: ["git.foo.io:443"]   # where its token may be used
       dataScope: Internal    # LabOnly lets a Lab policy expose it; unset means Internal
@@ -39,13 +41,41 @@ included, and compares it with the ceiling:
 | --- | --- | --- |
 | No ceiling with the policy's name | `L015` | `NoApprovedCeiling` |
 | The ceiling has no `Security` approval | `L016` | `CeilingNotApproved` |
-| An audience, an audience endpoint, a host or a tool the ceiling does not list, more access or a longer token than it allows, or a longer lease | `L014` | `ExposureAboveCeiling` |
+| An audience, an audience endpoint, a host or a tool the ceiling does not list, more access or a longer token than it allows, a method other than `GET` or `HEAD` on an audience it approves as `Read`, or a longer lease | `L014` | `ExposureAboveCeiling` |
+| A serial annotation that is not a decimal integer from 1 to 2^53 - 1 | `L045` | `CeilingNotApproved` |
+| A serial below the one recorded for the policy, or none once one was recorded | none (needs the cluster's record) | `CeilingSerialBelowRecorded` |
 | A policy on a `LabOnly` profile exposes an audience the ceiling does not classify `LabOnly` | `L020` | `ExposureAboveCeiling` |
 | A ceiling list past its bound: more than 160 audiences, 16 endpoints on one audience, 320 egress hosts, 320 tools or 16 approvals (five times a policy's lists, so a composite fits). Nothing else is checked against it | `L043` | `ExposureAboveCeiling` |
 
 In each case nothing new is published, and `maxExposure` is still reported so the approvers can see
 exactly what they are being asked to approve. The same check runs in `notaio lint` on the policy
 repository's pull requests, so a change that would not publish fails review first.
+
+## Read means reads
+
+`status.maxExposure` lists, for each audience, the `methods` the sandbox may call there: from the
+grant's rules, or from its definition's when the grant has none, and `*` for every method. An
+audience the ceiling approves as `Read` may expose `GET` and `HEAD`, and `POST` only for a git
+fetch (a path whose last segment is `git-upload-pack`, git's read-only clone and fetch), which
+`maxExposure` shows as `readOnly: true`. The policy is held to the
+same rule on its own (`L044`), so approving `Read` approves reads, whatever the rules say later.
+
+## The serial
+
+A ceiling carries a serial in the annotation `sandbox.firestoned.io/ceiling-serial`, raised on
+every change to it. notaio records the highest serial it has accepted in the policy's
+`status.ceilingSerial` and refuses a ceiling below it, or one without a serial once one was
+recorded. A signature says who approved a ceiling, not that nothing newer exists: when ceilings
+are delivered as signed artifacts, every ceiling ever signed still verifies, and the serial is
+what stops an older, wider one from coming back through the registry.
+
+- A ceiling with no serial, on a policy with no record, is checked as before. The first serial
+  starts the record.
+- To undo a ceiling change, make a new change with a higher serial. Never reuse a lower one.
+- The record is on the policy: deleting and recreating the ceiling keeps it; deleting and
+  recreating the policy starts over, as its bundle version series does.
+- A serial set too high by mistake is fixed by a ceiling at or above it, or by recreating the
+  policy.
 
 ## Tripwire body checks
 

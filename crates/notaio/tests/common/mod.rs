@@ -177,7 +177,9 @@ pub fn hardened_policy(name: &str, namespace: &str) -> Value {
             "profileRef": "hardened",
             "subjects": { "groups": ["00000000-0000-0000-0000-000000000000"] },
             "audiences": [
-                { "name": "internal-git", "access": "Read", "scopes": ["repo:read"] }
+                // A `Read` grant lists GET or HEAD rules (L044, ADR-0042).
+                { "name": "internal-git", "access": "Read", "scopes": ["repo:read"],
+                  "rules": [{ "method": "GET", "path": "/repos/**" }] }
             ],
             "egress": [],
             "tools": []

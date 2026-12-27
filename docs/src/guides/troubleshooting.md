@@ -22,7 +22,8 @@ message is `passes every lint rule`. `notaio lint` reports the same warnings bef
 | `InvalidProfile` | The profile fails lint. | `kubectl describe sandboxprofile <name>`: its `Valid` condition has the findings. Fix the profile; every policy using it recovers. |
 | `InvalidPolicy` | The policy breaks a rule against its effective knobs. | The message lists each finding with its code and field. Run `notaio lint` on the file. |
 | `NoApprovedCeiling` | No ExposureCeiling with the policy's name and namespace. | Add one, approved by Security: [Approve an exposure ceiling](approve-a-ceiling.md). |
-| `CeilingNotApproved` | The ceiling has no `Security` approval. | Add the approval, with its reference. |
+| `CeilingNotApproved` | The ceiling has no `Security` approval, or its `sandbox.firestoned.io/ceiling-serial` is not a decimal integer from 1 up (`L045`). | Add the approval, with its reference; write the serial as a plain number in quotes. |
+| `CeilingSerialBelowRecorded` | The ceiling's serial is below the policy's `status.ceilingSerial`, or it has none once one was recorded: an older ceiling was applied. | Find out how: with signed delivery, whether the ceilings tag was moved to an older artifact. Restore the newest ceiling, or publish one with a serial at least as high. Never lower `status.ceilingSerial` to make it pass. |
 | `ExposureAboveCeiling` | The policy, grants included, reaches more than its ceiling. | Compare `status.maxExposure` with the ceiling; narrow the policy, or widen the ceiling with Security. A new grant is a common cause. |
 | `NotCanonical` | The content has a number RFC 8785 cannot represent exactly. | Look for a value above 2^53 or a fraction; budgets are the usual place. |
 | `NoSigner` | No signer is configured. | The Deployment has neither `NOTAIO_OPENBAO_ADDR` nor a development key. See [Install](install.md). |

@@ -17,7 +17,7 @@ use sandboxpolicy_bundle::{
     BundleAudience, BundleContent, BundleEgress, BundleError, BundleMeta, BundlePayload,
     BundleTool, IncludeRef, PolicyRef, ProfileRef, Subjects,
 };
-use sandboxpolicy_types::{Access, AudienceGrant, KnobId, Step};
+use sandboxpolicy_types::{Access, AudienceGrant, EndpointRule, KnobId, Step};
 use sha2::{Digest, Sha256};
 
 use crate::audience::{lint_definitions_against_ceiling, lint_grants, AudienceCatalog};
@@ -49,6 +49,10 @@ pub struct EvalInput<'a> {
     /// Policies this one may include (ADR-0023): those it names are picked by name from the ones
     /// in its own namespace, and the rest are ignored. Empty for a policy with no `includes`.
     pub includes: &'a [SandboxPolicy],
+    /// The highest ceiling serial accepted for this policy so far (`status.ceilingSerial`,
+    /// ADR-0043). A ceiling below it publishes nothing. `None` when nothing was recorded, and
+    /// always in `notaio lint`, which has no history.
+    pub prev_ceiling_serial: Option<u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -75,6 +79,10 @@ pub struct EvalOutput {
 pub const REASON_INCLUDE_NOT_FOUND: &str = "IncludeNotFound";
 /// The `Ready` reason for a valid policy with `publish: false` (ADR-0023, decision 8).
 pub const REASON_NOT_PUBLISHED: &str = "NotPublished";
+
+/// The `Ready` reason when the policy's ceiling carries a lower serial than the one recorded for
+/// it, or none once one was recorded: an older ceiling has come back (ADR-0043).
+pub const REASON_CEILING_SERIAL_BELOW_RECORDED: &str = "CeilingSerialBelowRecorded";
 
 /// The `Ready` reason when no further bundle version can be issued.
 pub const REASON_VERSION_EXHAUSTED: &str = "VersionExhausted";
@@ -153,7 +161,22 @@ fn full_knobs(effective: &BTreeMap<KnobId, Step>) -> BTreeMap<KnobId, Step> {
         .collect()
 }
 
-fn exposure(c: &BundleContent) -> MaxExposure {
+/// The rules of the definition `name` resolves to from `ns`, when definitions are configured and
+/// it resolves (ADR-0020). An unresolved one is L027's.
+fn definition_rules<'c>(
+    catalog: Option<&AudienceCatalog<'c>>,
+    ns: &str,
+    name: &str,
+) -> Option<&'c [EndpointRule]> {
+    catalog?
+        .resolve(ns, name)
+        .ok()
+        .map(|a| a.spec.definition.rules.as_slice())
+}
+
+/// What the compiled content exposes. The methods of a grant with no rules come from its
+/// definition, when definitions are configured (ADR-0042).
+fn exposure(c: &BundleContent, catalog: Option<&AudienceCatalog<'_>>, ns: &str) -> MaxExposure {
     MaxExposure {
         audiences: c
             .audiences
@@ -163,6 +186,11 @@ fn exposure(c: &BundleContent) -> MaxExposure {
                 access: a.access,
                 ttl_seconds: a.ttl_seconds.unwrap_or(0),
                 endpoints: a.endpoints.clone(),
+                methods: lint::exposed_methods(&a.rules, definition_rules(catalog, ns, &a.name)),
+                read_only: lint::exposed_read_only(
+                    &a.rules,
+                    definition_rules(catalog, ns, &a.name),
+                ),
             })
             .collect(),
         egress_hosts: c.egress.iter().map(|e| e.endpoint.clone()).collect(),
@@ -280,6 +308,7 @@ pub fn evaluate(input: &EvalInput<'_>) -> EvalOutput {
         observed_generation: generation,
         bundle_version: input.prev_version,
         bundle_digest: input.prev_digest.map(str::to_string),
+        ceiling_serial: input.prev_ceiling_serial,
         ..Default::default()
     };
     let retry = SignedDuration::from_secs(60);
@@ -552,6 +581,18 @@ pub fn evaluate(input: &EvalInput<'_>) -> EvalOutput {
             .collect();
         findings.extend(lint_grants(&compiled, policy_ns, catalog));
     }
+    // L044 (ADR-0042): `Read` is GET and HEAD, an empty `rules` read through the definition. An
+    // unresolved definition is L027's, not repeated here.
+    for (i, g) in spec.audiences.iter().enumerate() {
+        let def = match input.audiences {
+            None => None,
+            Some(catalog) => match catalog.resolve(policy_ns, &g.name) {
+                Ok(a) => Some(a.spec.definition.rules.as_slice()),
+                Err(_) => continue,
+            },
+        };
+        findings.extend(lint::lint_read_access(&format!("audiences[{i}]"), g, def));
+    }
     composed.attribute(&mut findings);
     if has_errors(&findings) {
         let msg = summarize(&findings);
@@ -595,7 +636,7 @@ pub fn evaluate(input: &EvalInput<'_>) -> EvalOutput {
     // The approved ceiling (ADR-0007). Compared on the compiled content, so active grants count.
     // A policy it does not cover publishes nothing new; its exposure is still reported, so the
     // approvers can see what they are being asked to approve.
-    let exposed = exposure(&content);
+    let exposed = exposure(&content, input.audiences, policy_ns);
     // A policy that exists only to be included is checked, never compiled into a bundle, and so
     // needs no ceiling (ADR-0023, decision 8).
     if !spec.publish {
@@ -618,11 +659,45 @@ pub fn evaluate(input: &EvalInput<'_>) -> EvalOutput {
             requeue_after: requeue,
         };
     }
-    let mut gate = lint::lint_exposure(
+    // The ceiling's serial first (ADR-0043): one below the record is an older ceiling come back,
+    // and nothing it says is compared. A serial that is not one is L045, refused with the gate.
+    let mut gate = Vec::new();
+    if let Some(c) = input.exposure_ceiling {
+        match lint::ceiling_serial(c) {
+            Err(f) => gate.push(f),
+            Ok(serial) => {
+                let regressed = input
+                    .prev_ceiling_serial
+                    .is_some_and(|recorded| serial.is_none_or(|s| s < recorded));
+                if regressed {
+                    let msg = format!(
+                        "the ExposureCeiling's serial ({}) is below the highest accepted for this policy ({}): an older ceiling was applied; publish one with a serial at least as high",
+                        serial.map_or_else(|| "none".to_string(), |s| s.to_string()),
+                        input.prev_ceiling_serial.unwrap_or_default(),
+                    );
+                    status.max_exposure = Some(exposed);
+                    status.conditions = vec![
+                        cond("ProfileResolved", true, "Resolved", "profile is valid"),
+                        cond("Valid", true, "Valid", &valid_msg),
+                        cond("Ready", false, REASON_CEILING_SERIAL_BELOW_RECORDED, &msg),
+                    ];
+                    return EvalOutput {
+                        status,
+                        grants,
+                        bundle: None,
+                        findings,
+                        requeue_after: requeue,
+                    };
+                }
+                status.ceiling_serial = status.ceiling_serial.max(serial);
+            }
+        }
+    }
+    gate.extend(lint::lint_exposure(
         &exposed,
         input.exposure_ceiling.map(|c| &c.spec),
         profile.spec.data_scope,
-    );
+    ));
     // A definition opens nothing on its own: its endpoints and lifetime need the ceiling too.
     if let Some(catalog) = input.audiences {
         gate.extend(lint_definitions_against_ceiling(
@@ -635,7 +710,7 @@ pub fn evaluate(input: &EvalInput<'_>) -> EvalOutput {
     if has_errors(&gate) {
         let reason = if input.exposure_ceiling.is_none() {
             "NoApprovedCeiling"
-        } else if gate.iter().any(|f| f.code == "L016") {
+        } else if gate.iter().any(|f| f.code == "L016" || f.code == "L045") {
             "CeilingNotApproved"
         } else {
             "ExposureAboveCeiling"

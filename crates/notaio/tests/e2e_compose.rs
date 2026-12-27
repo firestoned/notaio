@@ -152,7 +152,8 @@ async fn a_composite_is_one_bundle_bounded_by_its_own_ceiling() {
             &git,
             &ns,
             json!({ "audiences": [{ "name": "internal-git", "access": "Read",
-                "scopes": ["repo:read"], "endpoints": ["git.foo.io:443"] }] }),
+                "scopes": ["repo:read"], "endpoints": ["git.foo.io:443"],
+                "rules": [{ "method": "GET", "path": "/repos/**" }] }] }),
         ),
     )
     .await;
@@ -234,7 +235,8 @@ async fn a_composite_is_one_bundle_bounded_by_its_own_ceiling() {
             &PatchParams::default(),
             &Patch::Merge(json!({ "spec": { "audiences": [{ "name": "internal-git",
                 "access": "Read", "scopes": ["repo:read"],
-                "endpoints": ["git.foo.io:443", "git-mirror.foo.io:443"] }] } })),
+                "endpoints": ["git.foo.io:443", "git-mirror.foo.io:443"],
+                "rules": [{ "method": "GET", "path": "/repos/**" }] }] } })),
         )
         .await
         .expect("widen the include");

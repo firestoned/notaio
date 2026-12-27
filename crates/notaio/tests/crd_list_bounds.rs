@@ -20,6 +20,7 @@ const UNBOUNDED_STATUS_LISTS: &[&str] = &[
     "SandboxPolicy status.includes",
     "SandboxPolicy status.maxExposure.audiences",
     "SandboxPolicy status.maxExposure.audiences[].endpoints",
+    "SandboxPolicy status.maxExposure.audiences[].methods",
     "SandboxPolicy status.maxExposure.egressHosts",
     "SandboxPolicy status.maxExposure.tools",
     "SandboxProfile status.conditions",

@@ -37,6 +37,8 @@ spec:
     - name: internal-git
       access: {access}
       scopes: ["repo:read"]
+      rules:
+        - {{ method: GET, path: "/repos/**" }}
   egress: []
   tools: []
 "#
@@ -740,4 +742,54 @@ spec:
     )
     .unwrap();
     assert_eq!(errors(&unknown), vec!["I001"]);
+}
+
+/// ADR-0042: `notaio lint` refuses a Read grant with a write method, on the policy, as L044.
+#[test]
+fn l044_a_read_grant_with_a_write_rule_fails_at_pull_request_time() {
+    let text = policy("agent-default", "hardened", "Read").replace(
+        r#"- { method: GET, path: "/repos/**" }"#,
+        r#"- { method: DELETE, path: "/repos/**" }"#,
+    );
+    let r = lint_sources(
+        &[
+            src("p.yaml", &text),
+            src("c.yaml", &ceiling("agent-default", 3600)),
+        ],
+        now(),
+    )
+    .unwrap();
+    let d = r
+        .diagnostics
+        .iter()
+        .find(|d| d.code == "L044")
+        .unwrap_or_else(|| panic!("{:#?}", r.diagnostics));
+    assert_eq!(d.level, Level::Error);
+    assert_eq!(d.field, "audiences[0].rules[0]");
+}
+
+/// ADR-0043: a malformed ceiling serial is L045 at pull request time; a well-formed one is clean.
+#[test]
+fn l045_a_malformed_ceiling_serial_fails_at_pull_request_time() {
+    let with_serial = |s: &str| {
+        ceiling("agent-default", 3600).replace(
+            "  namespace: sandboxes\n",
+            &format!(
+                "  namespace: sandboxes\n  annotations:\n    sandbox.firestoned.io/ceiling-serial: \"{s}\"\n"
+            ),
+        )
+    };
+    let p = policy("agent-default", "hardened", "Read");
+    let clean = lint_sources(
+        &[src("p.yaml", &p), src("c.yaml", &with_serial("12"))],
+        now(),
+    )
+    .unwrap();
+    assert!(!clean.has_errors(), "{:#?}", clean.diagnostics);
+    let bad = lint_sources(
+        &[src("p.yaml", &p), src("c.yaml", &with_serial("012"))],
+        now(),
+    )
+    .unwrap();
+    assert!(errors(&bad).contains(&"L045"), "{:#?}", bad.diagnostics);
 }

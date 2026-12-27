@@ -221,7 +221,13 @@ policy: the audiences it may expose (each with the most access and the longest t
 hosts, its tools and its longest lease, plus an approval from the `Security` role
 ([ADR-0007](adr/0007-exposure-ceiling.md)). A policy without one, or whose exposure it does not
 cover, publishes nothing new. Widening a policy therefore takes two approvals: the policy change
-and the ceiling change. The controller only reads ceilings.
+and the ceiling change. An audience approved as `Read` may expose `GET` and `HEAD`, and `POST` only for a git fetch
+([ADR-0042](adr/0042-read-access-is-bounded-to-get-and-head.md)). A ceiling may carry a serial in
+the annotation `sandbox.firestoned.io/ceiling-serial`; the controller records the highest it has
+accepted in the policy's `status.ceilingSerial` and refuses a ceiling below it, so an older signed
+ceiling cannot return through the registry
+([ADR-0043](adr/0043-a-ceiling-serial-never-goes-backwards.md)). The controller only reads
+ceilings; the record is the policy's status, which it already writes.
 
 **SandboxAudience** (namespaced). The definition of one audience: how the consumer obtains the
 credential (`backend`), where it places it (`placement`), its format and headers, a reference to
@@ -258,12 +264,19 @@ built-in `view` role cannot read it; the broker reads that one Secret. Off until
    against K5.3 but a registry (`role: registry`, served to the image puller alone) whose credential,
    if any, is placed at the gateway, so none is in the pool VM; read from the audience definitions
    when they are on ([ADR-0028](adr/0028-a-pull-only-registry-is-outside-the-audience-set.md)).
+   A `Read` grant carries only rules that read, `GET` and `HEAD` and a git fetch (`POST` to a path whose last segment is `git-upload-pack`),
+   and with no rules passes only when its definition's rules all read (L044,
+   [ADR-0042](adr/0042-read-access-is-bounded-to-get-and-head.md)).
 4. The content is compiled with every list sorted, digested, and versioned: the version moves only
    when the digest moves.
 5. Bundle validity is `now + lifetime`, clamped to the earliest active grant expiry, so a relaxation
    lapses on its own with no revocation mechanism.
-6. `status.maxExposure` records what a fully compromised sandbox could reach (objective O3).
-7. The exposure, grants included, must be covered by the policy's ExposureCeiling (L014 to
+6. `status.maxExposure` records what a fully compromised sandbox could reach (objective O3),
+   with the methods of each audience.
+7. The ceiling's serial is checked first: malformed is L045; below `status.ceilingSerial`, or
+   absent once one is recorded, is `CeilingSerialBelowRecorded` and nothing else is compared;
+   otherwise it raises the record ([ADR-0043](adr/0043-a-ceiling-serial-never-goes-backwards.md)).
+   Then the exposure, grants included, must be covered by the policy's ExposureCeiling (L014 to
    L016). If it is not, or there is none, no bundle is compiled, `Ready` is `False` with the
    reason, and `maxExposure` is still reported so the approvers can see what to approve.
 8. With audiences on (ADR-0020), step 3 also resolves each granted audience to its definition (a

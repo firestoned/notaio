@@ -34,7 +34,7 @@ This is `examples/sandboxpolicy-hardened.yaml`.
 | --- | --- | --- |
 | `profileRef` | A cluster-scoped SandboxProfile. | missing: `Ready=False, ProfileNotFound` |
 | `subjects.groups` | Identity provider group ids allowed to claim a sandbox. Empty means nobody can. | `L010` (a warning) |
-| `audiences[]` | Each downstream service the sandbox may get a token for: `name`, `access` (`Read` or `Write`), `scopes`, and an optional `ttlSeconds` that defaults to the K5.1 ceiling. | `L005` (fits K5.3, no wildcard), `L006` (write needs K5.2, TTL within K5.1) |
+| `audiences[]` | Each downstream service the sandbox may get a token for: `name`, `access` (`Read` or `Write`), `scopes`, and an optional `ttlSeconds` that defaults to the K5.1 ceiling. | `L005` (fits K5.3, no wildcard), `L006` (write needs K5.2, TTL within K5.1), `L044` (`Read` carries only rules that read: `GET`, `HEAD`, or `POST` to a path ending in `/git-upload-pack`, a git fetch; with no rules, its definition's must all read, and without definitions no rules is refused, since it means every method) |
 | `audiences[].endpoints`, `.rules` | Where the audience is reached, exact `host:port` names, through mediatore's proxy, which injects the token. These are brokered calls, so any K4.1 step allows them. `rules` are `{ method, path }`: a method or `*`, a path glob starting with `/` in which `*` is one segment and `**` any, with at most one `**`, 64 segments and 1024 bytes; none means everything. At most 16 endpoints and 32 rules per audience. | `L017` (exact names, no wildcard or IP literal, well-formed rules), `L018` (an endpoint in one place only), `L043` (list bounds) |
 | `egress[]` | Direct egress, without the proxy or a token: `{ endpoint: "host:port", rules, keyExchange }`. None at K4.1 `R0`, rules from `R2`, wildcard hosts at `R3`, never an IP literal. The gateway admits an exact `host:port` only, so an entry with rules or a wildcard host is not served: a warning. `keyExchange: hybrid-only` makes the consumer offer the endpoint the post-quantum `X25519MLKEM768` alone and refuse a classical handshake; absent, it is `hybrid-first`. A bundle with a `hybrid-only` entry is schema v5, which an older consumer refuses. | `L007`, `L018`, `L019` |
 | `tools[]` | A tool or MCP server by `name`, pinned by `manifestDigest` (`sha256:<hex>`). | `L008` (fits K1.3, pinned) |
@@ -58,6 +58,7 @@ rules each, and 64 tools. An included policy is held to the same bounds on its o
 | `profileDigest` | The digest of the profile it was built on. |
 | `maxExposure` | What a fully compromised sandbox under this policy could reach, computed from the content (objective O3). Reported even when nothing is published, so approvers can see what they are being asked to approve. |
 | `activeGrants`, `nextGrantExpiry` | The grants applied now, and the soonest one to lapse. |
+| `ceilingSerial` | The highest serial notaio has accepted on the policy's ceiling. A ceiling below it is refused. It only moves up. |
 
 ## Why a policy is not Ready
 
@@ -68,6 +69,7 @@ rules each, and 64 tools. An included policy is held to the same bounds on its o
 | `NoApprovedCeiling` | No [ExposureCeiling](ceilings.md) of the same name exists. |
 | `CeilingNotApproved` | The ceiling lacks a `Security` approval. |
 | `ExposureAboveCeiling` | The exposure, grants included, is wider than the ceiling. |
+| `CeilingSerialBelowRecorded` | The ceiling's serial is below the one recorded in `ceilingSerial`, or it has none once one was recorded: an older ceiling was applied. |
 | `NotCanonical` | The content has no exact canonical form, so it cannot be digested. |
 | `NoSigner` | No signer is configured. Nothing is published unsigned. |
 | `SigningFailed` | The signer refused or was unreachable. The previous bundle stays in place. |
