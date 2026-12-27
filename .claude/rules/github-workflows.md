@@ -93,6 +93,23 @@ End-to-end tests live in `.github/workflows/e2e.yaml`, never as a job inside
 
 ---
 
+## CRITICAL: Nothing Publishes Before Its Gates (ADR-0046)
+
+In `build.yaml`, every job with a `write` permission needs `lint`, `test`,
+`security` and `cargo-deny` (directly or through another job), and every job
+that signs the image, tags it for people to pull or uploads a release needs
+`scan`. The image is pushed under `sha-<commit>` only; `publish` signs it and
+moves `latest` / `vX.Y.Z` after the scan. `make workflow-gates-check` enforces
+this. The Build `changes` filter is an allowlist of documentation
+(`make ci-code-changed`), never a list of build paths.
+
+The Rust toolchain is `rust-toolchain.toml`'s exact version: every
+`dtolnay/rust-toolchain` step passes it as `toolchain:`
+(`make toolchain-pinned-check`). Python packages come from the hash-pinned
+`.github/requirements/` files (`make python-tools`), never a bare `pip install`.
+
+---
+
 ## CRITICAL: Pin Every Action by Commit SHA
 
 Every `uses:` is pinned to a full commit SHA with the version in a trailing

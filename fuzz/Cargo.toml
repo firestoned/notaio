@@ -1,0 +1,53 @@
+# Copyright (c) 2026 Erick Bourgeois, notaio
+# SPDX-License-Identifier: Apache-2.0
+#
+# cargo-fuzz targets for the parsers that read untrusted bytes (ADR-0046). Its own workspace,
+# outside the main one: libfuzzer-sys needs a nightly toolchain, and none of this ships.
+# `make fuzz-smoke` runs each target for FUZZ_SECONDS.
+[package]
+name = "notaio-fuzz"
+version = "0.0.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+jiff = { version = "0.2.46", default-features = false, features = ["std"] }
+libfuzzer-sys = "0.4.12"
+sandboxpolicy-bundle = { path = "../crates/sandboxpolicy-bundle" }
+serde_json = "1.0.157"
+base64 = "0.23.1"
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "verify_envelope"
+path = "fuzz_targets/verify_envelope.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "verify_signed_payload"
+path = "fuzz_targets/verify_signed_payload.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "jcs_canonicalize"
+path = "fuzz_targets/jcs_canonicalize.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "floor_file"
+path = "fuzz_targets/floor_file.rs"
+test = false
+doc = false
+bench = false
