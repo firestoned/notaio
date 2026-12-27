@@ -74,16 +74,42 @@ class Review(unittest.TestCase):
 class ExitCode(unittest.TestCase):
     def test_findings_do_not_fail_unless_strict(self):
         r = c.review({"CVE-1", "CVE-2"}, scan(match("CVE-1", "fixed", fixed=["2"])))
-        self.assertEqual(c.exit_code(r, strict=False), 0)
-        self.assertEqual(c.exit_code(r, strict=True), 1)
+        self.assertEqual(c.exit_code(r, strict=c.STRICT_OFF), 0)
+        self.assertEqual(c.exit_code(r, strict=c.STRICT_ALL), 1)
 
     def test_a_clean_review_passes_strict(self):
         r = c.review({"CVE-1"}, scan(match("CVE-1")))
-        self.assertEqual(c.exit_code(r, strict=True), 0)
+        self.assertEqual(c.exit_code(r, strict=c.STRICT_ALL), 0)
 
     def test_an_unusable_scan_always_fails(self):
         r = c.review({"CVE-1"}, scan())
-        self.assertEqual(c.exit_code(r, strict=False), 1)
+        self.assertEqual(c.exit_code(r, strict=c.STRICT_OFF), 1)
+
+    def test_strict_stale_fails_on_a_stale_statement(self):
+        r = c.review({"CVE-1", "CVE-2"}, scan(match("CVE-1")))
+        self.assertEqual(c.exit_code(r, strict=c.STRICT_STALE), 1)
+
+    def test_strict_stale_lets_a_statement_wait_on_a_rebuilt_base(self):
+        r = c.review({"CVE-1"}, scan(match("CVE-1", "fixed", fixed=["2"])))
+        self.assertEqual(c.exit_code(r, strict=c.STRICT_STALE), 0)
+
+    def test_strict_stale_still_fails_an_unusable_scan(self):
+        r = c.review({"CVE-1"}, scan(db="invalid"))
+        self.assertEqual(c.exit_code(r, strict=c.STRICT_STALE), 1)
+
+
+class Flags(unittest.TestCase):
+    def test_no_flag_is_not_strict(self):
+        self.assertEqual(c.strict_mode(["scan.json"]), c.STRICT_OFF)
+
+    def test_strict_fails_on_both(self):
+        self.assertEqual(c.strict_mode(["scan.json", "--strict"]), c.STRICT_ALL)
+
+    def test_strict_stale_fails_on_stale_only(self):
+        self.assertEqual(c.strict_mode(["--strict=stale", "scan.json"]), c.STRICT_STALE)
+
+    def test_an_unknown_flag_is_refused_not_ignored(self):
+        self.assertIsNone(c.strict_mode(["scan.json", "--strict=fixable"]))
 
 
 class Lines(unittest.TestCase):

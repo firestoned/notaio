@@ -27,29 +27,31 @@ on:
   pull_request:
     branches:
       - main
+    # Everything but documentation, the same allowlist as `make ci-code-changed` (ADR-0046): a
+    # list of build paths missed `.cargo/` and the toolchain file. Later patterns win.
     paths:
-      - 'crates/**'
-      - 'deploy/**'
-      - 'dev/**'
-      - 'examples/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'Dockerfile'
-      - 'Makefile'
-      - '.github/workflows/e2e.yaml'
+      - '**'
+      - '!docs/**'
+      - '!*.md'
+      - '!.claude/**'
+      - '!.wolf/**'
+      - '!.opencode/**'
+      - '!.github/community/**'
+      - '!LICENSE'
   push:
     branches:
       - main
+    # Everything but documentation, the same allowlist as `make ci-code-changed` (ADR-0046): a
+    # list of build paths missed `.cargo/` and the toolchain file. Later patterns win.
     paths:
-      - 'crates/**'
-      - 'deploy/**'
-      - 'dev/**'
-      - 'examples/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'Dockerfile'
-      - 'Makefile'
-      - '.github/workflows/e2e.yaml'
+      - '**'
+      - '!docs/**'
+      - '!*.md'
+      - '!.claude/**'
+      - '!.wolf/**'
+      - '!.opencode/**'
+      - '!.github/community/**'
+      - '!LICENSE'
   # Reusable: dependabot-auto-merge.yaml gates every Dependabot PR on it.
   workflow_call:
     inputs:
@@ -114,7 +116,10 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable (moving ref, re-pin quarterly)
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable branch; the version is the toolchain input
+        with:
+          # rust-toolchain.toml's channel; `make toolchain-pinned-check` fails when they differ (ADR-0046).
+          toolchain: 1.101.0
 
       - name: Cache cargo dependencies
         uses: firestoned/github-actions/rust/cache-cargo@a85380cadeed1b645728d93e539ad15f4e1f7b47 # v1.4.1

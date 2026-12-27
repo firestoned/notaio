@@ -458,6 +458,22 @@ and Ed25519 signatures are checked strictly
 ([ADR-0044](adr/0044-the-verifier-bounds-an-envelope-before-it-decodes-it.md)). CALM step
 deferred: this section is the record.
 
+## Building and publishing notaio
+
+The bundle is only as trustworthy as the binary that signs it, so the Build workflow publishes
+nothing before its gates ([ADR-0009](adr/0009-release-and-supply-chain.md),
+[ADR-0046](adr/0046-nothing-is-published-before-its-gates.md)). A pull request runs every build
+job unless all it touches is documentation. The image job needs lint, the tests, the audit and
+cargo-deny, and pushes the image under `sha-<commit>` only; the scan and its gate run on that
+digest, and only then does a `publish` job sign it and point `latest` or `vX.Y.Z` at it. The
+release assets wait for `publish`. `make workflow-gates-check` reads the workflow and fails when a
+job could publish ahead of a gate. Every build uses the one Rust release `rust-toolchain.toml`
+names; `deny.toml` bans `ring`, OpenSSL and `native-tls`; an update to a crypto or TLS crate, or a
+breaking 0.x update, waits for a maintainer even when Dependabot calls it minor. Semgrep fails a
+pull request on an error-level result, and a stale VEX statement fails a release. The parsers that
+read untrusted bytes have cargo-fuzz targets in `fuzz/` (`make fuzz-smoke`, nightly). CALM step
+deferred: this section is the record.
+
 ## What this project does not do
 
 - It does not evaluate policy at mint time. Mediatore does, using the bundle.
