@@ -36,8 +36,8 @@ use sandboxpolicy_bundle::{
     IncludeRef, MlDsa65Signer, PolicyRef, ProfileRef, Signature, SignatureAlgorithm,
     SignatureRequirement, Signer as _, Subjects, TrapCatalogueBundlePayload, TrapCatalogueContent,
     TrapCatalogueRef, AUDIENCE_PAYLOAD_TYPE, AUDIENCE_SCHEMA, AUDIENCE_SCHEMA_V2,
-    AUDIENCE_SCHEMA_V3, MAX_BUNDLE_LIFETIME_SECONDS, PAYLOAD_TYPE, PAYLOAD_TYPE_V5, SCHEMA,
-    SCHEMA_V5,
+    AUDIENCE_SCHEMA_V3, MAX_BUNDLE_LIFETIME_SECONDS, MAX_ENVELOPE_BYTES, PAYLOAD_TYPE,
+    PAYLOAD_TYPE_V5, SCHEMA, SCHEMA_V5,
 };
 use sandboxpolicy_types::{
     Access, AudienceCredential, AudienceDefinition, AudienceGrant, AudienceRole, AudienceTraps,
@@ -965,6 +965,44 @@ fn trap_catalogue_payload() -> Result<TrapCatalogueBundlePayload, String> {
     .map_err(|e| e.to_string())
 }
 
+// ADR-0044: the envelope bounds, in the hybrid suite so every consumer that runs it checks them.
+
+/// The key ids of a pair no consumer trusts yet, as during a key rotation.
+const NEXT_KEY_ID: &str = "conformance:v2";
+const NEXT_ML_KEY_ID: &str = "conformance-mldsa:v2";
+
+/// `env` also signed by the next key pair, which nobody trusts yet: four entries, the most an
+/// envelope may carry.
+fn with_next_pair(env: Envelope) -> Result<Envelope, String> {
+    let body = STANDARD.decode(&env.payload).map_err(|e| e.to_string())?;
+    let message = pae(&env.payload_type, &body);
+    let ed = Ed25519Signer::from_seed(NEXT_KEY_ID, UNTRUSTED_SEED);
+    let ml = MlDsa65Signer::from_seed(NEXT_ML_KEY_ID, ML_UNTRUSTED_SEED);
+    let ed_sig = ed.sign(&message).map_err(|e| e.to_string())?;
+    let ml_sig = ml.sign(&message).map_err(|e| e.to_string())?;
+    Ok(env
+        .with_signature(NEXT_KEY_ID, &ed_sig)
+        .with_signature(NEXT_ML_KEY_ID, &ml_sig))
+}
+
+/// `env` with its first signature repeated once more: one entry over the bound when `env` is at it.
+fn one_over(mut env: Envelope) -> Result<Envelope, String> {
+    let first = env.signatures.first().ok_or("no signature")?.clone();
+    env.signatures.push(first);
+    Ok(env)
+}
+
+/// `env` with one more entry, under a key id nobody trusts, whose `sig` takes the envelope past
+/// `MAX_ENVELOPE_BYTES`.
+fn oversized(env: Envelope) -> Envelope {
+    let mut env = env;
+    env.signatures.push(Signature {
+        keyid: "padding".into(),
+        sig: "A".repeat(MAX_ENVELOPE_BYTES),
+    });
+    env
+}
+
 #[allow(clippy::too_many_arguments)]
 fn hybrid_vector(
     name: &str,
@@ -1014,6 +1052,10 @@ fn hybrid_suite() -> Result<HybridSuite, String> {
             .map_err(|e| e.to_string())?;
     let catalogue_ed =
         sign_trap_catalogue_bundle_with(&catalogue, &[&ed_signer()]).map_err(|e| e.to_string())?;
+    let hybrid_for_bounds = hybrid.clone();
+    let policy_at_limit = with_next_pair(hybrid.clone())?;
+    let audience_at_limit = with_next_pair(audience_hybrid.clone())?;
+    let catalogue_at_limit = with_next_pair(catalogue_hybrid.clone())?;
     let vectors = vec![
         hybrid_vector("accepted-hybrid-any", "An Ed25519 and an ML-DSA-65 signature, both keys trusted, requirement any: accepted.",
             Policy, Any, &both, hybrid.clone(), ok.clone()),
@@ -1046,7 +1088,7 @@ fn hybrid_suite() -> Result<HybridSuite, String> {
         hybrid_vector("refused-audience-ed25519-forged-hybrid", "The hybrid audience envelope with one bit of the Ed25519 signature flipped, requirement hybrid: refused.",
             Audience, Hybrid, &both, flip(audience_hybrid, 0)?, refused("HybridIncomplete")),
         hybrid_vector("accepted-trap-catalogue-hybrid-required", "A hybrid trap catalogue envelope, both keys trusted, requirement hybrid: accepted.",
-            TrapCatalogue, Hybrid, &both, catalogue_hybrid.clone(), ok),
+            TrapCatalogue, Hybrid, &both, catalogue_hybrid.clone(), ok.clone()),
         hybrid_vector("refused-trap-catalogue-ed25519-alone-hybrid", "A trap catalogue envelope with an Ed25519 signature alone, requirement hybrid: refused.",
             TrapCatalogue, Hybrid, &both, catalogue_ed, refused("HybridIncomplete")),
         hybrid_vector("refused-trap-catalogue-ml-dsa-stripped-hybrid", "The hybrid trap catalogue envelope with its ML-DSA-65 signature removed, requirement hybrid: refused (a downgrade).",
@@ -1054,7 +1096,21 @@ fn hybrid_suite() -> Result<HybridSuite, String> {
         hybrid_vector("refused-trap-catalogue-ml-dsa-forged-hybrid", "The hybrid trap catalogue envelope with one bit of the ML-DSA-65 signature flipped, requirement hybrid: refused.",
             TrapCatalogue, Hybrid, &both, flip(catalogue_hybrid.clone(), 1)?, refused("HybridIncomplete")),
         hybrid_vector("refused-trap-catalogue-ed25519-forged-hybrid", "The hybrid trap catalogue envelope with one bit of the Ed25519 signature flipped, requirement hybrid: refused.",
-            TrapCatalogue, Hybrid, &both, flip(catalogue_hybrid, 0)?, refused("HybridIncomplete")),
+            TrapCatalogue, Hybrid, &both, flip(catalogue_hybrid.clone(), 0)?, refused("HybridIncomplete")),
+        hybrid_vector("accepted-four-signatures", "The hybrid envelope also signed by a key pair nobody trusts yet, as during a rotation: four entries, the most an envelope may carry (ADR-0044). Accepted.",
+            Policy, Hybrid, &both, policy_at_limit.clone(), ok.clone()),
+        hybrid_vector("refused-five-signatures", "The four-entry envelope with its Ed25519 signature repeated: five entries, one over the bound. Refused before any signature is checked, though both halves are valid.",
+            Policy, Hybrid, &both, one_over(policy_at_limit.clone())?, refused("TooManySignatures")),
+        hybrid_vector("refused-oversized-envelope", "The hybrid envelope with one more entry, under a key id nobody trusts, whose signature takes the envelope past 1 MiB (1048576 bytes of payload type, payload, key ids and signatures). Refused before any signature is checked.",
+            Policy, Hybrid, &both, oversized(hybrid_for_bounds), refused("EnvelopeTooLarge")),
+        hybrid_vector("accepted-audience-four-signatures", "A hybrid audience envelope also signed by a key pair nobody trusts yet: four entries. Accepted.",
+            Audience, Hybrid, &both, audience_at_limit.clone(), ok.clone()),
+        hybrid_vector("refused-audience-five-signatures", "The four-entry audience envelope with its Ed25519 signature repeated: five entries. Refused.",
+            Audience, Hybrid, &both, one_over(audience_at_limit)?, refused("TooManySignatures")),
+        hybrid_vector("accepted-trap-catalogue-four-signatures", "A hybrid trap catalogue envelope also signed by a key pair nobody trusts yet: four entries. Accepted.",
+            TrapCatalogue, Hybrid, &both, catalogue_at_limit.clone(), ok),
+        hybrid_vector("refused-trap-catalogue-five-signatures", "The four-entry trap catalogue envelope with its Ed25519 signature repeated: five entries. Refused.",
+            TrapCatalogue, Hybrid, &both, one_over(catalogue_at_limit)?, refused("TooManySignatures")),
     ];
     Ok(HybridSuite {
         schema: "sandbox.firestoned.io/conformance/v1".into(),

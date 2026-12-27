@@ -59,6 +59,6 @@ pub use dsse::sign_bundle;
 pub use traps::sign_trap_catalogue_bundle;
 pub use verify::{
     verify_bundle, SignatureAlgorithm, SignatureRequirement, TrustedKeys, VerifyOptions,
-    ED25519_PUBLIC_KEY_LEN, MAX_BUNDLE_LIFETIME_SECONDS, ML_DSA_65_PUBLIC_KEY_LEN,
-    ML_DSA_65_SIGNATURE_LEN,
+    ED25519_PUBLIC_KEY_LEN, MAX_BUNDLE_LIFETIME_SECONDS, MAX_ENVELOPE_BYTES, MAX_SIGNATURES,
+    ML_DSA_65_PUBLIC_KEY_LEN, ML_DSA_65_SIGNATURE_LEN,
 };

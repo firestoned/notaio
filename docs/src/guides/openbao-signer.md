@@ -56,11 +56,12 @@ path "transit/keys/notaio-mldsa" { capabilities = ["read"] }
 HCL
 ```
 
-The `read` lets the controller check that the envelope already published for a policy is one it
-signed itself before it continues that policy's version series from it. Without it the controller
-still signs and publishes; it then continues each series from the policy's status alone, and a
-policy whose status was lost starts again at version 1 (see
-[Reset a consumer's version floor](rotate-the-signing-key.md#reset-a-consumers-version-floor)).
+The `read` is required. Before it publishes anything, the controller verifies every envelope
+OpenBao signed, both halves, under these public keys, so a wrong key, a key id that does not
+resolve, or an ML-DSA-65 key in another mode never reaches a consumer: the policy reports
+`Ready=False, SigningFailed` instead. Without the `read` nothing is published. The same keys let
+the controller check that the envelope already published for a policy is one it signed itself
+before it continues that policy's version series from it.
 
 ## 3. Kubernetes auth
 

@@ -1,0 +1,1 @@
+--8<-- "adr/0045-a-signed-envelope-is-verified-before-it-is-published.md"

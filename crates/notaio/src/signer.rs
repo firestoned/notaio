@@ -9,8 +9,9 @@ use sandboxpolicy_bundle::BundleMeta;
 use sandboxpolicy_bundle::{
     audience_envelope, audience_signing_input, envelope, sign_audience_bundle_with,
     sign_bundle_with, sign_trap_catalogue_bundle_with, signing_input, trap_catalogue_envelope,
-    trap_catalogue_signing_input, AudienceBundlePayload, BundlePayload, Ed25519Signer, Envelope,
-    MlDsa65Signer, Signer, TrapCatalogueBundlePayload, TrustedKeys,
+    trap_catalogue_signing_input, verify_audience_bundle, verify_bundle,
+    verify_trap_catalogue_bundle, AudienceBundlePayload, BundleError, BundlePayload, Ed25519Signer,
+    Envelope, MlDsa65Signer, Signer, TrapCatalogueBundlePayload, TrustedKeys, VerifyOptions,
 };
 use tracing::Instrument as _;
 
@@ -37,9 +38,13 @@ impl BundleSigner {
     /// The signed envelope for `payload`, a bundle for `subject`. Logs the signing record, or the
     /// failure, naming `subject` (ADR-0040).
     ///
+    /// The envelope is verified, both halves required, under the signer's own public keys before
+    /// it is returned ([`BundleSigner::verified`], ADR-0045).
+    ///
     /// # Errors
     /// `Error::Bundle` if the payload cannot be serialised, `Error::Signing` if OpenBao does not
-    /// sign. Nothing is published on either.
+    /// sign or its public keys cannot be read, `Error::Unverified` if the envelope does not verify
+    /// under them. Nothing is published on any of these.
     pub async fn sign(
         &self,
         subject: &Subject<'_>,
@@ -57,6 +62,7 @@ impl BundleSigner {
                     add_ml_dsa(t, env, &input.message).await?
                 }
             };
+            let env = self.verified(env, &payload.meta, verify_bundle).await?;
             Ok::<_, Error>((env, input.message))
         };
         recorded(subject, &payload.meta, &payload.content_digest, signed).await
@@ -84,6 +90,9 @@ impl BundleSigner {
                     add_ml_dsa(t, env, &input.message).await?
                 }
             };
+            let env = self
+                .verified(env, &payload.meta, verify_audience_bundle)
+                .await?;
             Ok::<_, Error>((env, input.message))
         };
         recorded(subject, &payload.meta, &payload.content_digest, signed).await
@@ -111,6 +120,9 @@ impl BundleSigner {
                     add_ml_dsa(t, env, &input.message).await?
                 }
             };
+            let env = self
+                .verified(env, &payload.meta, verify_trap_catalogue_bundle)
+                .await?;
             Ok::<_, Error>((env, input.message))
         };
         recorded(subject, &payload.meta, &payload.content_digest, signed).await
@@ -153,6 +165,33 @@ impl BundleSigner {
         }
     }
 
+    /// `env`, once it verifies with `verify`, the verifier of its bundle kind, under this signer's
+    /// own public keys, both halves of the hybrid required (ADR-0045). A wrong key, a key id that
+    /// does not resolve, or an ML-DSA-65 signature in another mode never reaches a consumer, and
+    /// status never says `Published` for a bundle every consumer refuses. The OpenBao signer's
+    /// keys are cached (ADR-0038, decision 5): an envelope that does not verify under the cached
+    /// keys is checked once more under a fresh read, so a key rotated since the last read is not
+    /// refused.
+    ///
+    /// # Errors
+    /// `Error::Signing` when the keys cannot be read, `Error::Unverified` when the envelope does
+    /// not verify under them.
+    async fn verified<T>(
+        &self,
+        env: Envelope,
+        meta: &BundleMeta,
+        verify: Verifier<T>,
+    ) -> Result<Envelope, Error> {
+        let keys = self.trusted_keys().await?;
+        let first = checked(&env, &keys, meta, verify);
+        let (Err(_), BundleSigner::OpenBao(t)) = (&first, self) else {
+            return first.map(|()| env);
+        };
+        let keys = t.fresh_trusted_keys().await?;
+        checked(&env, &keys, meta, verify)?;
+        Ok(env)
+    }
+
     /// For the startup log.
     pub fn describe(&self) -> String {
         let ed25519 = match self {
@@ -178,6 +217,28 @@ impl BundleSigner {
         };
         format!("{ed25519}, hybrid with {ml_dsa}")
     }
+}
+
+/// One of the three bundle verifiers: `verify_bundle`, `verify_audience_bundle`,
+/// `verify_trap_catalogue_bundle`.
+type Verifier<T> = fn(&Envelope, &TrustedKeys, &VerifyOptions) -> Result<T, BundleError>;
+
+/// Does `env` verify with `verify` under `keys`, both halves required (the verifier's default,
+/// ADR-0030)? Checked as of the bundle's own `issuedAt`, as ADR-0038 checks a published envelope:
+/// the question is whether these keys signed it, and the controller reads no clock for it. Every
+/// other check of the verifier applies (payload type, schema, digest, lifetime, bounds).
+///
+/// # Errors
+/// `Error::Unverified` with the verifier's refusal.
+fn checked<T>(
+    env: &Envelope,
+    keys: &TrustedKeys,
+    meta: &BundleMeta,
+    verify: Verifier<T>,
+) -> Result<(), Error> {
+    verify(env, keys, &VerifyOptions::at(meta.issued_at))
+        .map(|_| ())
+        .map_err(Error::Unverified)
 }
 
 /// A hybrid is two signatures, one per algorithm (ADR-0030, decision 1).

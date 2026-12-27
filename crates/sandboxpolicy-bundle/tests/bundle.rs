@@ -484,3 +484,152 @@ fn not_after_equal_to_issued_at_is_refused() {
         BundleError::InvertedWindow { .. }
     ));
 }
+
+// ADR-0044: the bounds every verifier checks before it decodes anything.
+
+fn ml_signer() -> MlDsa65Signer {
+    MlDsa65Signer::from_seed("test-key-mldsa", [8u8; 32])
+}
+
+fn hybrid_keys() -> TrustedKeys {
+    let mut k = trusted(&signer());
+    k.insert_ml_dsa_65("test-key-mldsa", &ml_signer().verifying_key_bytes())
+        .unwrap();
+    k
+}
+
+fn hybrid_envelope() -> Envelope {
+    sign_bundle_with(&payload(1), &[&signer(), &ml_signer()]).unwrap()
+}
+
+/// `env` with copies of its signatures appended, in turn, until it carries `n`.
+fn padded_to(mut env: Envelope, n: usize) -> Envelope {
+    let originals = env.signatures.clone();
+    for s in originals.iter().cycle().take(n - originals.len()) {
+        env.signatures.push(s.clone());
+    }
+    env
+}
+
+#[test]
+fn an_envelope_with_too_many_signatures_is_refused() {
+    let env = padded_to(hybrid_envelope(), MAX_SIGNATURES + 1);
+    assert_eq!(
+        verify_bundle(&env, &hybrid_keys(), &VerifyOptions::at(now())),
+        Err(BundleError::TooManySignatures {
+            count: MAX_SIGNATURES + 1,
+            max: MAX_SIGNATURES
+        })
+    );
+    // Refused before anything else: a wrong payload type is not what it is refused for.
+    let mut wrong_type = env;
+    wrong_type.payload_type = "text/plain".into();
+    assert!(matches!(
+        verify_bundle(&wrong_type, &hybrid_keys(), &VerifyOptions::at(now())),
+        Err(BundleError::TooManySignatures { .. })
+    ));
+}
+
+#[test]
+fn a_valid_hybrid_envelope_at_the_limit_still_verifies() {
+    let env = padded_to(hybrid_envelope(), MAX_SIGNATURES);
+    assert_eq!(env.signatures.len(), MAX_SIGNATURES);
+    let p = verify_bundle(&env, &hybrid_keys(), &VerifyOptions::at(now())).unwrap();
+    assert_eq!(p.meta.version, 1);
+    // A rotation that also signs under a key the consumer does not trust yet is the same count.
+    let mut rotating = hybrid_envelope();
+    let next = Ed25519Signer::from_seed("test-key-next", [9u8; 32]);
+    let next_ml = MlDsa65Signer::from_seed("test-key-mldsa-next", [10u8; 32]);
+    let input = signing_input(&payload(1)).unwrap();
+    for s in [&next as &dyn Signer, &next_ml] {
+        rotating = rotating.with_signature(s.key_id(), &s.sign(&input.message).unwrap());
+    }
+    verify_bundle(&rotating, &hybrid_keys(), &VerifyOptions::at(now())).unwrap();
+}
+
+/// The early stop never accepts on less than both halves: at the limit, with either half dropped
+/// or forged and the other repeated, the envelope is still refused.
+#[test]
+fn at_the_limit_either_half_dropped_or_forged_is_still_refused() {
+    let env = hybrid_envelope();
+    let (ed_sig, ml_sig) = (env.signatures[0].clone(), env.signatures[1].clone());
+    let forge = |s: &Signature| {
+        let mut raw = STANDARD.decode(&s.sig).unwrap();
+        raw[0] ^= 1;
+        Signature {
+            keyid: s.keyid.clone(),
+            sig: STANDARD.encode(raw),
+        }
+    };
+    let cases = [
+        (vec![ed_sig.clone(); MAX_SIGNATURES], "ml-dsa-65"),
+        (vec![ml_sig.clone(); MAX_SIGNATURES], "ed25519"),
+        (
+            vec![
+                ed_sig.clone(),
+                forge(&ml_sig),
+                ed_sig.clone(),
+                forge(&ml_sig),
+            ],
+            "ml-dsa-65",
+        ),
+        (
+            vec![
+                forge(&ed_sig),
+                ml_sig.clone(),
+                forge(&ed_sig),
+                ml_sig.clone(),
+            ],
+            "ed25519",
+        ),
+    ];
+    for (signatures, missing) in cases {
+        let mut e = env.clone();
+        e.signatures = signatures;
+        assert_eq!(
+            verify_bundle(&e, &hybrid_keys(), &VerifyOptions::at(now())),
+            Err(BundleError::HybridIncomplete {
+                missing: missing.into()
+            })
+        );
+    }
+}
+
+#[test]
+fn an_oversized_envelope_is_refused_before_parsing() {
+    // Not JSON at all: anything that parsed it first would call it Malformed.
+    let junk = vec![b'{'; MAX_ENVELOPE_BYTES + 1];
+    assert_eq!(
+        Envelope::from_json(&junk),
+        Err(BundleError::EnvelopeTooLarge {
+            bytes: MAX_ENVELOPE_BYTES + 1,
+            max: MAX_ENVELOPE_BYTES
+        })
+    );
+    // A parsed envelope over the bound is refused by the verifier before anything is decoded.
+    let mut env = hybrid_envelope();
+    env.signatures.push(Signature {
+        keyid: "padding".into(),
+        sig: "A".repeat(MAX_ENVELOPE_BYTES),
+    });
+    assert!(matches!(
+        verify_bundle(&env, &hybrid_keys(), &VerifyOptions::at(now())),
+        Err(BundleError::EnvelopeTooLarge { .. })
+    ));
+}
+
+#[test]
+fn from_json_reads_a_published_envelope_and_applies_the_count_bound() {
+    let env = hybrid_envelope();
+    let json = serde_json::to_vec(&env).unwrap();
+    assert_eq!(Envelope::from_json(&json).unwrap(), env);
+    let over = serde_json::to_vec(&padded_to(env, MAX_SIGNATURES + 1)).unwrap();
+    assert!(matches!(
+        Envelope::from_json(&over),
+        Err(BundleError::TooManySignatures { .. })
+    ));
+    assert!(matches!(
+        Envelope::from_json(b"not json"),
+        Err(BundleError::Malformed(_))
+    ));
+}

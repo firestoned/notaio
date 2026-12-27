@@ -533,3 +533,24 @@ fn a_catalogue_above_max_safe_or_with_an_inverted_window_is_refused() {
     let err = verify_trap_catalogue_bundle(&sign(&p, &s), &trusted(&s), &opts()).unwrap_err();
     assert!(matches!(err, BundleError::InvertedWindow { .. }), "{err}");
 }
+
+/// The envelope bounds hold for the catalogue too (ADR-0044).
+#[test]
+fn a_catalogue_envelope_over_the_bounds_is_refused() {
+    let s = signer();
+    let mut env = sign(&payload(1), &s);
+    let extra = env.signatures[1].clone();
+    env.signatures
+        .extend(std::iter::repeat_n(extra, MAX_SIGNATURES - 1));
+    assert!(matches!(
+        verify_trap_catalogue_bundle(&env, &trusted(&s), &opts()),
+        Err(BundleError::TooManySignatures { .. })
+    ));
+    env.signatures.truncate(MAX_SIGNATURES);
+    verify_trap_catalogue_bundle(&env, &trusted(&s), &opts()).unwrap();
+    env.payload.push_str(&"A".repeat(MAX_ENVELOPE_BYTES));
+    assert!(matches!(
+        verify_trap_catalogue_bundle(&env, &trusted(&s), &opts()),
+        Err(BundleError::EnvelopeTooLarge { .. })
+    ));
+}

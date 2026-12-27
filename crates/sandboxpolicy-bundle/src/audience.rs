@@ -9,7 +9,7 @@ use sandboxpolicy_types::{AudienceDefinition, AudienceRole, AudienceTraps};
 use serde::{Deserialize, Serialize};
 
 use crate::dsse::{pae, sign_all, signed_envelope};
-use crate::verify::{check_signature, check_window};
+use crate::verify::{check_bounds, check_signature, check_window};
 use crate::{
     content::sha256_digest, jcs, BundleError, BundleMeta, Envelope, Signer, SigningInput,
     TrustedKeys, VerifyOptions,
@@ -244,6 +244,7 @@ pub fn verify_audience_bundle(
     keys: &TrustedKeys,
     opts: &VerifyOptions,
 ) -> Result<AudienceBundlePayload, BundleError> {
+    check_bounds(env)?;
     if env.payload_type != AUDIENCE_PAYLOAD_TYPE {
         return Err(BundleError::PayloadType(env.payload_type.clone()));
     }

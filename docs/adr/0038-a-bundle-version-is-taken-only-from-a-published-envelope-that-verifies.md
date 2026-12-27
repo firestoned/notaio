@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-21
 - **Deciders:** Erick Bourgeois
+- **Amended:** 2026-12-26 (decision 5: the `read` on the keys is required, by ADR-0045)
 - **Related:** Amends [ADR-0002](0002-bundle-contract.md) decisions 3 and 5 (the version rule,
   verification), [ADR-0005](0005-canonical-form-rfc-8785.md) decision 2 (the integer bound covers
   `meta.version`), [ADR-0008](0008-consumer-version-floor.md) (resetting a floor) and
@@ -67,6 +68,11 @@ The published object does carry something only notaio can make: the signed envel
    sign with another key, export, rotate or configure (ADR-0004, decision 2, amended here). A
    deployment whose policy lacks the `read` keeps working: the keys are unavailable, so the
    published object never contributes, which is decision 4's fallback.
+
+   *Amended 2026-12-26 by [ADR-0045](0045-a-signed-envelope-is-verified-before-it-is-published.md):*
+   the signer verifies every envelope it signs under these keys before it is published, so a
+   deployment whose policy lacks the `read` no longer publishes: the key read fails, which is a
+   signing failure (`SigningFailed`).
 6. **An ignored annotation is reported.** When the annotation was above status and the envelope did
    not back it, the controller records a Warning Event, reason `VersionAnnotationIgnored`, on the
    object, saying why (ADR-0010, decision 5), and counts it in
