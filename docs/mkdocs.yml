@@ -225,6 +225,8 @@ nav:
       - "ADR-0047: A grant's lifetime is measured from its creation": adr/0047-a-grant-lifetime-is-measured-from-its-creation.md
       - "ADR-0048: The ceiling names the profiles it approves": adr/0048-the-ceiling-names-the-profiles-it-approves.md
       - "ADR-0049: An endpoint host has one spelling": adr/0049-an-endpoint-host-has-one-spelling.md
+      - "ADR-0050: The leader and the API server connection trust no value they cannot bound": adr/0050-the-leader-and-the-api-server-connection-trust-no-value-they-cannot-bound.md
+      - "ADR-0051: Published objects are checked every minute, and the alert rules ship": adr/0051-published-objects-are-checked-every-minute-and-the-alert-rules-ship.md
   - Reference:
       - Glossary: glossary.md
       - CRD API: reference/crds.md

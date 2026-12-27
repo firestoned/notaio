@@ -4,7 +4,9 @@
 - **Date:** 2026-12-03
 - **Deciders:** Erick Bourgeois
 - **Amended:** 2026-12-04 (the startup probe retries while it cannot connect); 2026-12-05
-  (post-quantum key exchange required by default, decision 3)
+  (post-quantum key exchange required by default, decision 3); 2026-12-26 (decision 1: TLS 1.3
+  only for every client, and a client that does not check the API server's certificate is refused,
+  [ADR-0050](0050-the-leader-and-the-api-server-connection-trust-no-value-they-cannot-bound.md))
 - **Related:** Roadmap 06 (decision 5); `.claude/rules/post-quantum-cryptography.md`; ADR-0004
   (notaio's TLS 1.3 connection to OpenBao), ADR-0010 (the controller's only listener, plain HTTP),
   ADR-0012 (image scanning). Threat model T8.2.
@@ -37,6 +39,9 @@ Facts checked 2026-12-03:
    `hyper-rustls` and `kube` take their `aws-lc-rs` features. The OpenBao client builds its
    config from the `aws-lc-rs` provider, TLS 1.3 only as before. The binary installs it as the
    process default before any client is built, so nothing falls back to another provider.
+   *Amended 2026-12-26 (ADR-0050):* the provider carries TLS 1.3 cipher suites only, so every
+   client built from it, the kube client included, speaks TLS 1.3 alone, with or without the
+   post-quantum requirement.
 2. **Preferred, not required, at first.** The client offers `X25519MLKEM768` first and still
    accepts a classical group, because the API server of a cluster older than 1.33, or an OpenBao
    older than 2.7, offers none. The negotiated group is logged at startup for each server.

@@ -7,6 +7,10 @@
   `get` on the two admission policies and their bindings, ADR-0040); 2026-12-26 (Decision 4: the
   fail-open guard rechecks ceiling coverage and the grant clamp, ADR-0048; `notaio_audience_catalog_enabled`,
   ADR-0020; decision 5: a grant re-activated records `Applied`, ADR-0047)
+  `get` on the two admission policies and their bindings, ADR-0040); 2026-12-26 (Decision 4:
+  expiry gauges for audiences and the trap catalogue, `kind` on signing failures,
+  `notaio_bundles_republished_total{kind}`, `notaio_signer_configured{kind}`, shipped alert rules,
+  [ADR-0051](0051-published-objects-are-checked-every-minute-and-the-alert-rules-ship.md))
 - **Related:** ROADMAP M2 ("health endpoints, Prometheus metrics, Kubernetes Events"); the
   threat model's metric "relaxations past their expiry: 0" and its relaxation dashboard;
   ADR-0004 (the signer, whose failures these report); ADR-0007 (exposure ceilings)
@@ -85,6 +89,12 @@ write that cannot reach a policy object.
    that need an audience's definition (the definition half of L014, L044 on an empty `rules`).
    `notaio_audience_catalog_enabled`: 1 when the platform audience namespace is set, 0 when it is
    not ([ADR-0020](0020-sandbox-audience.md), decision 2, amended).
+   *Amended 2026-12-26 ([ADR-0051](0051-published-objects-are-checked-every-minute-and-the-alert-rules-ship.md)):*
+   `notaio_audience_bundle_expires_in_seconds{namespace,audience}` and
+   `notaio_trap_catalogue_bundle_expires_in_seconds{namespace,catalogue}`;
+   `notaio_signing_failures_total{kind}`; `notaio_bundles_republished_total{kind}`, published
+   objects found missing or changed and written again; `notaio_signer_configured{kind}`. The
+   alert rules ship as `deploy/monitoring/notaio-alerts.yaml`.
 5. **Events.** notaio records `events.k8s.io/v1` Events on transitions only, never on every
    reconcile: a new bundle version (`Published`), a `Ready` reason change to a failure
    (`SigningFailed`, `FailOpenRefused`, or the evaluator's reason), a grant becoming `Expired` or

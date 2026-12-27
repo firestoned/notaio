@@ -1,0 +1,1 @@
+--8<-- "adr/0050-the-leader-and-the-api-server-connection-trust-no-value-they-cannot-bound.md"

@@ -131,6 +131,37 @@ async fn controller_serves_health_and_metrics_and_nothing_failed_open() {
     );
 }
 
+/// The deployed controller says which signer it uses, and counts signing failures and republished
+/// objects by kind from 0 (ADR-0051). `make kind-deploy` signs with OpenBao.
+#[tokio::test]
+#[ignore = "needs a kind cluster: make kind-e2e-install"]
+async fn the_signer_kind_and_the_per_kind_series_are_served() {
+    let client = client().await;
+    let (code, metrics) = controller_get(&client, "/metrics").await;
+    assert_eq!(code, 200);
+    assert_eq!(
+        sample(&metrics, "notaio_signer_configured{kind=\"openbao\"}"),
+        Some(1.0),
+        "{metrics}"
+    );
+    assert_eq!(
+        sample(&metrics, "notaio_signer_configured{kind=\"development\"}"),
+        Some(0.0),
+        "{metrics}"
+    );
+    for kind in ["SandboxPolicy", "SandboxAudience", "SandboxTrapCatalogue"] {
+        for family in [
+            "notaio_signing_failures_total",
+            "notaio_bundles_republished_total",
+        ] {
+            assert!(
+                sample(&metrics, &format!("{family}{{kind=\"{kind}\"}}")).is_some(),
+                "{family} for {kind}: {metrics}"
+            );
+        }
+    }
+}
+
 /// A policy whose one audience grant holds `rules` rules, the last with path `last_path`.
 fn policy_with_rules(rules: usize, last_path: &str) -> SandboxPolicy {
     let mut list: Vec<Value> = (1..rules)

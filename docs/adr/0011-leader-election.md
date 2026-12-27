@@ -3,6 +3,9 @@
 - **Status:** Accepted
 - **Date:** 2026-10-26
 - **Deciders:** Erick Bourgeois
+- **Amended:** 2026-12-26 (Decisions 2 to 4: Lease fields are bounded before they are believed,
+  every Lease request is bounded in time, and the holder is logged,
+  [ADR-0050](0050-the-leader-and-the-api-server-connection-trust-no-value-they-cannot-bound.md))
 - **Related:** ROADMAP M2 ("leader election and more than one replica"); ADR-0002 (the bundle
   contract and its monotonic version); ADR-0008 (the consumer's version floor); ADR-0010 (health
   and metrics)
@@ -29,6 +32,10 @@ version forward would no longer hold. kube-rs has no leader election of its own.
    replicas cannot both win a take-over.
 3. **Timings.** A Lease lasts 15 seconds. The leader renews every 5 seconds, and gives up if it
    has not renewed for 10, before the Lease can expire. A follower checks every 2 seconds.
+   *Amended 2026-12-26 (ADR-0050):* the 10 seconds count from when the last successful renewal was
+   sent, and bound each renewal request: one that has not answered by then loses the Lease. A
+   Lease duration outside 1 to 150 seconds counts as 15, and a renew time more than 15 seconds in
+   the future counts as the moment the replica first saw it.
 4. **Losing the Lease ends the process.** A leader that cannot renew in time, or finds another
    holder, exits; the pod restarts as a follower with fresh state. Reconcilers also check
    leadership before every signature and status write, which narrows the window further. On a

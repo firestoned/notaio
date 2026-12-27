@@ -54,6 +54,8 @@ fn scrape(policies: &[Arc<SandboxPolicy>], grants: &[Arc<KnobGrant>], c: &Counte
             policies,
             profiles: &[],
             grants,
+            audiences: &[],
+            trap_catalogues: &[],
             now: now(),
             bundle_lifetime: SignedDuration::from_hours(1),
         },
@@ -169,13 +171,16 @@ fn bundle_age_follows_from_not_after_and_the_lifetime() {
 fn counters_accumulate_across_scrapes() {
     let c = Counters::default();
     c.bundles_published.inc();
-    c.signing_failures.inc();
+    c.signing_failure(crate::published::KIND_POLICY);
     c.fail_open("no-ceiling");
     let _ = scrape(&[], &[], &c);
     c.bundles_published.inc();
     let out = scrape(&[], &[], &c);
     has(&out, "notaio_bundles_published_total 2");
-    has(&out, "notaio_signing_failures_total 1");
+    has(
+        &out,
+        "notaio_signing_failures_total{kind=\"SandboxPolicy\"} 1",
+    );
     has(&out, "notaio_fail_open_total{check=\"no-ceiling\"} 1");
     has(&out, "notaio_fail_open_total{check=\"already-expired\"} 0");
 }
@@ -263,6 +268,139 @@ fn admission_gauge_is_zero_for_both_policies_until_a_check_finds_them() {
     assert!(
         text.contains("notaio_admission_installed{policy=\"sandbox-policy-gitops-only\"} 0"),
         "a policy removed after it was found must go back to 0: {text}"
+    );
+}
+
+fn published(not_after: &str) -> serde_json::Value {
+    json!({ "bundleVersion": 3, "bundleNotAfter": not_after })
+}
+
+fn audience(name: &str, status: serde_json::Value) -> Arc<SandboxAudience> {
+    Arc::new(
+        serde_json::from_value(json!({
+            "apiVersion": "sandbox.firestoned.io/v1alpha2", "kind": "SandboxAudience",
+            "metadata": { "name": name, "namespace": "platform" },
+            "spec": {
+                "credential": { "backend": "secret", "placement": "gateway", "format": "bearer",
+                                "source": { "secretRef": { "name": "s", "tokenKey": "token" } } },
+                "endpoints": ["git.foo.io:443"], "rules": [{ "method": "GET", "path": "/r" }],
+                "maxTtlSeconds": 300
+            },
+            "status": status,
+        }))
+        .unwrap(),
+    )
+}
+
+fn catalogue(name: &str, status: serde_json::Value) -> Arc<SandboxTrapCatalogue> {
+    Arc::new(
+        serde_json::from_value(json!({
+            "apiVersion": "sandbox.firestoned.io/v1alpha2", "kind": "SandboxTrapCatalogue",
+            "metadata": { "name": name, "namespace": "notaio-system" },
+            "spec": { "ports": [47311] },
+            "status": status,
+        }))
+        .unwrap(),
+    )
+}
+
+#[test]
+fn audience_and_catalogue_expiry_are_exported() {
+    let audiences = [
+        audience("git", published("2026-10-23T12:40:00Z")),
+        // Never published: no series, as for a policy.
+        audience("draft", json!({})),
+    ];
+    let catalogues = [catalogue("deployment", published("2026-10-23T11:59:00Z"))];
+    let out = render(
+        &Counters::default(),
+        &Snapshot {
+            policies: &[],
+            profiles: &[],
+            grants: &[],
+            audiences: &audiences,
+            trap_catalogues: &catalogues,
+            now: now(),
+            bundle_lifetime: SignedDuration::from_hours(1),
+        },
+    );
+    has(
+        &out,
+        "notaio_audience_bundle_expires_in_seconds{namespace=\"platform\",audience=\"git\"} 2400.0",
+    );
+    assert!(!out.contains("audience=\"draft\""), "{out}");
+    // Past notAfter is negative, so an alert on `< 0` or a fraction of the lifetime sees it.
+    has(
+        &out,
+        "notaio_trap_catalogue_bundle_expires_in_seconds{namespace=\"notaio-system\",catalogue=\"deployment\"} -60.0",
+    );
+}
+
+#[test]
+fn signing_failures_are_counted_by_kind_from_zero() {
+    let c = Counters::default();
+    let out = scrape(&[], &[], &c);
+    for kind in crate::published::KINDS {
+        has(
+            &out,
+            &format!("notaio_signing_failures_total{{kind=\"{kind}\"}} 0"),
+        );
+    }
+    c.signing_failure(crate::published::KIND_AUDIENCE);
+    c.signing_failure(crate::published::KIND_TRAP_CATALOGUE);
+    c.signing_failure(crate::published::KIND_TRAP_CATALOGUE);
+    let out = scrape(&[], &[], &c);
+    has(
+        &out,
+        "notaio_signing_failures_total{kind=\"SandboxAudience\"} 1",
+    );
+    has(
+        &out,
+        "notaio_signing_failures_total{kind=\"SandboxTrapCatalogue\"} 2",
+    );
+    has(
+        &out,
+        "notaio_signing_failures_total{kind=\"SandboxPolicy\"} 0",
+    );
+}
+
+#[test]
+fn the_signer_kind_is_exported() {
+    let c = Counters::default();
+    let out = scrape(&[], &[], &c);
+    for kind in SIGNER_KINDS {
+        has(
+            &out,
+            &format!("notaio_signer_configured{{kind=\"{kind}\"}} 0"),
+        );
+    }
+    c.set_signer(SIGNER_DEVELOPMENT);
+    let out = scrape(&[], &[], &c);
+    has(&out, "notaio_signer_configured{kind=\"development\"} 1");
+    has(&out, "notaio_signer_configured{kind=\"openbao\"} 0");
+    has(&out, "notaio_signer_configured{kind=\"none\"} 0");
+    // Exactly one kind is 1, whichever was set last.
+    c.set_signer(SIGNER_OPENBAO);
+    let out = scrape(&[], &[], &c);
+    has(&out, "notaio_signer_configured{kind=\"openbao\"} 1");
+    has(&out, "notaio_signer_configured{kind=\"development\"} 0");
+}
+
+#[test]
+fn republished_objects_are_counted_by_kind_from_zero() {
+    let c = Counters::default();
+    let out = scrape(&[], &[], &c);
+    for kind in crate::published::KINDS {
+        has(
+            &out,
+            &format!("notaio_bundles_republished_total{{kind=\"{kind}\"}} 0"),
+        );
+    }
+    c.republished(crate::published::KIND_POLICY);
+    let out = scrape(&[], &[], &c);
+    has(
+        &out,
+        "notaio_bundles_republished_total{kind=\"SandboxPolicy\"} 1",
     );
 }
 

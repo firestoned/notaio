@@ -73,7 +73,9 @@ kubectl -n notaio-system logs deploy/notaio | grep -i openbao
 | Running, but `could not probe the TLS key exchange` with `TLS handshake: received fatal alert: HandshakeFailure` in its error, and signing or API calls fail | The server (OpenBao before 2.7, or a Kubernetes API server before 1.33) offers no post-quantum key exchange group, and the controller offers only those by default. Upgrade the server. Until then, set `NOTAIO_TLS_REQUIRE_PQ=false`: the controller falls back to a classical group and logs `TLS key exchange is classical: the server offers no post-quantum group (ADR-0031)` at `warn`. |
 | Exits at start: binding the health and metrics listener | Port 8080 is taken, or `NOTAIO_HTTP_ADDR` is invalid. |
 | Exits at start: `NOTAIO_POD_NAME is required` | The Deployment lost its downward API env; it is the replica's identity in leader election. |
-| Restarts with `stopped leading` in the last log | The leader could not renew its Lease for 10 seconds (the API server was unreachable or slow), or found another holder. It restarts as a follower; one restart is normal after an API server outage. |
+| Restarts with `stopped leading` in the last log | The leader could not renew its Lease for 10 seconds (the API server was unreachable or slow, or a renewal did not answer in time), or found another holder. It restarts as a follower; one restart is normal after an API server outage. A warning `the Lease this replica held is now held by another identity` names the new holder. |
+| Exits at start: `the Kubernetes client configuration sets insecure-skip-tls-verify` | The kubeconfig the controller was given does not check the API server's certificate, and the controller refuses it. Give the kubeconfig the cluster's `certificate-authority` instead. In a cluster the controller uses its service account's CA and never sees this. |
+| Running, `signing bundles with a DEVELOPMENT key read from disk` at `warn` | The development signer is configured. It is for local experiments only; `notaio_signer_configured{kind="development"}` is 1, and the shipped `NotaioDevelopmentSigner` alert fires. Configure the OpenBao signer for anything else. |
 | Restarts with `the SandboxAudience cache had no full list after 120s` in the last log | The new leader could not list SandboxAudience objects within two minutes. It gives the Lease up and restarts, so the other replica can try. Check its RBAC and the NetworkPolicy egress to the API server. |
 | Running, `/readyz` 503 | The controller cannot list a kind: check its RBAC and the NetworkPolicy egress to the API server. |
 | `ImagePullBackOff` | The image reference; install from a release manifest, which pins it by digest. |
@@ -89,6 +91,12 @@ kubectl -n notaio-system logs <pod> | grep -i lease
 
 No holder, and `Lease check failed` in the logs, means neither replica can create or update it:
 check the `notaio-leader` Role and RoleBinding in the controller's namespace.
+
+A holder that is neither pod, with `the Lease carries values notaio does not take as written` at
+`warn` in the logs, means something other than notaio wrote the Lease, with a renew time far in
+the future or a duration out of range. The replicas count such a Lease as lasting the normal 15
+seconds from when they first saw it, then take it over. Find out what wrote it: only notaio's
+service account should be able to.
 
 ## An object is ignored, with `skipped an object that does not decode` in the logs
 

@@ -357,18 +357,40 @@ pub async fn reconcile_policy(policy: Arc<SandboxPolicy>, ctx: Arc<Ctx>) -> Resu
     }
 
     let stale = refresh::is_stale(prev.bundle_not_after, ctx.bundle_lifetime, now);
+    // A published object deleted or changed under the controller is written again now, not at the
+    // next refresh (ADR-0051). Only when this reconcile would publish anyway.
+    let publishes = out.bundle.is_some() && ctx.signer.is_some() && !name_taken;
+    let found = published.as_ref().map(|_| refresh::Found {
+        version: cm_version,
+        digest: cm_digest.as_deref(),
+        has_bundle: envelope.is_some(),
+    });
+    let republish = publishes
+        && refresh::needs_republish(
+            prev.bundle_version,
+            prev.bundle_digest.as_deref(),
+            found.as_ref(),
+        );
     let unchanged = same_modulo_expiry(&prev, &status)
-        && !(stale && status.bundle_not_after != prev.bundle_not_after);
+        && !(stale && status.bundle_not_after != prev.bundle_not_after)
+        && !republish;
     if unchanged {
         // Wake up when the bundle turns stale, not only after the evaluator's requeue, or the
-        // refresh can slip to almost `notAfter` (ADR-0018, decision 1).
-        let wait = refresh::next_check(
+        // refresh can slip to almost `notAfter` (ADR-0018, decision 1); and while a bundle is
+        // published, soon enough to find its object gone (ADR-0051).
+        let mut wait = refresh::next_check(
             out.requeue_after,
             prev.bundle_not_after,
             ctx.bundle_lifetime,
             now,
         );
+        if publishes {
+            wait = wait.min(refresh::PUBLISHED_CHECK_EVERY);
+        }
         return Ok(Action::requeue(std_dur(wait)));
+    }
+    if republish {
+        tracing::warn!(policy = %name, namespace = %ns, configmap = %cm_name, "the published bundle is missing or does not match status: publishing it again");
     }
 
     if let (Some(bundle), Some(signer)) = (&out.bundle, &ctx.signer) {
@@ -448,7 +470,7 @@ pub async fn reconcile_policy(policy: Arc<SandboxPolicy>, ctx: Arc<Ctx>) -> Resu
             Err(e) => {
                 // Fail closed: nothing new is published. Say why on the policy, and keep the
                 // previous bundle's version and digest, which are still what consumers hold.
-                ctx.counters.signing_failures.inc();
+                ctx.counters.signing_failure(KIND_POLICY);
                 refuse(
                     &ctx,
                     &policy,
@@ -492,6 +514,9 @@ pub async fn reconcile_policy(policy: Arc<SandboxPolicy>, ctx: Arc<Ctx>) -> Resu
         )
         .await?;
         ctx.counters.bundles_published.inc();
+        if republish {
+            ctx.counters.republished(KIND_POLICY);
+        }
     }
 
     Api::<SandboxPolicy>::namespaced(client.clone(), &ns)

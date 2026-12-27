@@ -190,7 +190,10 @@ sequenceDiagram
   from one `aws-lc-rs` provider, and a server that offers none is refused; the group each server
   negotiates is logged, and `NOTAIO_TLS_REQUIRE_PQ=false` allows a classical fallback for an
   older server
-  ([ADR-0031](adr/0031-post-quantum-key-exchange-for-the-controller.md)). Bundle signatures are
+  ([ADR-0031](adr/0031-post-quantum-key-exchange-for-the-controller.md)). Every connection is TLS
+  1.3 only, with or without that fallback, and a kubeconfig that does not check the API server's
+  certificate (`insecure-skip-tls-verify`) stops the controller at startup
+  ([ADR-0050](adr/0050-the-leader-and-the-api-server-connection-trust-no-value-they-cannot-bound.md)). Bundle signatures are
   hybrid, Ed25519 and ML-DSA-65 from two OpenBao transit keys: the controller does not start
   with an Ed25519 key alone, and the verifier requires both by default
   (`SignatureRequirement::Hybrid`), so a consumer accepts an Ed25519 signature alone only by
@@ -374,6 +377,12 @@ API to resolve includes and to write `status.includedBy`.
 - **Refreshes on time.** An unchanged policy is checked again after half the lifetime, or at the
   moment its bundle has half its lifetime left, whichever is first (`refresh.rs`), so a reconcile
   that happens just before that moment cannot push the refresh to `notAfter`.
+- **Restores a published object.** While a bundle is published, its object is reconciled at least
+  once a minute. One found missing, without its bundle, or with a version or digest annotation
+  other than status records is signed and written again, logged at `warn` and counted in
+  `notaio_bundles_republished_total{kind}`. This uses the `get` every reconcile already makes; the
+  per-namespace Role is unchanged
+  ([ADR-0051](adr/0051-published-objects-are-checked-every-minute-and-the-alert-rules-ship.md)).
 - **Fails closed.** No profile, an invalid profile or an invalid policy means no new bundle. With no
   signing key configured it validates and reports `Ready=False, NoSigner` and publishes nothing.
   Unsigned bundles are never published.
@@ -405,7 +414,12 @@ API to resolve includes and to write `status.includedBy`.
   metrics are computed at scrape time from the listener's own caches of profiles, policies and
   grants: policies by `Ready` reason, lint failures, relaxations by phase, age and time to expiry,
   bundle age, and two series that must be 0, `notaio_relaxations_past_expiry` and `notaio_fail_open_total`
-  ([ADR-0010](adr/0010-health-metrics-and-events.md)).
+  ([ADR-0010](adr/0010-health-metrics-and-events.md)). Audience and trap catalogue bundles have
+  their own expiry gauges, signing failures and republished objects are counted by kind, and
+  `notaio_signer_configured{kind}` says which signer is in use. The alert rules ship as an
+  optional PrometheusRule, `deploy/monitoring/notaio-alerts.yaml`, which a test keeps in step with
+  the metrics
+  ([ADR-0051](adr/0051-published-objects-are-checked-every-minute-and-the-alert-rules-ship.md)).
 - **Reports its admission policies.** At startup and every five minutes each replica reads the
   two admission policies and their bindings by name and sets `notaio_admission_installed{policy}`
   to 1 when they are installed, bound to `Deny` and match every policy kind, 0 with a warning
@@ -432,7 +446,13 @@ API to resolve includes and to write `status.includedBy`.
   floor refuses ([ADR-0011](adr/0011-leader-election.md)). The leader renews from the moment it
   acquires the Lease, also while it waits for the audience cache's first list; that wait is bounded
   by 120 seconds, after which it releases the Lease and exits
-  ([ADR-0037](adr/0037-one-undecodable-object-never-stops-a-watch.md)).
+  ([ADR-0037](adr/0037-one-undecodable-object-never-stops-a-watch.md)). A Lease's duration and
+  renew time are bounded before they are believed, so a Lease written with values out of range is
+  taken over after the normal 15 seconds rather than waited on or crashed on; every Lease request
+  is bounded by the 10 second deadline, and every other API request by a 300 second read timeout;
+  a change of holder is logged
+  ([ADR-0050](adr/0050-the-leader-and-the-api-server-connection-trust-no-value-they-cannot-bound.md)).
+  CALM step deferred: this section is the record.
 - **One object cannot stop a watch.** Every watch decodes objects one at a time. An object that does
   not decode into its type is skipped, logged with its kind, namespace and name, and counted in
   `notaio_undecodable_objects_total{kind}`; the others keep flowing, and a cached copy of an object
