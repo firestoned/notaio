@@ -2,6 +2,41 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-27 12:00] - `make image-tag` takes one tag per line (ADR-0046)
+
+**Author:** Erick Bourgeois
+
+### Fixed
+- `make image-tag` read `TAGS` by expanding it into the recipe. docker/metadata-action prints its
+  tags one per line, and a newline in a make expansion ends the shell line in the middle of the
+  loop (`/bin/sh: Syntax error: end of file unexpected`). Every Build run with two tags failed in
+  "Sign and Tag Image" after the image was built, scanned and signed: each push to `main` since
+  #194 (`latest` and `main-<date>` stopped moving) and the v0.16.0 release (run 52055170884, no
+  assets, no `v0.16.0` or `v0.16` tag). The recipe now reads `TAGS` from its environment
+  (`image-tag: export TAGS`), so newlines and spaces both separate tags.
+
+### Added
+- `scripts/test_image_tag.sh` and `make image-tag-test`, in `release-tests` and as a Build step:
+  a stand-in `docker` on `PATH`; two tags one per line in the environment and on the command line
+  (as the workflow passes them), two separated by a space, no tags, a tag reading back another
+  digest, and an `IMAGE` without a digest. The Makefile before this fix fails it with the error
+  the Build run printed.
+
+### Why
+Nothing that pushes a tag was exercised offline: the workflow-gates check proves the order of the
+jobs, not that the tagging command runs. The v0.16.0 release is cut again on the commit that
+carries this fix, since a re-run uses the tagged commit's Makefile.
+
+### Tests
+`make image-tag-test` with GNU Make 3.81 and 4.4.1; `make release-tests`, `workflow-gates-check`,
+`workflow-gates-test`, `toolchain-pinned-check`, `license-check` (161 files).
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [ ] Requires cluster rollout (CRDs, profiles or controller)
+- [x] Build and release only: the next push to `main` moves `latest` again, and a release gets its
+  tags and assets.
+
 ## [2026-12-27 11:00] - v0.16.0 docs: #197 in the release entry and the consumer guide
 
 **Author:** Erick Bourgeois

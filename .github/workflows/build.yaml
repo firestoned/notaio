@@ -189,6 +189,9 @@ jobs:
       - name: A patch release is stamped from its tag without a warning
         run: make release-version-test
 
+      - name: Release tags are pointed at the scanned digest, one tag per line
+        run: make image-tag-test
+
       - name: A release version that is not a version is refused
         run: make check-version-test
 
