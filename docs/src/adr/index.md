@@ -46,6 +46,7 @@ code that implements it, and every implemented ADR ends with a full pass over th
 | [ADR-0038](0038-a-bundle-version-is-taken-only-from-a-published-envelope-that-verifies.md) | A bundle version is taken only from a published envelope that verifies |
 | [ADR-0039](0039-endpoint-rule-paths-and-lists-are-bounded.md) | Endpoint rule paths and lists are bounded; coverage is matched in polynomial time |
 | [ADR-0040](0040-admission-policies-ship-with-every-release-and-every-publish-is-logged.md) | Admission policies ship with every release and their absence is reported; every publish is logged |
+| [ADR-0041](0041-each-delivery-identity-admitted-for-its-own-kinds-and-notaios-identity-only-from-its-deployment.md) | Each delivery identity is admitted for its own kinds, and notaio's identity runs only from its Deployment |
 | [ADR-0044](0044-the-verifier-bounds-an-envelope-before-it-decodes-it.md) | The verifier bounds an envelope before it decodes it |
 | [ADR-0045](0045-a-signed-envelope-is-verified-before-it-is-published.md) | A signed envelope is verified under the signer's own keys before it is published |
 

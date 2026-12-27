@@ -216,6 +216,7 @@ nav:
       - "ADR-0038: A bundle version is taken only from a verified envelope": adr/0038-a-bundle-version-is-taken-only-from-a-published-envelope-that-verifies.md
       - "ADR-0039: Endpoint rule paths and lists are bounded": adr/0039-endpoint-rule-paths-and-lists-are-bounded.md
       - "ADR-0040: Admission policies ship with every release; every publish is logged": adr/0040-admission-policies-ship-with-every-release-and-every-publish-is-logged.md
+      - "ADR-0041: Each delivery identity admitted for its own kinds; notaio runs only from its Deployment": adr/0041-each-delivery-identity-admitted-for-its-own-kinds-and-notaios-identity-only-from-its-deployment.md
       - "ADR-0044: The verifier bounds an envelope before it decodes it": adr/0044-the-verifier-bounds-an-envelope-before-it-decodes-it.md
       - "ADR-0045: A signed envelope is verified before it is published": adr/0045-a-signed-envelope-is-verified-before-it-is-published.md
   - Reference:

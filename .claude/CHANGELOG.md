@@ -2,6 +2,65 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-26 18:00] - Each delivery identity admitted for its own kinds; notaio's ServiceAccount runs only from its Deployment (ADR-0041)
+
+**Author:** Erick Bourgeois
+
+### Added
+- `docs/adr/0041-each-delivery-identity-admitted-for-its-own-kinds-and-notaios-identity-only-from-its-deployment.md`,
+  with its site stub, index row and nav entry. Amends ADR-0015 (decisions 3 and 6, Consequences:
+  the guarantee for ceilings stated with four preconditions) and ADR-0040 (decision 1: the asset
+  holds two files and three parameters). CALM step deferred; `docs/architecture.md` records it.
+- `deploy/admission/notaio-service-account.yaml`: `notaio-pods-only-from-its-deployment` admits a
+  Pod as ServiceAccount `notaio` in notaio's namespace only from the ReplicaSet controller with a
+  controller ownerReference to a ReplicaSet `notaio-*`, and refuses any change to such a Pod's spec
+  (image, ephemeral containers); `notaio-replicasets-only-from-its-deployment` admits a ReplicaSet
+  as `notaio` only from the Deployment controller, owned by Deployment `notaio`. Both bound `Deny`.
+- `ADMISSION_CEILINGS_USERS` and `ADMISSION_NOTAIO_NAMESPACE` for `make admission-manifest`; the
+  former defaults to `ADMISSION_GITOPS_USERS`, the latter to `notaio-system`, checked as a DNS label.
+- `e2e_admission`: `an_exposure_ceiling_from_the_policies_identity_is_denied`,
+  `an_exposure_ceiling_from_the_ceilings_identity_is_admitted`,
+  `a_pod_as_notaio_outside_its_deployment_is_denied` (bare Pod, forged ReplicaSet owner, forged
+  ReplicaSet), `a_running_notaio_pod_keeps_its_spec_and_is_replaced_by_its_deployment`.
+
+### Changed
+- `deploy/admission/gitops-only.yaml`: `sandbox-policy-gitops-only` holds two rules, ExposureCeiling
+  from the ceilings' identities and the other five kinds from the policies' identities. Both still
+  default to `kustomize-controller`, so an installation with one GitOps identity behaves as before.
+  The ceilings' denial message still contains "may only be changed by the GitOps reconciler".
+- `make release-manifest`: `notaio-<version>-admission.yaml` is both files, with a header naming the
+  identities and the namespace. `scripts/check_release_manifest.py` requires four policies and four
+  bindings, the ceilings rule before the policies rule, and the service account policies' match;
+  `make release-manifest-test` refuses an asset without them or with one rule for every kind.
+- `make kind-deploy` renders the policies with a policies-only and a ceilings-only test identity
+  and notaio's namespace, before the Deployment, so every suite starts from an admitted rollout.
+  `cluster-undeploy` deletes everything in `deploy/admission/`.
+- `dev/openbao/check.sh` probes notaio's OpenBao role with a token from the TokenRequest API in a
+  Pod running as another ServiceAccount, since a Pod as `notaio` outside its Deployment is refused.
+- Docs: `docs/src/guides/install.md` (step 5, two identities and the service account policies),
+  `docs/src/guides/deliver-signed-policies.md` (the four preconditions, a CI check of the rendered
+  artifact's kinds, per-artifact ServiceAccounts and RBAC, an admission policy for the ceilings
+  source), `docs/src/security/index.md`, `docs/src/concepts/life-of-a-change.md`,
+  `docs/architecture.md`.
+- Threat model pass: stamp bumped to ADR-0041; the T8.2 silent edit and signing key rows and the
+  "installed but admits more" row changed; one "Supported, enforced elsewhere" row added for the
+  delivery's preconditions; every other row walked, unchanged; no AIR control moved.
+
+### Why
+A ceiling signed by Security bounds what notaio signs only if nothing but the ceilings' applier can
+write an ExposureCeiling, and notaio's ServiceAccount is a credential that can request any
+signature. Admission now names the two appliers separately and keeps that ServiceAccount inside
+notaio's Deployment; the delivery's own part is stated as preconditions.
+
+### Impact
+- [ ] Breaking change: no. Installations that apply the release asset unchanged keep one identity.
+  An installation that runs a Pod as `notaio` outside Deployment `notaio` (a debug Pod, a custom
+  workload) is refused once the new asset is applied.
+- [x] Requires cluster rollout: apply the new admission asset, rendered with both identities where
+  the ceilings have their own applier.
+- [ ] Config change only
+- [x] Documentation only: in part.
+
 ## [2026-12-26 12:00] - The verifier bounds an envelope before decoding it; a signed envelope is verified before it is published (ADR-0044, ADR-0045)
 
 **Author:** Erick Bourgeois
@@ -63,6 +122,7 @@ Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 - mediatore consumes `sandboxpolicy-bundle`: on its next tag bump it needs no code change for
   `error_name`; its broker's own `TooManySignatures` matches the new vectors, and the oversized
   vector reaches the verifier past its payload bound. Its hybrid-suite count assertion still holds.
+
 
 ## [2026-12-21 16:00] - Admission policies ship with every release and their absence is reported; every signature is logged (ADR-0040)
 

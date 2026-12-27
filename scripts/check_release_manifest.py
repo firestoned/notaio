@@ -3,9 +3,10 @@
 """Check the rendered release manifests (ADR-0009, amended): the CRDs alone in their own file,
 and in the other the image pinned by digest exactly once, no tag reference surviving, every kind
 the install needs, and nothing scoped to a namespace the operator has to choose. The admission
-policies ship in a third file (ADR-0040): both policies and both bindings, the bindings denying,
-the GitOps-only policy matching every kind in the CRDs and the status policy every status
-subresource. A release without that file fails here.
+policies ship in a third file (ADR-0040): the four policies and their bindings, the bindings
+denying, the GitOps-only policy matching every kind in the CRDs with ExposureCeiling under its own
+rule (ADR-0041), the status policy every status subresource, and the two service account policies
+the Pods and ReplicaSets of notaio's namespace. A release without that file fails here.
 
     check_release_manifest.py <manifest> <crds manifest> <pinned image reference> <admission manifest>
 """
@@ -38,10 +39,21 @@ FORBIDDEN = {
 # notaio-<version>-crds.yaml: the six CRDs (SandboxTrapCatalogue since ADR-0033) and nothing else.
 EXPECTED_CRDS = {"CustomResourceDefinition": 6}
 CONTROLLER_NAMESPACE = "notaio-system"
-# notaio-<version>-admission.yaml: deploy/admission/gitops-only.yaml (ADR-0021, ADR-0040).
-EXPECTED_ADMISSION = {"ValidatingAdmissionPolicy": 2, "ValidatingAdmissionPolicyBinding": 2}
+# notaio-<version>-admission.yaml: deploy/admission/gitops-only.yaml and
+# deploy/admission/notaio-service-account.yaml (ADR-0021, ADR-0040, ADR-0041).
+EXPECTED_ADMISSION = {"ValidatingAdmissionPolicy": 4, "ValidatingAdmissionPolicyBinding": 4}
 GITOPS_ONLY = "sandbox-policy-gitops-only"
 STATUS_NOTAIO_ONLY = "sandbox-status-notaio-only"
+PODS_ONLY = "notaio-pods-only-from-its-deployment"
+REPLICASETS_ONLY = "notaio-replicasets-only-from-its-deployment"
+# The service account policies: (group, resource) to the operations each must match.
+SERVICE_ACCOUNT_RULES = {
+    PODS_ONLY: {("", "pods"): {"CREATE", "UPDATE"}, ("", "pods/ephemeralcontainers"): {"UPDATE"}},
+    REPLICASETS_ONLY: {("apps", "replicasets"): {"CREATE", "UPDATE"}},
+}
+# gitops-only.yaml's two rules, ceilings first (ADR-0041): each names its own identities.
+CEILINGS_RULE = "request.resource.resource != 'exposureceilings' || request.userInfo.username in ["
+POLICIES_RULE = "request.resource.resource == 'exposureceilings' || request.userInfo.username in ["
 GITOPS_OPERATIONS = {"CREATE", "UPDATE", "DELETE"}
 STATUS_OPERATIONS = {"UPDATE"}
 DEFAULT_GITOPS_USER = "system:serviceaccount:flux-system:kustomize-controller"
@@ -112,7 +124,7 @@ def check_admission(path: str, crd_docs: list[dict]) -> None:
         fail(f"the admission manifest must hold exactly {EXPECTED_ADMISSION}, found {kinds}")
     policies = {d["metadata"]["name"]: d for d in docs if d["kind"] == "ValidatingAdmissionPolicy"}
     bindings = {d["metadata"]["name"]: d for d in docs if d["kind"] == "ValidatingAdmissionPolicyBinding"}
-    for name in (GITOPS_ONLY, STATUS_NOTAIO_ONLY):
+    for name in (GITOPS_ONLY, STATUS_NOTAIO_ONLY, PODS_ONLY, REPLICASETS_ONLY):
         if name not in policies or name not in bindings:
             fail(f"the admission manifest must hold the policy and the binding {name}")
         spec = bindings[name]["spec"]
@@ -120,6 +132,13 @@ def check_admission(path: str, crd_docs: list[dict]) -> None:
             fail(f"binding {name} must bind {name} with validationActions Deny")
     if DEFAULT_GITOPS_USER not in text:
         fail(f"the released admission policy must admit the default identity {DEFAULT_GITOPS_USER}")
+    rules = [v.get("expression", "") for v in policies[GITOPS_ONLY]["spec"].get("validations", [])]
+    if len(rules) != 2 or not rules[0].startswith(CEILINGS_RULE) or not rules[1].startswith(POLICIES_RULE):
+        fail(f"{GITOPS_ONLY} must hold the ceilings rule and then the policies rule, each with its own identities")
+    for name, wanted in SERVICE_ACCOUNT_RULES.items():
+        for (grp, resource), operations in wanted.items():
+            if not operations <= matched(policies[name], grp).get(resource, set()):
+                fail(f"{name} does not match {sorted(operations)} of {resource}")
 
     group = crd_docs[0]["spec"]["group"]
     plurals = {c["spec"]["names"]["plural"] for c in crd_docs}

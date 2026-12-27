@@ -1,0 +1,1 @@
+--8<-- "adr/0041-each-delivery-identity-admitted-for-its-own-kinds-and-notaios-identity-only-from-its-deployment.md"
