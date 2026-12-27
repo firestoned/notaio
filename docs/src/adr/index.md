@@ -63,6 +63,7 @@ code that implements it, and every implemented ADR ends with a full pass over th
 | [ADR-0055](0055-a-changed-bundles-version-is-never-below-the-clock.md) | A changed bundle's version is never below the clock |
 | [ADR-0056](0056-an-approval-reference-is-a-link-to-a-review-under-an-allowed-prefix.md) | An approval reference is a link to a review, under the prefixes the operator allows |
 | [ADR-0057](0057-the-signing-and-admission-bars-are-stated-as-the-permissions-that-reach-them.md) | The signing and admission bars are stated as the permissions that reach them |
+| [ADR-0058](0058-the-conformance-schemas-carry-the-verifiers-bounds.md) | The conformance schemas carry the verifier's bounds |
 | [ADR-0059](0059-a-token-for-notaio-only-to-its-pods-and-none-for-an-impersonated-applier.md) | A token for notaio is issued only to its Pods, and none for an impersonated applier |
 
 ADRs live in [`docs/adr/`](https://github.com/firestoned/notaio/tree/main/docs/adr) in the

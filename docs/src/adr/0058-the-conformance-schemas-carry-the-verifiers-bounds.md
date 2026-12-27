@@ -1,0 +1,1 @@
+--8<-- "adr/0058-the-conformance-schemas-carry-the-verifiers-bounds.md"

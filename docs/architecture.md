@@ -68,7 +68,7 @@ Sandboxes take no inbound connections and have no route to any Kubernetes API se
 | GitOps reconciler | management cluster | The only identity allowed to create, change or delete the six kinds (`deploy/admission/gitops-only.yaml`), with ExposureCeiling admitted from the ceilings' applier and the other kinds from the policies' applier, two identities where ceilings are signed separately ([ADR-0041](adr/0041-each-delivery-identity-admitted-for-its-own-kinds-and-notaios-identity-only-from-its-deployment.md)); an applier it impersonates runs no Pod and is issued no token (`deploy/admission/gitops-appliers.yaml`, [ADR-0059](adr/0059-a-token-for-notaio-only-to-its-pods-and-none-for-an-impersonated-applier.md)). notaio itself cannot (`deploy/controller/10-rbac.yaml`). Admission proves the identity, not where a change came from: whoever can act as it (impersonation, its node, and a token for its ServiceAccount or a Pod as it where the appliers policy does not list it) is admitted like it; signed delivery's verification is the provenance ([ADR-0057](adr/0057-the-signing-and-admission-bars-are-stated-as-the-permissions-that-reach-them.md)). | implemented; `e2e_admission`, `e2e_rbac` |
 | [banlieue](https://github.com/firestoned/banlieue) | management cluster | Creates one VM per identity, outside any cluster, and hands it out through a claim. Consumes the CRD types (`sandboxpolicy-api`): its admission checks claim eligibility with these objects as parameters, and the claim records the policy version. No policy logic lives in banlieue. | M3 |
 | [mediatore](https://github.com/firestoned/mediatore) | management cluster | Binds a person's login to an attested VM and mints short-lived, one-audience tokens. Verifies the bundle, evaluates it at every mint, stamps the bundle version into the token and refuses a stale one. Never watches policy objects. | M3 |
-| [mediatore-guest](https://github.com/firestoned/mediatore/tree/main/crates/mediatore-guest) | root, inside every sandbox VM | Renders the jail, the nftables ruleset and the agent's settings from the verified bundle. Depends on `sandboxpolicy-bundle` only, which has no Kubernetes dependency, so a root process in a hostile VM inherits no cluster client. Never evaluates policy for itself. | M3 |
+| [mediatore-guest](https://github.com/firestoned/mediatore/tree/main/crates/mediatore-guest) | root, inside every sandbox VM | Renders the jail, the nftables ruleset and the agent's settings from the verified bundle, at M3; today it renders them from the broker's answer and verifies nothing itself (roadmap 00 phase 3). Depends on `sandboxpolicy-bundle` only, which has no Kubernetes dependency, so a root process in a hostile VM inherits no cluster client. Never evaluates policy for itself. | M3 |
 | Egress gateway | sandbox network edge | The only place the jailed agent's traffic can go. Takes its allowlist from the same bundle. | M3 |
 
 ### The contracts
@@ -510,6 +510,17 @@ and signatures (`EnvelopeTooLarge`), and nothing is decoded until both bounds ho
 requirement is met (both halves under the default), a small-order Ed25519 key is never trusted,
 and Ed25519 signatures are checked strictly
 ([ADR-0044](adr/0044-the-verifier-bounds-an-envelope-before-it-decodes-it.md)). CALM step
+deferred: this section is the record.
+
+The conformance kit (`crates/sandboxpolicy-bundle/conformance/`) is the contract for a verifier
+not written in Rust: signed vectors with their verdicts, and JSON Schemas that describe what the
+verifier accepts rather than what its types read. Inside `content` every object is closed, a
+member the signer always writes is required, a member left out has no `null` and no written
+default; every integer has its maximum; `envelope.schema.json` carries the envelope bounds. The
+schemas are generated from the deserialise and serialise contracts of the same types, so they
+cannot drift from the verifier without `make conformance-check` failing. A payload that meets its
+schema is necessary for acceptance, never sufficient
+([ADR-0058](adr/0058-the-conformance-schemas-carry-the-verifiers-bounds.md)). CALM step
 deferred: this section is the record.
 
 ## Building and publishing notaio

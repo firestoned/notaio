@@ -179,4 +179,12 @@ fn the_conformance_page_lists_policy_and_audience_vectors() {
         p.contains("| `refused-ml-dsa-stripped-hybrid` | policy | hybrid |"),
         "{p}"
     );
+    // ADR-0058: the schemas and what only the vectors check.
+    assert!(p.contains("## The schemas"), "{p}");
+    assert!(p.contains("`envelope.schema.json`"), "{p}");
+    assert!(p.contains("necessary for acceptance"), "{p}");
+    assert!(
+        p.contains("| `refused-payload-base64-trailing-bits` |"),
+        "{p}"
+    );
 }

@@ -8,22 +8,26 @@
       "type": "string"
     },
     "Budgets": {
+      "additionalProperties": false,
       "properties": {
         "maxEgressBytes": {
           "description": "The most bytes of egress per lease.",
           "format": "uint64",
+          "maximum": 9007199254740991,
           "minimum": 0,
           "type": "integer"
         },
         "maxToolCalls": {
           "description": "The most tool calls per lease.",
           "format": "uint32",
+          "maximum": 4294967295,
           "minimum": 0,
           "type": "integer"
         },
         "maxWallClockSeconds": {
           "description": "The most wall-clock time per lease, in seconds.",
           "format": "uint32",
+          "maximum": 4294967295,
           "minimum": 0,
           "type": "integer"
         }
@@ -36,15 +40,14 @@
       "type": "object"
     },
     "BundleAudience": {
+      "additionalProperties": false,
       "description": "An audience grant in a bundle.",
       "properties": {
         "access": {
           "$ref": "#/$defs/Access",
-          "default": "Read",
           "description": "`Read` or `Write`. `Write` needs K5.2 above R0 (lint L006)."
         },
         "endpoints": {
-          "default": [],
           "description": "Where the audience is reached, `host:port`, through the broker's proxy, which injects the\ntoken: brokered calls, allowed at any K4.1 step. Exact names only (lint L017), at most 16\n(L043).",
           "items": {
             "type": "string"
@@ -54,17 +57,13 @@
         },
         "from": {
           "description": "The include that supplied this entry; absent for the policy's own (ADR-0023).",
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "name": {
           "description": "The audience: the downstream service.",
           "type": "string"
         },
         "rules": {
-          "default": [],
           "description": "What may be called at those endpoints, at most 32 rules (L043). None means every method\nand path.",
           "items": {
             "$ref": "#/$defs/EndpointRule"
@@ -73,7 +72,6 @@
           "type": "array"
         },
         "scopes": {
-          "default": [],
           "description": "Scopes requested for the token, at most 32 (L043).",
           "items": {
             "type": "string"
@@ -84,19 +82,22 @@
         "ttlSeconds": {
           "description": "Requested token lifetime. Defaults to the K5.1 ceiling when omitted.",
           "format": "uint32",
+          "maximum": 4294967295,
           "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
+          "type": "integer"
         }
       },
       "required": [
-        "name"
+        "name",
+        "access",
+        "scopes",
+        "endpoints",
+        "rules"
       ],
       "type": "object"
     },
     "BundleContent": {
+      "additionalProperties": false,
       "description": "Everything that decides what a sandbox may do. The canonical form is RFC 8785 (ADR-0005), which\nsorts members, so field order here does not affect the digest; adding, removing, renaming or\nretyping a field still does, and is a schema change.",
       "properties": {
         "audiences": {
@@ -119,6 +120,7 @@
           "items": {
             "$ref": "#/$defs/IncludeRef"
           },
+          "minItems": 1,
           "type": "array"
         },
         "knobs": {
@@ -138,25 +140,11 @@
           "$ref": "#/$defs/ProfileRef"
         },
         "resources": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Resources"
-            },
-            {
-              "type": "null"
-            }
-          ],
+          "$ref": "#/$defs/Resources",
           "description": "Omitted until ADR-0019 is built."
         },
         "sources": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Sources"
-            },
-            {
-              "type": "null"
-            }
-          ],
+          "$ref": "#/$defs/Sources",
           "description": "Omitted until ADR-0016 is built."
         },
         "subjects": {
@@ -184,6 +172,7 @@
       "type": "object"
     },
     "BundleEgress": {
+      "additionalProperties": false,
       "description": "A direct egress rule in a bundle.",
       "properties": {
         "endpoint": {
@@ -192,13 +181,9 @@
         },
         "from": {
           "description": "The include that supplied this entry; absent for the policy's own (ADR-0023).",
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "rules": {
-          "default": [],
           "description": "What may be called there, at most 32 rules (L043). Only accepted at K4.1 R2 and above.\nNone means anything.",
           "items": {
             "$ref": "#/$defs/EndpointRule"
@@ -208,7 +193,8 @@
         }
       },
       "required": [
-        "endpoint"
+        "endpoint",
+        "rules"
       ],
       "type": "object"
     },
@@ -226,6 +212,7 @@
         "version": {
           "description": "Monotonic. Bumps only when `contentDigest` changes.",
           "format": "uint64",
+          "maximum": 9007199254740991,
           "minimum": 0,
           "type": "integer"
         }
@@ -238,14 +225,12 @@
       "type": "object"
     },
     "BundleTool": {
+      "additionalProperties": false,
       "description": "A pinned tool in a bundle.",
       "properties": {
         "from": {
           "description": "The include that supplied this entry; absent for the policy's own (ADR-0023).",
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "manifestDigest": {
           "description": "`sha256:<hex>` of the tool manifest.",
@@ -263,6 +248,7 @@
       "type": "object"
     },
     "EndpointRule": {
+      "additionalProperties": false,
       "description": "One HTTP rule for an endpoint (ADR-0013): a method, or `*` for any, and a path glob in which `*`\nmatches one segment and `**` zero or more, matched against the path without the query. The\nshape mediatore's egress proxy uses (its ADR-0025).",
       "properties": {
         "method": {
@@ -282,6 +268,7 @@
       "type": "object"
     },
     "IncludeRef": {
+      "additionalProperties": false,
       "description": "One policy a composite includes (ADR-0023 decision 7), as its `status.includes` records it.",
       "properties": {
         "contentDigest": {
@@ -303,6 +290,7 @@
       "type": "object"
     },
     "Lease": {
+      "additionalProperties": false,
       "properties": {
         "maxConcurrent": {
           "description": "How many sandboxes one person may run at once.",
@@ -314,6 +302,7 @@
         "maxDurationSeconds": {
           "description": "The longest a sandbox may run, in seconds.",
           "format": "uint32",
+          "maximum": 4294967295,
           "minimum": 0,
           "type": "integer"
         }
@@ -325,6 +314,7 @@
       "type": "object"
     },
     "PolicyRef": {
+      "additionalProperties": false,
       "properties": {
         "name": {
           "type": "string"
@@ -344,6 +334,7 @@
       "type": "object"
     },
     "ProfileRef": {
+      "additionalProperties": false,
       "properties": {
         "digest": {
           "type": "string"
@@ -359,20 +350,24 @@
       "type": "object"
     },
     "Resources": {
+      "additionalProperties": false,
       "description": "The sandbox's size for K2.4 (ADR-0019). Not filled until ADR-0019 is built.",
       "properties": {
         "diskGiB": {
           "format": "uint32",
+          "maximum": 4294967295,
           "minimum": 0,
           "type": "integer"
         },
         "memoryMiB": {
           "format": "uint32",
+          "maximum": 4294967295,
           "minimum": 0,
           "type": "integer"
         },
         "vcpus": {
           "format": "uint32",
+          "maximum": 4294967295,
           "minimum": 0,
           "type": "integer"
         }
@@ -385,26 +380,22 @@
       "type": "object"
     },
     "Sources": {
+      "additionalProperties": false,
       "description": "Where the policy, its ceiling and its grants came from, as the delivery pipeline claimed it\n(ADR-0016). Copied, never verified. Not filled until ADR-0016 is built.",
       "properties": {
         "ceiling": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "grants": {
           "additionalProperties": {
             "type": "string"
           },
           "description": "By grant name.",
+          "minProperties": 1,
           "type": "object"
         },
         "policy": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         }
       },
       "type": "object"
@@ -420,6 +411,7 @@
       "type": "string"
     },
     "Subjects": {
+      "additionalProperties": false,
       "description": "Who may claim a sandbox under the policy (ADR-0024): identity provider groups, matched\nexactly, sorted by byte order. `[]` means nobody.",
       "properties": {
         "groups": {
@@ -441,6 +433,7 @@
       "$ref": "#/$defs/BundleContent"
     },
     "contentDigest": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
       "type": "string"
     },
     "meta": {

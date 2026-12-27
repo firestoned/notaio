@@ -29,9 +29,18 @@ schema is called out there.
 
 ## Where the bundle is
 
-A ConfigMap `<policy>-bundle` in the policy's namespace, key `bundle.dsse.json`. mediatore reads it through the API server and
-relays it unchanged to the guest. A guest, which has no route to any API server, gets it only that
-way. Where you read it from does not affect whether you trust it.
+A ConfigMap `<policy>-bundle` in the policy's namespace, key `bundle.dsse.json`. mediatore reads it
+through the API server and verifies it. Where you read it from does not affect whether you trust
+it.
+
+The design relays the envelope unchanged to the guest, which has no route to any API server and
+verifies it itself, with keys from its image and a floor of its own. **That is not built yet.**
+Today mediatore-guest receives no envelope and verifies nothing: it renders its firewall rules,
+its egress proxy routes and its jail from the routes the broker sends it, which the broker derives
+from a bundle it verified. The guest enforces whatever that answer says, so until the guest
+verifies, the broker and the channel to it are trusted for what runs inside the sandbox. When the
+guest verifies, it links this crate like any other consumer and the rest of this guide applies to
+it.
 
 ## Which keys to trust
 
@@ -257,9 +266,19 @@ for v in &s.vectors {
 ```
 
 A consumer in another language reads `crates/sandboxpolicy-bundle/conformance/vectors.json` from
-the tag it pins, and the payload's JSON Schemas beside it: `bundle-v4.schema.json` and `bundle-v5.schema.json`. Run them in your CI, so a change to your relay, your key configuration or
-your floor store that would accept what notaio refuses fails there first. Two rules such a
-verifier must follow to agree with notaio's:
+the tag it pins, and the JSON Schemas beside it: `bundle-v4.schema.json` and
+`bundle-v5.schema.json` for the payload, `envelope.schema.json` for the envelope. Run them in your
+CI, so a change to your relay, your key configuration or your floor store that would accept what
+notaio refuses fails there first.
+
+The schemas describe what the verifier accepts, not merely what parses: inside `content` every
+object is closed, a member the signer always writes is required, a member left out when it has no
+value never takes `null`, a member left out at its default never takes the default, and every
+integer has its maximum (2^53 - 1 for 64 bits). The envelope schema limits the payload types, the
+signature count and the payload's base64 to its one canonical form. Validating against them is a
+cheap first refusal, never a verdict: signatures, the digest's value, the schema against the
+content, the clock and the floor are checked only by verifying, and the vectors are what prove
+you do. The rules such a verifier must follow to agree with notaio's:
 
 - **The digest is taken over `content` exactly as signed**, in its RFC 8785 form, not over the
   content after your types have read it. A member written `null` is not the same as an absent one
@@ -270,6 +289,15 @@ verifier must follow to agree with notaio's:
   parsed, and a payload without `subjects` is `Malformed`. After the digest, the schema must also
   be the one the content calls for: v5 exactly when an egress entry carries `keyExchange`
   (`Schema` otherwise).
+- **Only canonical forms are read.** The payload is padded standard base64 with its unused bits
+  zero, the content is exactly the RFC 8785 form of what the schema models (a member always
+  written must be present, a default left out must not be written), and an integer above
+  2^53 - 1 in the content is `NonCanonical`. A lenient decoder that accepts what notaio refuses
+  disagrees with it on a validly signed envelope, and the `refused-payload-base64-` and
+  `-default-member-` vectors catch it.
+- **The bounds are exact.** A version of 2^53 - 1 is accepted and 2^53 refused; a lifetime of
+  exactly one day is accepted by default and longer refused; `notAfter` equal to `issuedAt` is
+  refused as inverted; four signatures are accepted and five refused.
 
 ## Bundle schema v4
 

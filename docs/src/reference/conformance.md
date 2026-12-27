@@ -2,7 +2,7 @@
 
 # Conformance Vectors
 
-Signed bundles, each with the verdict every consumer must reach: mediatore, mediatore-guest and the gateway test against these files, which notaio's own verifier passes in CI. They live in `crates/sandboxpolicy-bundle/conformance/` (`vectors.json`, and the payload's JSON Schemas, `bundle-v4.schema.json` and `bundle-v5.schema.json`) and in `sandboxpolicy_bundle::conformance`. How to use them is in [Consume a Bundle](../guides/consume-a-bundle.md).
+Signed bundles, each with the verdict every consumer must reach: mediatore, mediatore-guest and the gateway test against these files, which notaio's own verifier passes in CI. They live in `crates/sandboxpolicy-bundle/conformance/` (`vectors.json`, the payload's JSON Schemas, `bundle-v4.schema.json` and `bundle-v5.schema.json`, and the envelope's, `envelope.schema.json`) and in `sandboxpolicy_bundle::conformance`. What the schemas carry is under [The schemas](#the-schemas). How to use them is in [Consume a Bundle](../guides/consume-a-bundle.md).
 
 Bundle schema `sandbox.firestoned.io/bundle/v4`; v3 was removed ([ADR-0026](../adr/0026-bundle-schema-v4-and-its-rollout.md)), and `v3-refused` is a validly signed v3 bundle, refused by its payload type. A bundle with a `keyExchange: hybrid-only` egress entry is schema v5 under its own payload type, and the `v5-` vectors cover it ([ADR-0034](../adr/0034-a-signed-key-exchange-setting-for-the-upstreams-a-bundle-names.md)). Every envelope is signed hybrid, Ed25519 and ML-DSA-65, and verified under the defaults, which require both ([ADR-0030](../adr/0030-hybrid-bundle-signatures-ed25519-and-ml-dsa-65.md)). Trusted keys, for these vectors only: `conformance:v1` (ed25519), `conformance-mldsa:v1` (ml-dsa-65). Every vector concerns the policy `conformance/agent`; its floor is the consumer's floor for that policy before the envelope.
 
@@ -29,12 +29,21 @@ Bundle schema `sandbox.firestoned.io/bundle/v4`; v3 was removed ([ADR-0026](../a
 | `refused-lifetime-too-long` | none | refused: `LifetimeTooLong` | Validly signed and inside its window, but notAfter is 25 hours after issuedAt, past the one-day maximum: refused (ADR-0002, decision 5). |
 | `refused-version-above-max-safe` | none | refused: `VersionOutOfRange` | Validly signed and inside its window, but meta.version is 2^53, above the largest integer a JSON consumer reads exactly: refused (ADR-0038, decision 7). |
 | `refused-not-after-before-issued-at` | none | refused: `InvertedWindow` | Validly signed, issuedAt inside the skew and notAfter not yet passed, but notAfter is before issuedAt: refused (ADR-0038, decision 7). |
+| `accepted-version-at-max-safe` | none | accepted, v9007199254740991 | meta.version is 2^53 - 1, the largest integer a JSON consumer reads exactly: accepted, and it becomes the floor (ADR-0038 decision 7, ADR-0058). |
+| `accepted-lifetime-at-max` | none | accepted, v3 | notAfter is exactly one day after issuedAt, the longest lifetime a consumer accepts by default: accepted, only a longer one is refused (ADR-0002 decision 5, ADR-0058). |
+| `refused-not-after-equals-issued-at` | none | refused: `InvertedWindow` | Validly signed, notAfter equal to issuedAt: a window of zero is refused as inverted, before the clock is read (ADR-0038 decision 7, ADR-0058). |
+| `refused-payload-base64-unpadded` | none | refused: `Malformed` | Validly signed, the payload base64 without its padding: refused, only canonical padded standard base64 is read, though a lenient decoder yields the signed bytes (ADR-0058). |
+| `refused-payload-base64-trailing-bits` | none | refused: `Malformed` | Validly signed, an unused bit of the payload's last base64 quantum set: refused, only canonical padded standard base64 is read, though a lenient decoder yields the signed bytes (ADR-0058). |
 | `v4-accepted` | none | accepted, v3 | A bundle of a composite (subjects, an include, a tool it supplied): accepted (ADR-0026). |
 | `v3-refused` | none | refused: `PayloadType` | A validly signed v3 bundle, under the v3 payload type: refused by its payload type, since v4 is the only schema (ADR-0026 decision 9). |
 | `v4-refused-v3-under-v4-type` | none | refused: `Schema` | A v3 payload under the v4 payload type: the pair does not match, refused. |
 | `v4-refused-without-subjects` | none | refused: `Malformed` | A v4 payload without subjects, which v4 always carries, digested without them: refused. |
 | `v4-refused-null-member` | none | refused: `DigestMismatch` | A v4 payload with resources written null: only absent is canonical, so the digest of the content as signed does not match. |
 | `v4-refused-unmodelled-member` | none | refused: `Malformed` | A v4 payload with a member v4 does not have, digested with it: refused rather than read without it. |
+| `v4-refused-null-member-digested` | none | refused: `Malformed` | A v4 payload with resources written null, digested with it: refused, only absent is canonical for a member left out when it has no value (ADR-0058). |
+| `v4-refused-default-member-absent` | none | refused: `Malformed` | A v4 payload whose audience grant leaves out access, which the signer always writes, digested without it: refused, though absent reads as the same Read (ADR-0058). |
+| `v4-refused-default-member-written` | none | refused: `Malformed` | A v4 payload with includes: [] written out, digested with it: refused, the signer leaves out an empty includes (ADR-0058). |
+| `v4-refused-integer-above-max-safe` | none | refused: `NonCanonical` | A v4 payload with budgets.maxEgressBytes of 2^53, above the largest integer RFC 8785 writes exactly: refused before any digest is compared (ADR-0005 decision 2, ADR-0058). |
 | `v5-accepted-key-exchange-hybrid-only` | none | accepted, v3 | An egress entry with keyExchange: hybrid-only, under schema v5 and its payload type: accepted; the consumer offers that endpoint X25519MLKEM768 alone (ADR-0034). |
 | `v4-accepted-key-exchange-absent` | none | accepted, v3 | Egress entries without keyExchange, under schema v4: accepted, every entry hybrid-first, the default (ADR-0034, decision 3). |
 | `v5-refused-key-exchange-unknown` | none | refused: `Malformed` | A v5 payload with keyExchange: classical-only, digested with it: refused, an unknown value is never read as the default (ADR-0034, decision 4). |
@@ -67,6 +76,8 @@ In `audience-vectors.json`, with `audience-bundle-v1.schema.json`, `audience-bun
 | `refused-null-member` | none | refused: `DigestMismatch` | A definition with caRef written null, under the digest of the content without it: refused, the digest is taken over the content as signed and only absent is canonical (ADR-0053). |
 | `refused-unmodelled-member` | none | refused: `DigestMismatch` | A definition with a member v1 does not have, under the digest of the content without it: refused, the digest is taken over the content as signed (ADR-0053). |
 | `refused-unmodelled-member-digested` | none | refused: `Malformed` | A definition with a member v1 does not have, digested with it: refused rather than read without it (ADR-0053). |
+| `refused-null-member-digested` | none | refused: `Malformed` | A definition with caRef written null, digested with it: refused, only absent is canonical for a member left out when it has no value (ADR-0058). |
+| `refused-default-member-absent` | none | refused: `Malformed` | A credential that leaves out extraHeaders, which the signer always writes, digested without it: refused, though absent reads as the same empty list (ADR-0058). |
 | `refused-v1-with-key-exchange` | none | refused: `Schema` | Validly signed, a hybrid-only API definition under the v1 schema: refused, the schema and the content disagree (ADR-0034, decision 5). |
 | `refused-v2-with-key-exchange` | none | refused: `Schema` | Validly signed, a hybrid-only registry definition under the v2 schema: refused, the schema and the content disagree (ADR-0034, decision 5). |
 | `refused-v3-without-key-exchange` | none | refused: `Schema` | Validly signed, a definition without keyExchange under the v3 schema: refused, the schema and the content disagree (ADR-0034, decision 5). |
@@ -92,6 +103,9 @@ In `audience-vectors.json`, with `audience-bundle-v1.schema.json`, `audience-bun
 | `refused-lifetime-too-long` | none | refused: `LifetimeTooLong` | Validly signed and inside its window, but notAfter is 25 hours after issuedAt, past the one-day maximum: refused (ADR-0002, decision 5). |
 | `refused-version-above-max-safe` | none | refused: `VersionOutOfRange` | Validly signed and inside its window, but meta.version is 2^53, above the largest integer a JSON consumer reads exactly: refused (ADR-0038, decision 7). |
 | `refused-not-after-before-issued-at` | none | refused: `InvertedWindow` | Validly signed, issuedAt inside the skew and notAfter not yet passed, but notAfter is before issuedAt: refused (ADR-0038, decision 7). |
+| `accepted-version-at-max-safe` | none | accepted, v9007199254740991 | meta.version is 2^53 - 1, the largest integer a JSON consumer reads exactly: accepted, and it becomes the floor (ADR-0038 decision 7, ADR-0058). |
+| `accepted-lifetime-at-max` | none | accepted, v3 | notAfter is exactly one day after issuedAt, the longest lifetime a consumer accepts by default: accepted (ADR-0002 decision 5, ADR-0058). |
+| `refused-not-after-equals-issued-at` | none | refused: `InvertedWindow` | Validly signed, notAfter equal to issuedAt: a window of zero is refused as inverted (ADR-0038 decision 7, ADR-0058). |
 
 ## Hybrid signatures
 
@@ -128,3 +142,11 @@ The policy and audience suites above are signed hybrid and verified under the de
 | `refused-audience-five-signatures` | audience | hybrid | `conformance:v1`, `conformance-mldsa:v1` | refused: `TooManySignatures` | The four-entry audience envelope with its Ed25519 signature repeated: five entries. Refused. |
 | `accepted-trap-catalogue-four-signatures` | trap catalogue | hybrid | `conformance:v1`, `conformance-mldsa:v1` | accepted, v3 | A hybrid trap catalogue envelope also signed by a key pair nobody trusts yet: four entries. Accepted. |
 | `refused-trap-catalogue-five-signatures` | trap catalogue | hybrid | `conformance:v1`, `conformance-mldsa:v1` | refused: `TooManySignatures` | The four-entry trap catalogue envelope with its Ed25519 signature repeated: five entries. Refused. |
+
+## The schemas
+
+The payload schemas (`bundle-v4.schema.json`, `bundle-v5.schema.json`, `audience-bundle-v1.schema.json` to `audience-bundle-v3.schema.json`) describe what the verifier accepts, not what its types read ([ADR-0058](../adr/0058-the-conformance-schemas-carry-the-verifiers-bounds.md)). Inside `content`: every object is closed (`additionalProperties: false`); a member the signer always writes is `required`; a member left out when it has no value never takes `null`; a member left out at its default never takes the default (`minItems: 1`, `minProperties: 1`, or `not: {const: ...}`). Every integer has its maximum: its width, or 2^53 - 1 for a 64-bit one, in the content and on `meta.version`; JSON Schema's `integer` also admits `1.0`, which the verifier refuses. `contentDigest` has its one form. The top level and `meta` stay open: a consumer ignores a top-level field it does not know.
+
+`envelope.schema.json` (`ENVELOPE_SCHEMA_JSON`) covers an envelope of every bundle kind: one of the four payload types, the payload in canonical padded standard base64, one to four signatures. The 1 MiB bound is a sum over the payload type, the payload, and every key id and signature, which a schema cannot state; its description does, and `refused-oversized-envelope` checks it. A `sig` that does not decode is not refused, only ignored, so it has no pattern.
+
+A payload that meets its schema is necessary for acceptance, never sufficient. Only the vectors check the signatures and the hybrid requirement, the digest's value, the schema against the content (v5 exactly when an egress entry carries `keyExchange`, an audience's role against its schema), the window against the clock, and the floor.

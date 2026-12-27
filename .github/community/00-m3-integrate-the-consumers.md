@@ -125,6 +125,11 @@ Each phase is shippable and leaves the system no looser than before.
       (`make conformance-check`) and run through notaio's own `accept`; exposed as
       `sandboxpolicy_bundle::conformance` and listed in the reference.
 - [x] A JSON Schema for the v3 payload, generated from the types (`bundle-v3.schema.json`).
+- [x] The schemas carry the verifier's strictness, not only the shape serde reads, and the kit
+      has an envelope schema (`envelope.schema.json`) with the bounds of ADR-0044, so a consumer
+      in another language refuses what notaio refuses before it verifies; bound and canonical
+      form vectors on both sides of each bound (2026-12-27,
+      [ADR-0058](../../docs/adr/0058-the-conformance-schemas-carry-the-verifiers-bounds.md)).
 - [x] A release, v0.3.0, which is what consumers pin (2026-10-31): signed, attested and scanned
       like every release, its CRDs at v1alpha2 only, and its conformance vectors identical to what
       the generator produces.
@@ -198,7 +203,7 @@ Built behind two switches in the broker's configuration, both `shadow` by defaul
 
 ### Phase 3: the guest verifies and renders
 
-Not started (2026-11-21).
+Not started (re-audited 2026-12-27).
 
 - [ ] D4: `GET /v1/me` carries the envelope; the trusted keys ship in the VM image. Undecided:
       there is no mediatore ADR, `/v1/me` carries rendered routes and no envelope, and no key is
@@ -209,6 +214,38 @@ Not started (2026-11-21).
       rendering for both layers, as mediatore roadmap 07 asks. Today they are rendered from the
       broker's answer, which under `enforce` is computed from the verified bundle, but which the
       guest takes on trust.
+
+**Until then** (audited 2026-12-27 against the mediatore tree): `mediatore-guest` does not depend
+on `sandboxpolicy-bundle`, `GET /v1/me` carries routes and no envelope, and the guest checks no
+signature, floor, expiry or bound of its own before it renders nftables, the proxy routes, nsjail
+and Landlock. What runs in the sandbox is what the broker's answer says; the broker and the
+SPIFFE mTLS channel to it are trusted for it. `docs/threat-model-mapping.md` ("Enforcement of
+egress, tools, leases, budgets, jail and guard settings") and the consumer guide say the same.
+
+**What the guest needs from `sandboxpolicy-bundle`** (measured 2026-12-27 at v0.15.1):
+
+- **std, not `no_std`.** The guest is a std Linux binary on tokio, so `no_std` buys nothing. The
+  crate needs std: `jiff` with `std`, `serde_json`, and `FileFloor` on `std::fs`. No change to the
+  crate is needed for the guest to link it.
+- **Default features only.** `schema` (schemars) is off by default and must stay off in the guest.
+  `make bundle-deps-check` keeps kube, k8s-openapi, schemars, async, networking and TLS out of the
+  crate's normal dependencies (ADR-0014).
+- **Dependencies:** 43 crates in the normal graph, proc macros and the crate itself included, all pure Rust, no C build, no `ring` and no
+  `aws-lc-rs`: `base64`, `ed25519-dalek` (with `curve25519-dalek`), `ml-dsa` (with its SHA-3 and
+  lattice crates), `jiff`, `serde`, `serde_json`, `sha2`, `thiserror` and `sandboxpolicy-types`.
+  The guest already has `serde`, `serde_json`, `sha2`, `base64` and `jiff` at the same majors; the
+  new ones are the two signature stacks, `thiserror` and `sandboxpolicy-types`.
+- **Size:** the crate's own `verify_and_record` example, which verifies an envelope and records a
+  floor, is 1.2 MB stripped in release on linux/amd64, against 0.3 MB for an empty std binary:
+  about 0.9 MB added, before what the guest already links is shared.
+- **What it calls:** `Envelope::from_json` on the relayed bytes, which bounds the JSON before
+  parsing it (ADR-0044), then `floor::accept_with` with the keys from the image, the default
+  `Hybrid` requirement and `VerifyOptions::with_max_lifetime` set to the controller's lifetime
+  (ADR-0053). A refusal starts no workload. The floor lives on the guest's own storage, and the
+  guest is its only writer.
+- **Conformance:** the guest runs `conformance::run`, `run_audience` and `run_hybrid` in its CI,
+  as mediatore does; the kit's JSON Schemas carry the verifier's bounds for anything not written in
+  Rust (ADR-0058).
 
 ### Phase 4: the gateway
 
