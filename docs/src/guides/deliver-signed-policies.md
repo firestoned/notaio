@@ -9,7 +9,19 @@ guide replaces that with two signed OCI artifacts that Flux verifies before appl
 | `ceilings` | the ExposureCeilings | Security's signature, with a key only Security holds |
 
 A push credential or a compromised workflow can then ship a policy, but never a ceiling, and notaio
-never signs a policy above its ceiling. notaio's own bundle signature is unchanged: this secures what
+never signs a policy above its ceiling. That holds for what reaches the cluster only when four
+things are true, and this guide sets up each of them:
+
+1. each artifact is applied by its own ServiceAccount, and admission admits ExposureCeilings from
+   the ceilings' one alone (step 4);
+2. the policies' applier can write the policy kinds and nothing else, and CI refuses an artifact
+   that holds anything else (steps 1 and 4);
+3. the `ceilings` source and its verification cannot be changed from the path policy authors push
+   to (steps 3 and 5);
+4. notaio's ServiceAccount runs only in notaio's Deployment (the release's admission manifest).
+
+Miss one and whoever can push is bounded by `notaio lint` and the ceilings as applied, not by
+Security's signature. notaio's own bundle signature is unchanged: this secures what
 reaches the cluster, the bundle signature what consumers enforce
 ([The Bundle](../concepts/bundle.md#what-the-signature-does-not-cover)).
 
@@ -19,8 +31,8 @@ The examples use GitHub Actions, the GitHub container registry and Flux 2.10. Re
 ## Before you start
 
 - A policy repository linted on every pull request: [Lint a policy repository](lint-in-ci.md).
-- Flux on the cluster, applying that repository today, with GitOps-only admission naming its
-  `kustomize-controller` ([Install notaio](install.md), step 5).
+- Flux on the cluster, applying that repository today, with the release's admission manifest
+  installed ([Install notaio](install.md), step 5). Step 4 renders it again for two identities.
 - Cosign 3 and the Flux CLI where Security signs.
 
 ## 1. CI publishes both artifacts
@@ -68,6 +80,32 @@ Security signs only when there is something new.
       # ceilings: the same, tagged content-<hash of stage/ceilings>, skipped when that tag exists,
       # and signed keyless as provenance; Security adds the signature Flux requires.
 ```
+
+`notaio lint` checks the policy kinds and ignores every other object, so lint alone does not say
+what else the rendered artifact holds. Check the kinds before anything is pushed, in the lint job
+too, so a pull request that adds one fails:
+
+```sh
+# Fails on any object in stage/policies outside the allowlist, or outside its own namespace.
+# ConfigMaps an audience references (a CA) are allowed, but not under a name notaio publishes to.
+allowed='^(Namespace|SandboxPolicy|KnobGrant|SandboxAudience|SandboxProfile|SandboxTrapCatalogue)$'
+for f in stage/policies/*.yaml; do
+  ns=$(basename "$f" .yaml)
+  yq -N '[.kind, .metadata.name, .metadata.namespace // .metadata.name] | @tsv' "$f" |
+  while IFS=$'\t' read -r kind name where; do
+    case "$kind/$name" in
+      Role/notaio-bundles|RoleBinding/notaio-bundles) ;;
+      ConfigMap/*-bundle|ConfigMap/*-audience) echo "$f: $kind/$name"; exit 1 ;;
+      ConfigMap/*) ;;
+      *) [[ $kind =~ $allowed ]] || { echo "$f: $kind/$name is not allowed"; exit 1; } ;;
+    esac
+    [ "$where" = "$ns" ] || { echo "$f: $kind/$name is outside namespace $ns"; exit 1; }
+  done
+done
+```
+
+A Pod, a Deployment, a Secret or a Flux object in a policy namespace's directory then fails CI
+instead of riding the signed artifact.
 
 Sign by digest: Cosign 3 deprecates signing a tag. The packages are private when the repository
 is; Flux needs a token to read them (step 3).
@@ -117,7 +155,9 @@ kubectl -n flux-system create secret docker-registry policy-artifacts \
 kubectl -n flux-system create secret generic cosign-security --from-file=cosign.pub=keys/security.pub
 ```
 
-Then the sources, in the repository Flux syncs its own configuration from:
+Then the sources, in the repository Flux syncs its own configuration from. Whoever can change that
+path can remove the `verify` block or point it at another key, so protect it like the ceilings
+key: the same reviewers, and the admission policy of step 5.
 
 ```yaml
 apiVersion: source.toolkit.fluxcd.io/v1
@@ -163,7 +203,114 @@ Done in this order, nothing is deleted or recreated and no policy changes versio
    every policy is still `Ready=True, Published` at the same version.
 3. Remove the git-based Kustomization. Its prune is off, so deleting it deletes nothing.
 
+Then give each Kustomization its own identity. Two ServiceAccounts in `flux-system`, each bound to
+what its artifact holds and nothing more:
+
+```yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: flux-policies, namespace: flux-system }
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: flux-ceilings, namespace: flux-system }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: { name: flux-policies-applier }
+rules:
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # notaio's bundle Role grants ConfigMap verbs, and RBAC grants only what the granter holds.
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["roles", "rolebindings"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["sandbox.firestoned.io"]
+    resources: ["sandboxpolicies", "knobgrants", "sandboxaudiences", "sandboxprofiles", "sandboxtrapcatalogues"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: { name: flux-ceilings-applier }
+rules:
+  - apiGroups: ["sandbox.firestoned.io"]
+    resources: ["exposureceilings"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["get", "list", "watch"]
+```
+
+Bind each ClusterRole to its ServiceAccount, and set `spec.serviceAccountName: flux-policies` on the
+policies Kustomization and `flux-ceilings` on the ceilings one. Then render the admission manifest
+so each identity is admitted for its own kinds only, and apply it:
+
+```sh
+make admission-manifest \
+  ADMISSION_GITOPS_USERS="system:serviceaccount:flux-system:flux-policies" \
+  ADMISSION_CEILINGS_USERS="system:serviceaccount:flux-system:flux-ceilings" \
+  > admission.yaml
+```
+
+Only the ceilings' Kustomization may name `flux-ceilings`: a Kustomization from any other source
+running as it would apply ceilings no one signed. Step 5 enforces that.
+
 The git source stays if Flux's own configuration and the admission policy still come from git.
+Whoever can change that path can change everything above, so it needs the same review as the
+ceilings: a CODEOWNERS entry for the security approvers, and a hosting plan that enforces it, or
+that path delivered as an artifact Security signs too.
+
+## 5. Refuse a ceilings source without Security's key
+
+An admission policy in your platform configuration keeps the verification itself from being
+removed by an ordinary change. Adapt the names to yours:
+
+```yaml
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: { name: ceilings-source-verified }
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["source.toolkit.fluxcd.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["ocirepositories"]
+      - apiGroups: ["kustomize.toolkit.fluxcd.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["kustomizations"]
+  validations:
+    - expression: >-
+        request.resource.resource != 'ocirepositories' ||
+        !(request.namespace == 'flux-system' && object.metadata.name == 'ceilings') ||
+        (has(object.spec.verify) && object.spec.verify.provider == 'cosign' &&
+         has(object.spec.verify.secretRef) && object.spec.verify.secretRef.name == 'cosign-security')
+      message: "the ceilings source verifies with cosign against Security's key Secret."
+    - expression: >-
+        request.resource.resource != 'kustomizations' ||
+        !has(object.spec.serviceAccountName) || object.spec.serviceAccountName != 'flux-ceilings' ||
+        (request.namespace == 'flux-system' && object.metadata.name == 'oci-ceilings' &&
+         object.spec.sourceRef.kind == 'OCIRepository' && object.spec.sourceRef.name == 'ceilings' &&
+         (!has(object.spec.sourceRef.namespace) || object.spec.sourceRef.namespace == 'flux-system'))
+      message: "only the ceilings Kustomization, from the ceilings source, runs as flux-ceilings."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: { name: ceilings-source-verified }
+spec:
+  policyName: ceilings-source-verified
+  validationActions: ["Deny"]
+```
+
+Like everything Flux applies from git, this policy is only as protected as the path it comes from;
+it turns a quiet edit of the source into one that must also change the policy, in the same
+reviewed path.
 
 ## Check it
 

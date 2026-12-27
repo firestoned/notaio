@@ -3,6 +3,9 @@
 - **Status:** Accepted
 - **Date:** 2026-12-21
 - **Deciders:** Erick Bourgeois
+- **Amended:** 2026-12-26 (decision 1, by ADR-0041: the asset holds `gitops-only.yaml` and
+  `notaio-service-account.yaml`, and names the ceilings' identity, the policies' identity and
+  notaio's namespace as parameters)
 - **Amends:** [ADR-0010](0010-health-metrics-and-events.md) decision 6 (the ClusterRole gains a
   named `get` on two admission objects) and decision 4 (one more gauge);
   [ADR-0021](0021-status-written-only-by-notaio.md) decision 3 (the manifest is a release asset,
@@ -42,7 +45,9 @@ by anything other than notaio could not be told from notaio's own.
    admits Flux's `kustomize-controller`, its header says to replace the username, and
    `make admission-manifest ADMISSION_GITOPS_USERS="<username> ..."` renders the same file for one
    or more other identities (usernames checked against `[A-Za-z0-9:._@-]`, so nothing else reaches
-   the CEL expression).
+   the CEL expression). *Amended 2026-12-26 (ADR-0041):* the asset is both files of
+   `deploy/admission/`; `ADMISSION_CEILINGS_USERS` names the ceilings' identity (defaulting to
+   `ADMISSION_GITOPS_USERS`) and `ADMISSION_NOTAIO_NAMESPACE` notaio's namespace.
 2. **A release without it fails.** `scripts/check_release_manifest.py` (run by
    `make release-manifest-test` on every pull request) now requires the admission file, both
    policies and both bindings, each binding with `Deny`, the default identity, and that the

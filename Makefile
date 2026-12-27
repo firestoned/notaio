@@ -349,50 +349,97 @@ release-manifest: check-version ## Render RELEASE_DIR/notaio-VERSION-crds.yaml a
 	    done; \
 	  } | sed -E 's#(image: )$(RELEASE_IMAGE):[^[:space:]]+#\1$(RELEASE_IMAGE)@$(IMAGE_DIGEST)#' > "$$out"; \
 	  echo "✓ $$out ($(RELEASE_IMAGE)@$(IMAGE_DIGEST))"
-	@# The admission policies ship with every release, signed like the rest (ADR-0040). They admit
-	@# the default GitOps identity; the header says how to name another.
+	@# The admission policies ship with every release, signed like the rest (ADR-0040): both files of
+	@# deploy/admission/, at their defaults. The header says how to name other identities (ADR-0041).
 	@adm="$(RELEASE_DIR)/notaio-$(VERSION)-admission.yaml"; \
-	  { printf '# notaio %s: the admission policies. Apply after notaio-%s-crds.yaml (ADR-0021, ADR-0040).\n' "$(VERSION)" "$(VERSION)"; \
-	    printf '# sandbox-policy-gitops-only admits changes to the policy kinds from %s only.\n' "$(ADMISSION_DEFAULT_USER)"; \
-	    printf '# For another GitOps identity, replace that username in its expression, or render this file\n'; \
-	    printf '# from the source tree: make admission-manifest ADMISSION_GITOPS_USERS="<username> ...".\n'; \
-	    printf '# The controller reports whether both are installed: notaio_admission_installed{policy}.\n'; \
-	    printf -- '---\n# Source: %s\n' "$(ADMISSION_MANIFEST)"; cat "$(ADMISSION_MANIFEST)"; \
+	  { printf '# notaio %s: the admission policies. Apply after notaio-%s-crds.yaml (ADR-0021, ADR-0040, ADR-0041).\n' "$(VERSION)" "$(VERSION)"; \
+	    printf '# sandbox-policy-gitops-only admits ExposureCeiling from one GitOps identity and the other policy\n'; \
+	    printf '# kinds from another; both are %s here, one identity for both.\n' "$(ADMISSION_DEFAULT_USER)"; \
+	    printf '# Where the ceilings have their own applier (signed delivery), name each: replace the username in\n'; \
+	    printf '# each expression, or render this file from the source tree with make admission-manifest\n'; \
+	    printf '# ADMISSION_GITOPS_USERS="<username> ..." ADMISSION_CEILINGS_USERS="<username> ...".\n'; \
+	    printf '# notaio-pods-only-from-its-deployment and notaio-replicasets-only-from-its-deployment admit a\n'; \
+	    printf '# workload as ServiceAccount notaio in %s only from Deployment notaio\n' "$(ADMISSION_DEFAULT_NAMESPACE)"; \
+	    printf '# (another namespace: ADMISSION_NOTAIO_NAMESPACE=<namespace>).\n'; \
+	    printf '# The controller reports whether the first two are installed: notaio_admission_installed{policy}.\n'; \
+	    for f in $(ADMISSION_MANIFESTS); do printf -- '---\n# Source: %s\n' "$$f"; cat "$$f"; done; \
 	  } > "$$adm"; \
 	  echo "✓ $$adm"
 
-# The admission policies (deploy/admission/gitops-only.yaml, ADR-0021 and ADR-0040). The manifest
-# admits one GitOps identity, ADMISSION_DEFAULT_USER; admission-manifest prints it admitting the
-# space-separated usernames in ADMISSION_GITOPS_USERS instead. Read from the environment, never by
-# make's expansion, like VERSION.
-ADMISSION_MANIFEST     = deploy/admission/gitops-only.yaml
-ADMISSION_DEFAULT_USER = system:serviceaccount:flux-system:kustomize-controller
-ADMISSION_GITOPS_USERS ?= $(ADMISSION_DEFAULT_USER)
-export ADMISSION_GITOPS_USERS
+# The admission policies (deploy/admission/, ADR-0021, ADR-0040 and ADR-0041): gitops-only.yaml, then
+# notaio-service-account.yaml. gitops-only.yaml admits ExposureCeiling from one list of identities
+# and the other kinds from another, both ADMISSION_DEFAULT_USER in the file; notaio-service-account.yaml
+# and the status rule name notaio's namespace, ADMISSION_DEFAULT_NAMESPACE in the files.
+# admission-manifest prints both files with the policies' identities from ADMISSION_GITOPS_USERS,
+# the ceilings' from ADMISSION_CEILINGS_USERS (unset or empty: the same as ADMISSION_GITOPS_USERS,
+# one identity for both, as before ADR-0041) and notaio's namespace from ADMISSION_NOTAIO_NAMESPACE.
+# Read from the environment, never by make's expansion, like VERSION.
+ADMISSION_MANIFEST          = deploy/admission/gitops-only.yaml
+ADMISSION_MANIFESTS         = $(ADMISSION_MANIFEST) deploy/admission/notaio-service-account.yaml
+ADMISSION_DEFAULT_USER      = system:serviceaccount:flux-system:kustomize-controller
+ADMISSION_DEFAULT_NAMESPACE = notaio-system
+ADMISSION_GITOPS_USERS     ?= $(ADMISSION_DEFAULT_USER)
+ADMISSION_CEILINGS_USERS   ?=
+ADMISSION_NOTAIO_NAMESPACE ?= $(ADMISSION_DEFAULT_NAMESPACE)
+export ADMISSION_GITOPS_USERS ADMISSION_CEILINGS_USERS ADMISSION_NOTAIO_NAMESPACE
 
-admission-manifest: ## Print the admission policies admitting ADMISSION_GITOPS_USERS (space separated usernames) instead of the Flux default
-	@set -f; users=""; \
-	  for u in $$ADMISSION_GITOPS_USERS; do \
+# Shell: set `out` to the one-line CEL list of the usernames in the environment variable named
+# $(1), each checked against [A-Za-z0-9:._@-] so nothing else reaches the expression. Exits non-zero
+# on a bad or empty list.
+admission-users = out=""; \
+	  for u in $$$(1); do \
 	    printf '%s' "$$u" | grep -Eq '^[A-Za-z0-9:._@-]+$$' || { echo "admission-manifest: not a username: '$$u'" >&2; exit 1; }; \
-	    users="$$users$${users:+, }'$$u'"; \
+	    out="$$out$${out:+, }'$$u'"; \
 	  done; \
-	  test -n "$$users" || { echo "admission-manifest: ADMISSION_GITOPS_USERS is empty" >&2; exit 1; }; \
-	  grep -q "\['$(ADMISSION_DEFAULT_USER)'\]" "$(ADMISSION_MANIFEST)" || \
-	    { echo "admission-manifest: $(ADMISSION_MANIFEST) no longer names $(ADMISSION_DEFAULT_USER) as its one identity" >&2; exit 1; }; \
-	  sed "s#\['$(ADMISSION_DEFAULT_USER)'\]#[$$users]#" "$(ADMISSION_MANIFEST)"
+	  test -n "$$out" || { echo "admission-manifest: $(1) is empty" >&2; exit 1; }
 
-admission-manifest-test: ## Prove admission-manifest renders the default unchanged, a list of identities, and refuses what is not a username
+admission-manifest: ## Print the admission policies for ADMISSION_GITOPS_USERS, ADMISSION_CEILINGS_USERS (defaults to the former) and ADMISSION_NOTAIO_NAMESPACE
+	@set -f; test -n "$$ADMISSION_CEILINGS_USERS" || ADMISSION_CEILINGS_USERS="$$ADMISSION_GITOPS_USERS"; \
+	  $(call admission-users,ADMISSION_GITOPS_USERS); policies="$$out"; \
+	  $(call admission-users,ADMISSION_CEILINGS_USERS); ceilings="$$out"; \
+	  ns="$$ADMISSION_NOTAIO_NAMESPACE"; \
+	  printf '%s' "$$ns" | grep -Eq '^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$$' || { echo "admission-manifest: not a namespace: '$$ns'" >&2; exit 1; }; \
+	  def="\['$(ADMISSION_DEFAULT_USER)'\]"; \
+	  test "$$(grep -c "exposureceilings' || request.userInfo.username in $$def" "$(ADMISSION_MANIFEST)")" = 2 || \
+	    { echo "admission-manifest: $(ADMISSION_MANIFEST) no longer names $(ADMISSION_DEFAULT_USER) once for the ceilings and once for the policies" >&2; exit 1; }; \
+	  for f in $(ADMISSION_MANIFESTS); do \
+	    test "$$f" = "$(ADMISSION_MANIFEST)" || echo "---"; \
+	    sed -e "/resource != 'exposureceilings' ||/s#$$def#[$$ceilings]#" \
+	        -e "/resource == 'exposureceilings' ||/s#$$def#[$$policies]#" \
+	        -e "s#$(ADMISSION_DEFAULT_NAMESPACE)#$$ns#g" "$$f"; \
+	  done
+
+admission-manifest-test: ## Prove admission-manifest renders the default unchanged, two lists of identities and a namespace, and refuses what is not a username or a namespace
 	@tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
 	  $(MAKE) --no-print-directory -s -f $(SELF) admission-manifest > "$$tmp/default.yaml" || exit 1; \
-	  cmp -s "$$tmp/default.yaml" "$(ADMISSION_MANIFEST)" || { echo "admission-manifest-test: the default render differs from $(ADMISSION_MANIFEST)"; exit 1; }; \
+	  for f in $(ADMISSION_MANIFESTS); do test "$$f" = "$(ADMISSION_MANIFEST)" || echo "---"; cat "$$f"; done > "$$tmp/files.yaml"; \
+	  cmp -s "$$tmp/default.yaml" "$$tmp/files.yaml" || { echo "admission-manifest-test: the default render differs from $(ADMISSION_MANIFESTS)"; exit 1; }; \
 	  ADMISSION_GITOPS_USERS="system:serviceaccount:argocd:argocd-application-controller kind-admin" \
 	    $(MAKE) --no-print-directory -s -f $(SELF) admission-manifest > "$$tmp/two.yaml" || exit 1; \
-	  grep -Fq "request.userInfo.username in ['system:serviceaccount:argocd:argocd-application-controller', 'kind-admin']" "$$tmp/two.yaml" || \
-	    { echo "admission-manifest-test: two identities not rendered"; exit 1; }; \
+	  test "$$(grep -Fc "request.userInfo.username in ['system:serviceaccount:argocd:argocd-application-controller', 'kind-admin']" "$$tmp/two.yaml")" = 2 || \
+	    { echo "admission-manifest-test: one list not rendered for both the ceilings and the policies"; exit 1; }; \
 	  if grep -Fq "$(ADMISSION_DEFAULT_USER)" "$$tmp/two.yaml"; then echo "admission-manifest-test: the default identity survived"; exit 1; fi; \
+	  ADMISSION_GITOPS_USERS="system:serviceaccount:flux-system:flux-policies" \
+	    ADMISSION_CEILINGS_USERS="system:serviceaccount:flux-system:flux-ceilings" ADMISSION_NOTAIO_NAMESPACE=signer \
+	    $(MAKE) --no-print-directory -s -f $(SELF) admission-manifest > "$$tmp/split.yaml" || exit 1; \
+	  grep -Fq "resource != 'exposureceilings' || request.userInfo.username in ['system:serviceaccount:flux-system:flux-ceilings']" "$$tmp/split.yaml" || \
+	    { echo "admission-manifest-test: the ceilings identity not rendered on the ceilings rule"; exit 1; }; \
+	  grep -Fq "resource == 'exposureceilings' || request.userInfo.username in ['system:serviceaccount:flux-system:flux-policies']" "$$tmp/split.yaml" || \
+	    { echo "admission-manifest-test: the policies identity not rendered on the policies rule"; exit 1; }; \
+	  test "$$(grep -c 'kubernetes.io/metadata.name: signer$$' "$$tmp/split.yaml")" = 2 || \
+	    { echo "admission-manifest-test: the namespace not rendered on both service account policies"; exit 1; }; \
+	  grep -Fq "'system:serviceaccount:signer:notaio'" "$$tmp/split.yaml" || \
+	    { echo "admission-manifest-test: the namespace not rendered on the status rule"; exit 1; }; \
+	  if grep -Fq "$(ADMISSION_DEFAULT_NAMESPACE)" "$$tmp/split.yaml"; then echo "admission-manifest-test: the default namespace survived"; exit 1; fi; \
 	  for bad in "x'y" 'a]b' 'a;id' '*' ''; do \
 	    if ADMISSION_GITOPS_USERS="$$bad" $(MAKE) --no-print-directory -s -f $(SELF) admission-manifest >/dev/null 2>&1; then \
 	      echo "admission-manifest-test: accepted '$$bad'"; exit 1; fi; \
+	    if [ -n "$$bad" ] && ADMISSION_CEILINGS_USERS="$$bad" $(MAKE) --no-print-directory -s -f $(SELF) admission-manifest >/dev/null 2>&1; then \
+	      echo "admission-manifest-test: accepted ceilings '$$bad'"; exit 1; fi; \
+	  done; \
+	  for bad in 'Notaio' 'a#b' "x'y" '-ns' 'a b'; do \
+	    if ADMISSION_NOTAIO_NAMESPACE="$$bad" $(MAKE) --no-print-directory -s -f $(SELF) admission-manifest >/dev/null 2>&1; then \
+	      echo "admission-manifest-test: accepted namespace '$$bad'"; exit 1; fi; \
 	  done; \
 	  echo "admission-manifest-test: ok"
 
@@ -432,7 +479,7 @@ set-version: check-version ## Set [workspace.package] version in VERSION_FILE to
 # not cover these, and a failure here stops a release build before it publishes anything.
 release-tests: release-manifest-test release-assets-check-test admission-manifest-test release-binary-assets-test check-version-test set-version-test release-version-test ## Every offline test of the release path, as the Build workflow runs them
 
-release-manifest-test: python-tools ## Prove release-manifest pins the image by digest, once, keeps every kind, and ships admission policies that match every CRD
+release-manifest-test: python-tools ## Prove release-manifest pins the image by digest, once, keeps every kind, and ships admission policies that match every CRD, split the ceilings' identity and guard notaio's ServiceAccount
 	@tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
 	  digest=sha256:$$(printf 'release-manifest-test' | shasum -a 256 | cut -d' ' -f1); \
 	  $(MAKE) --no-print-directory -s release-manifest VERSION=0.0.0-test \
@@ -443,6 +490,12 @@ release-manifest-test: python-tools ## Prove release-manifest pins the image by 
 	  grep -v "sandboxtrapcatalogues" "$$adm" > "$$tmp/stale-admission.yaml"; \
 	  if $(PYTHON) scripts/check_release_manifest.py "$$out" "$$crds" "$$pinned" "$$tmp/stale-admission.yaml" 2>/dev/null; then \
 	    echo "release-manifest-test: admission policies missing a CRD kind were accepted"; exit 1; fi; \
+	  sed '/^# Source: deploy\/admission\/notaio-service-account.yaml/,$$d' "$$adm" > "$$tmp/no-pod-guard.yaml"; \
+	  if $(PYTHON) scripts/check_release_manifest.py "$$out" "$$crds" "$$pinned" "$$tmp/no-pod-guard.yaml" 2>/dev/null; then \
+	    echo "release-manifest-test: admission policies without the service account policies were accepted"; exit 1; fi; \
+	  sed "s/resource != 'exposureceilings' || //" "$$adm" > "$$tmp/one-rule.yaml"; \
+	  if $(PYTHON) scripts/check_release_manifest.py "$$out" "$$crds" "$$pinned" "$$tmp/one-rule.yaml" 2>/dev/null; then \
+	    echo "release-manifest-test: admission policies admitting ExposureCeiling from the policies identity were accepted"; exit 1; fi; \
 	  if $(PYTHON) scripts/check_release_manifest.py "$$out" "$$crds" "$$pinned" "$$tmp/no-such-admission.yaml" 2>/dev/null; then \
 	    echo "release-manifest-test: a release without its admission policies was accepted"; exit 1; fi; \
 	  echo "release-manifest-test: ok"
@@ -639,18 +692,27 @@ kind-load: kind-create ## Build the notaio image for the host arch and side-load
 # controller its bundle writes there.
 E2E_POLICY_NAMESPACE ?= sandboxes
 
+# The two identities e2e_admission impersonates, each admitted for one side of gitops-only.yaml
+# only (ADR-0041). The test names them too.
+E2E_POLICIES_USER = notaio-e2e-policies
+E2E_CEILINGS_USER = notaio-e2e-ceilings
+
 kind-deploy: kind-load kind-openbao ## Install CRDs, profiles and the controller from deploy/ into kind, signing with OpenBao
 	@echo "Applying CRDs..."
 	@$(KIND_KUBECTL) apply -f deploy/crds/
 	@$(KIND_KUBECTL) wait --for=condition=Established --timeout=60s -f deploy/crds/
 	@# Every suite runs under the admission policies (ADR-0040), installed before the controller
-	@# starts so its check finds them. They admit the GitOps identity and the identity the suites
-	@# run as, which sets up their fixtures; e2e_admission edits as a third identity, refused.
+	@# starts so its check finds them, and before its Deployment so its rollout goes through the
+	@# service account policies (ADR-0041). They admit the GitOps identity and the identity the
+	@# suites run as, which sets up their fixtures, for every kind; e2e_admission edits as a third
+	@# identity, refused, and as one policies-only and one ceilings-only identity.
 	@me=$$($(KIND_KUBECTL) auth whoami -o jsonpath='{.status.userInfo.username}'); \
 	  test -n "$$me" || { echo "ERROR: could not tell which user the suites run as (kubectl auth whoami)"; exit 1; }; \
 	  echo "Applying the admission policies, admitting $(ADMISSION_DEFAULT_USER) and $$me..."; \
-	  ADMISSION_GITOPS_USERS="$(ADMISSION_DEFAULT_USER) $$me" $(MAKE) --no-print-directory -s -f $(SELF) admission-manifest \
-	    | $(KIND_KUBECTL) apply -f -
+	  ADMISSION_GITOPS_USERS="$(ADMISSION_DEFAULT_USER) $$me $(E2E_POLICIES_USER)" \
+	    ADMISSION_CEILINGS_USERS="$(ADMISSION_DEFAULT_USER) $$me $(E2E_CEILINGS_USER)" \
+	    ADMISSION_NOTAIO_NAMESPACE="$(NAMESPACE)" \
+	    $(MAKE) --no-print-directory -s -f $(SELF) admission-manifest | $(KIND_KUBECTL) apply -f -
 	@$(KIND_KUBECTL) apply -f deploy/controller/00-namespace.yaml
 	@$(KIND_KUBECTL) create namespace $(E2E_POLICY_NAMESPACE) --dry-run=client -o yaml | $(KIND_KUBECTL) apply -f -
 	@# The deployment signs with OpenBao (ADR-0004) and trusts only its CA, which
@@ -685,7 +747,9 @@ kind-deploy: kind-load kind-openbao ## Install CRDs, profiles and the controller
 #                       public key; version bumps on change and never goes back
 #   kind-e2e-rbac       the controller's ServiceAccount can read and write status,
 #                       and cannot create, edit or delete policy objects
-#   kind-e2e-admission  deploy/admission/gitops-only.yaml refuses direct edits
+#   kind-e2e-admission  deploy/admission/ refuses direct edits, an ExposureCeiling
+#                       from the policies' identity and a Pod as notaio outside its
+#                       Deployment
 #                       and still lets the controller write status. kind-deploy
 #                       installs it for every suite (ADR-0040)
 #   kind-e2e-leader     two replicas, one leader by Lease; the other takes over
@@ -898,7 +962,7 @@ release-binary-assets-test: ## Prove release-binary-assets names, copies and mar
 
 cluster-undeploy: ## Remove everything cluster-deploy created from CLUSTER_KUBECONFIG
 	@test -n "$(CLUSTER_KUBECONFIG)" || { echo "set CLUSTER_KUBECONFIG"; exit 1; }
-	-@$(CLUSTER_KUBECTL) delete --ignore-not-found -f deploy/admission/gitops-only.yaml >/dev/null 2>&1
+	-@$(CLUSTER_KUBECTL) delete --ignore-not-found -f deploy/admission/ >/dev/null 2>&1
 	-@$(CLUSTER_KUBECTL) delete --ignore-not-found -f deploy/profiles/ >/dev/null 2>&1
 	-@$(CLUSTER_KUBECTL) delete --ignore-not-found -f deploy/crds/ >/dev/null 2>&1
 	-@$(CLUSTER_KUBECTL) delete --ignore-not-found -f deploy/controller/ --wait=false >/dev/null 2>&1

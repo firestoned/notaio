@@ -39,7 +39,7 @@ sequenceDiagram
 | --- | --- | --- | --- |
 | 1 | The change is linted with the controller's own rules, ceilings included | `notaio lint` in the policy repository's CI | the pull request shows the finding and its code |
 | 2 | The roles the knob names approve | review and CODEOWNERS; the approval is recorded in the grant (`L013`) | not merged, or rejected by the controller |
-| 3 | Only the GitOps identity may change the six kinds | `deploy/admission/gitops-only.yaml`, a ValidatingAdmissionPolicy | the API server denies it, even for cluster-admin |
+| 3 | Only the GitOps identity may change the six kinds, and where ceilings are applied by an identity of their own, only that one may change an ExposureCeiling | `deploy/admission/gitops-only.yaml`, a ValidatingAdmissionPolicy | the API server denies it, even for cluster-admin |
 | 4 | The profile is valid; the grant is one step, in time, approved, and completes no toxic combination; the policy fits its effective knobs | `evaluate` in `sandboxpolicy-core` | `Ready=False` with the reason; the grant `Rejected` |
 | 5 | The exposure, grant included, is within the approved ceiling | `lint_exposure` (`L014` to `L016`) | `Ready=False, ExposureAboveCeiling`; nothing published |
 | 6 | The bundle passes an independent re-check | the fail-open guard | `Ready=False, FailOpenRefused`; `notaio_fail_open_total` rises |
