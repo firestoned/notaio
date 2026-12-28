@@ -2,6 +2,34 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-27 17:00] - The link checker's lockfile takes the fixed undici, domutils, brace-expansion, glob and minimatch
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `.github/tools/linkinator/package-lock.json`: `npm audit fix` moves undici, domutils and
+  brace-expansion to their fixed versions, within the ranges linkinator 8.1.0 asks for.
+- `.github/tools/linkinator/package.json`: an `overrides` entry, `glob` `^14.0.6`. linkinator
+  8.1.0 (the latest) asks for glob `^13`, and every glob 13 is in the advisory's range, as is the
+  minimatch 10 it brings; glob 14.0.9 brings minimatch 11.0.28. Remove the override once a
+  linkinator release asks for glob 14.
+
+### Why
+21 Dependabot alerts (8 high, 13 moderate), all in this lockfile, some open since 2026-11-21. The
+tool runs only in the Documentation workflow and `make docs-linkcheck`, over the built site; none
+of it reaches the controller, its image or the bundle crate.
+
+### Tests
+`npm audit`: 0 vulnerabilities. `make docs-linkcheck` after a strict build: 164 links, none
+broken; with a broken link added to the built site it fails and names it.
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [ ] Requires cluster rollout (CRDs, profiles or controller)
+- [ ] Config or examples change only
+- [ ] Documentation only
+- [x] CI tooling only
+
 ## [2026-12-27 16:30] - v0.17.0 upgrade note: v0.16.0 did ship
 
 **Author:** Erick Bourgeois

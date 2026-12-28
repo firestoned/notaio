@@ -4,5 +4,8 @@
   "description": "Hash-pinned linkinator for CI. Bump with: npm --prefix .github/tools/linkinator install linkinator@<version>",
   "dependencies": {
     "linkinator": "8.1.0"
+  },
+  "overrides": {
+    "glob": "^14.0.6"
   }
 }
