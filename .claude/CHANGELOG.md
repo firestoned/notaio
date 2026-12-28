@@ -2,6 +2,26 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-27 16:30] - v0.17.0 upgrade note: v0.16.0 did ship
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `docs/src/guides/install.md`, "Upgrading to v0.17.0": no longer says v0.16.0 published no image
+  or assets. Its steps are what changed since v0.16.0; from v0.15.x or earlier, v0.16.0's note
+  applies first. The v0.17.0 GitHub release notes were corrected the same way.
+
+### Why
+v0.16.0's first build was cancelled, but a later run of its release build (2026-12-27 18:36 UTC)
+published its image and 13 assets. The v0.17.0 release entry below said otherwise; v0.17.0 is
+still a minor release for the breaking changes it lists.
+
+### Impact
+- [ ] Breaking change (CRD schema, bundle schema, public API)
+- [ ] Requires cluster rollout (CRDs, profiles or controller)
+- [ ] Config or examples change only
+- [x] Documentation only
+
 ## [2026-12-27 15:00] - Release v0.17.0
 
 **Author:** Erick Bourgeois
