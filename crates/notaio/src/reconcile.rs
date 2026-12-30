@@ -13,6 +13,7 @@ use kube::runtime::events::{Event, EventType, Recorder};
 use kube::runtime::reflector::Store;
 use kube::{Client, Resource, ResourceExt};
 use notaio::adopt;
+use notaio::bundle_watch::{BundleWatch, Owner};
 use notaio::events::{self, Note};
 use notaio::guard::{self, Evaluated};
 use notaio::include::included_by;
@@ -56,6 +57,8 @@ pub struct Ctx {
     /// Every audience definition and the platform audience namespace, when it is configured
     /// (ADR-0020). `None` leaves policies as they were before it.
     pub audiences: Option<(String, Store<SandboxAudience>)>,
+    /// Wakes a reconcile when the ConfigMap it published changes (ADR-0060).
+    pub bundle_watch: BundleWatch,
 }
 
 impl Ctx {
@@ -360,6 +363,10 @@ pub async fn reconcile_policy(policy: Arc<SandboxPolicy>, ctx: Arc<Ctx>) -> Resu
     // A published object deleted or changed under the controller is written again now, not at the
     // next refresh (ADR-0051). Only when this reconcile would publish anyway.
     let publishes = out.bundle.is_some() && ctx.signer.is_some() && !name_taken;
+    if publishes {
+        ctx.bundle_watch
+            .published(&ns, &cm_name, Owner::Policy, &name);
+    }
     let found = published.as_ref().map(|_| refresh::Found {
         version: cm_version,
         digest: cm_digest.as_deref(),

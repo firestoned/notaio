@@ -243,8 +243,8 @@ the annotation `sandbox.firestoned.io/ceiling-serial`; the controller records th
 accepted in the policy's `status.ceilingSerial` and refuses a ceiling below it, so an older signed
 ceiling cannot return through the registry
 ([ADR-0043](adr/0043-a-ceiling-serial-never-goes-backwards.md)). A ceiling names the profiles it
-approves in `profiles`; a policy on another publishes nothing, and with none listed a `LabOnly`
-profile publishes nothing and any other publishes with a warning (L046,
+approves in `profiles`; a policy on another publishes nothing, and a ceiling that lists none
+approves none (L046,
 [ADR-0048](adr/0048-the-ceiling-names-the-profiles-it-approves.md)). The controller only reads
 ceilings; the record is the policy's status, which it already writes.
 
@@ -391,9 +391,12 @@ API to resolve includes and to write `status.includedBy`.
 - **Restores a published object.** While a bundle is published, its object is reconciled at least
   once a minute. One found missing, without its bundle, or with a version or digest annotation
   other than status records is signed and written again, logged at `warn` and counted in
-  `notaio_bundles_republished_total{kind}`. This uses the `get` every reconcile already makes; the
-  per-namespace Role is unchanged
+  `notaio_bundles_republished_total{kind}`. This uses the `get` every reconcile already makes
   ([ADR-0051](adr/0051-published-objects-are-checked-every-minute-and-the-alert-rules-ship.md)).
+  A bundle ConfigMap is also watched, metadata only, one watch per policy namespace, so it is back
+  in seconds; that takes `list` and `watch` in the per-namespace Role, and without them the minute
+  check stands alone
+  ([ADR-0060](adr/0060-the-published-bundles-are-watched-in-each-policy-namespace.md)).
 - **Fails closed.** No profile, an invalid profile or an invalid policy means no new bundle. With no
   signing key configured it validates and reports `Ready=False, NoSigner` and publishes nothing.
   Unsigned bundles are never published.
@@ -536,7 +539,8 @@ job could publish ahead of a gate. Every build uses the one Rust release `rust-t
 names; `deny.toml` bans `ring`, OpenSSL and `native-tls`; an update to a crypto or TLS crate, or a
 breaking 0.x update, waits for a maintainer even when Dependabot calls it minor. Semgrep fails a
 pull request on an error-level result, and a stale VEX statement fails a release. The parsers that
-read untrusted bytes have cargo-fuzz targets in `fuzz/` (`make fuzz-smoke`, nightly). CALM step
+read untrusted bytes have cargo-fuzz targets in `fuzz/`, run on every code pull request and every
+night (`fuzz.yaml`, `make fuzz-smoke`). CALM step
 deferred: this section is the record.
 
 ## What this project does not do

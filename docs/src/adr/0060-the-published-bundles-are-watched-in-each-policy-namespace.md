@@ -1,0 +1,1 @@
+--8<-- "adr/0060-the-published-bundles-are-watched-in-each-policy-namespace.md"

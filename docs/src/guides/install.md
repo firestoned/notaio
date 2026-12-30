@@ -120,7 +120,8 @@ The four built-in profiles should all show `Valid` `True` within a few seconds.
 
 ## 5. Allow bundle writes, and lock down direct edits
 
-**Bundle writes are per namespace.** The controller may write ConfigMaps only where a Role lets it.
+**Bundle writes are per namespace.** The controller may read and write ConfigMaps only where a Role
+lets it. RBAC cannot narrow that to notaio's own, so keep nothing confidential in a ConfigMap there.
 `deploy/policy-namespace/notaio-bundles.yaml` is that Role and its RoleBinding, with no namespace
 of its own. Apply it in every namespace that will hold SandboxPolicy objects:
 
@@ -331,6 +332,19 @@ ConfigMap's annotation.
     (`HybridIncomplete`) and keeps the last one it accepted until that expires. To step back, see
     [Move to hybrid, and back](consume-a-bundle.md#move-to-hybrid-and-back): consumers first,
     then notaio.
+
+!!! warning "Upgrading to v0.18.0"
+    Do the first step before the controller moves. No signed byte changes.
+
+    1. **Every ceiling lists its profiles.** A ceiling with no `profiles` now approves none
+       (`L046`): its policy publishes nothing new, and its last bundle runs out within one
+       lifetime. v0.16.0 and v0.17.0 let it publish with a warning, so `notaio lint` from either
+       names each ceiling still to fix. Add the list, raise the ceiling's serial if it has one,
+       and have Security approve it.
+    2. **The bundle Role, at any time.** `notaio-bundles` gains `list` and `watch` on ConfigMaps.
+       Apply it again in each policy namespace, and a deleted bundle is written back in seconds;
+       without it that takes up to a minute, as before, and the controller warns once per
+       namespace that it cannot watch. A GitOps applier needs both verbs itself to grant them.
 
 !!! warning "Upgrading to v0.17.0"
     Coming from v0.16.0, the steps below are what changed. Coming from v0.15.x or earlier, do

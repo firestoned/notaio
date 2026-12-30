@@ -374,15 +374,17 @@ async fn a_bundle_name_held_by_another_configmap_is_left_alone() {
     let _ = ceilings.delete(&name, &DeleteParams::default()).await;
 }
 
-/// How soon a deleted bundle ConfigMap must be back: the controller checks a published object at
-/// least once a minute (ADR-0051), plus a reconcile and a poll of slack.
-const REPUBLISH_WITHIN: std::time::Duration = std::time::Duration::from_secs(90);
+/// How soon a deleted bundle ConfigMap must be back: the watch's settle time and its pace
+/// (ADR-0060), plus a reconcile and a poll of slack. Well under the minute check (ADR-0051).
+const REPUBLISH_WITHIN: std::time::Duration = std::time::Duration::from_secs(25);
 
-/// A bundle ConfigMap deleted under the controller is written again within a minute, at the same
-/// version and digest status records, not at the next refresh half a lifetime later (ADR-0051).
+/// A bundle ConfigMap deleted under the controller is written again within seconds, at the same
+/// version and digest status records (ADR-0060). Deleted twice in a row: the minute check could
+/// happen to fall just after the first deletion, but not after the second, since the reconcile
+/// that wrote the object back has just reset it. Only the watch can bring it back that soon.
 #[tokio::test]
 #[ignore = "needs a kind cluster: make kind-e2e-bundle"]
-async fn a_deleted_bundle_configmap_is_republished_within_a_minute() {
+async fn a_deleted_bundle_configmap_is_republished_within_seconds() {
     let client = client().await;
     let ns = policy_namespace();
     let policies: Api<SandboxPolicy> = Api::namespaced(client.clone(), &ns);
@@ -409,39 +411,40 @@ async fn a_deleted_bundle_configmap_is_republished_within_a_minute() {
     let status = published.status.expect("status");
     let version = status.bundle_version.expect("a published version");
     let first = published_envelope(&cms, &name, version).await;
-    let uid = cms
-        .get(&cm_name)
-        .await
-        .expect("the bundle ConfigMap")
-        .metadata
-        .uid
-        .expect("a uid");
-
-    cms.delete(&cm_name, &DeleteParams::default())
-        .await
-        .expect("delete the bundle ConfigMap");
-    let deleted = tokio::time::Instant::now();
-    // A new object: another uid, so the old one, not yet gone, cannot satisfy the wait.
-    let back = wait_for(&format!("{cm_name} written again"), || {
-        let cms = cms.clone();
-        let cm_name = cm_name.clone();
-        let uid = uid.clone();
-        async move {
-            let cm = cms.get_opt(&cm_name).await.ok()??;
-            (cm.metadata.uid.as_deref() != Some(uid.as_str())).then_some(cm)
-        }
-    })
-    .await;
-    assert!(
-        deleted.elapsed() <= REPUBLISH_WITHIN,
-        "written again only after {:?}",
-        deleted.elapsed()
-    );
-    assert_eq!(
-        back.annotations().get(ANN_VERSION).map(String::as_str),
-        Some(version.to_string().as_str()),
-        "republished at the version status records"
-    );
+    for round in 1..=2 {
+        let uid = cms
+            .get(&cm_name)
+            .await
+            .expect("the bundle ConfigMap")
+            .metadata
+            .uid
+            .expect("a uid");
+        cms.delete(&cm_name, &DeleteParams::default())
+            .await
+            .expect("delete the bundle ConfigMap");
+        let deleted = tokio::time::Instant::now();
+        // A new object: another uid, so the old one, not yet gone, cannot satisfy the wait.
+        let back = wait_for(&format!("{cm_name} written again"), || {
+            let cms = cms.clone();
+            let cm_name = cm_name.clone();
+            let uid = uid.clone();
+            async move {
+                let cm = cms.get_opt(&cm_name).await.ok()??;
+                (cm.metadata.uid.as_deref() != Some(uid.as_str())).then_some(cm)
+            }
+        })
+        .await;
+        assert!(
+            deleted.elapsed() <= REPUBLISH_WITHIN,
+            "round {round}: written again only after {:?}",
+            deleted.elapsed()
+        );
+        assert_eq!(
+            back.annotations().get(ANN_VERSION).map(String::as_str),
+            Some(version.to_string().as_str()),
+            "republished at the version status records"
+        );
+    }
     let again = published_envelope(&cms, &name, version).await;
     let keys = trusted_keys();
     let a = verify_bundle(&first, &keys, &VerifyOptions::at(Timestamp::now())).expect("first");

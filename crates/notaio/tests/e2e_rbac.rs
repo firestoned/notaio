@@ -108,7 +108,8 @@ async fn controller_can_read_policy_objects_and_write_their_status() {
             "controller cannot {verb} {CEILINGS}"
         );
     }
-    for verb in ["get", "create", "patch"] {
+    // `list` and `watch` for the watch on the published bundles (ADR-0060).
+    for verb in ["get", "list", "watch", "create", "patch"] {
         assert!(
             may(&client, verb, "", "configmaps", None, Some(&policy_ns)).await,
             "controller cannot {verb} configmaps in {policy_ns}, so it cannot publish bundles"
@@ -171,9 +172,23 @@ async fn controller_has_no_reach_beyond_its_bundles() {
     );
 
     // Bundle writes are per namespace, never cluster wide, and never a delete.
-    assert!(!may(&client, "create", "", "configmaps", None, Some("default")).await);
-    assert!(!may(&client, "create", "", "configmaps", None, None).await);
-    assert!(!may(&client, "delete", "", "configmaps", None, Some(&policy_ns)).await);
+    // Reads of ConfigMaps, `list` and `watch` included, are just as bounded (ADR-0060).
+    for verb in ["get", "list", "watch", "create", "patch"] {
+        for scope in [
+            Some("default"),
+            Some("kube-system"),
+            Some(ns.as_str()),
+            None,
+        ] {
+            assert!(
+                !may(&client, verb, "", "configmaps", None, scope).await,
+                "controller may {verb} configmaps (namespace {scope:?})"
+            );
+        }
+    }
+    for verb in ["update", "delete", "deletecollection"] {
+        assert!(!may(&client, verb, "", "configmaps", None, Some(&policy_ns)).await);
+    }
 
     // No workloads, no RBAC of its own making.
     assert!(!may(&client, "create", "", "pods", None, Some(&policy_ns)).await);
