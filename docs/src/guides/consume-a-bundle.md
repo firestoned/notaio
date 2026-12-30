@@ -13,7 +13,7 @@ Pin a release tag:
 
 ```toml
 [dependencies]
-sandboxpolicy-bundle = { git = "https://github.com/firestoned/notaio", tag = "v0.17.0" }
+sandboxpolicy-bundle = { git = "https://github.com/firestoned/notaio", tag = "v0.18.0" }
 ```
 
 and allow the source in your `deny.toml`:
@@ -409,6 +409,8 @@ are unchanged and do not carry `keyExchange`. `vectors.json` gains seven vectors
 `audience-vectors.json` eight.
 
 ## Floor content and API changes in v0.17.0
+
+v0.18.0 changes nothing here: moving a pin from v0.17.0 to v0.18.0 needs no code change.
 
 From v0.17.0 the floor records the content digest it accepted at each version, so a second,
 different bundle signed at the version a consumer already holds is refused as
