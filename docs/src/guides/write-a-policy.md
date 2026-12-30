@@ -88,6 +88,7 @@ spec:
       access: Read
       maxTtlSeconds: 300
       endpoints: ["git.foo.io:443"]
+  profiles: [hardened]
   egressHosts: []
   tools: []
   maxLeaseSeconds: 14400
@@ -97,7 +98,7 @@ spec:
 ```
 
 If you are not sure what to put in it, start with an empty ceiling (`audiences: []`,
-`egressHosts: []`, `tools: []`, `maxLeaseSeconds: 0`) and run `notaio lint`: each `L014` finding
+`egressHosts: []`, `tools: []`, `maxLeaseSeconds: 0`) and run `notaio lint`: `L046` names the profile to list, and each `L014` finding
 names one audience, audience endpoint, host, tool or lease value the policy reaches that the
 ceiling does not cover.
 Once merged, the policy's `status.maxExposure` shows the same, computed in the cluster. See

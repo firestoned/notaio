@@ -735,7 +735,6 @@ pub fn evaluate(input: &EvalInput<'_>) -> EvalOutput {
     gate.extend(lint::lint_ceiling_profile(
         input.exposure_ceiling.map(|c| &c.spec),
         &content.profile.name,
-        profile.spec.data_scope,
     ));
     // A definition opens nothing on its own: its endpoints and lifetime need the ceiling too.
     if let Some(catalog) = input.audiences {
@@ -773,7 +772,7 @@ pub fn evaluate(input: &EvalInput<'_>) -> EvalOutput {
             requeue_after: requeue,
         };
     }
-    // The gate's warnings (L046 with no profiles listed) publish, and are named like the policy's.
+    // The gate's warnings publish, and are named like the policy's.
     findings.extend(gate);
     let valid_msg = lint::valid_message("policy", &findings);
 

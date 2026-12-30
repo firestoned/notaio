@@ -352,9 +352,15 @@ fn a_lab_profile_needs_lab_audiences_and_a_listing() {
     );
     ceiling.audiences[0].data_scope = Some(DataScope::LabOnly);
     assert!(coverage_of(&content, &ceiling, DataScope::LabOnly).is_empty());
-    // No profiles listed: any profile that is not LabOnly passes the guard.
+    // No profiles listed: none is approved, LabOnly or not.
     ceiling.profiles.clear();
-    assert!(coverage_of(&content, &ceiling, DataScope::Internal).is_empty());
+    for scope in [DataScope::LabOnly, DataScope::Internal] {
+        assert_eq!(
+            coverage_of(&content, &ceiling, scope),
+            ["ceiling-coverage"],
+            "{scope:?}"
+        );
+    }
 }
 
 #[test]

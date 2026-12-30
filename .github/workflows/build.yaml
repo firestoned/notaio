@@ -236,6 +236,10 @@ jobs:
       - name: SARIF gate
         run: make sast-gate-test
 
+      # The fuzz corpora are seeded for every target (ADR-0046).
+      - name: Fuzz seeds
+        run: make fuzz-seeds-test
+
   security:
     name: 🛡️ Security Vulnerability Scan
     if: needs.changes.outputs.code == 'true'

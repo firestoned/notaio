@@ -235,6 +235,7 @@ nav:
       - "ADR-0057: The signing and admission bars, as permissions": adr/0057-the-signing-and-admission-bars-are-stated-as-the-permissions-that-reach-them.md
       - "ADR-0058: The conformance schemas carry the verifier's bounds": adr/0058-the-conformance-schemas-carry-the-verifiers-bounds.md
       - "ADR-0059: A token for notaio is issued only to its Pods, and none for an impersonated applier": adr/0059-a-token-for-notaio-only-to-its-pods-and-none-for-an-impersonated-applier.md
+      - "ADR-0060: The published bundles are watched, in each policy namespace": adr/0060-the-published-bundles-are-watched-in-each-policy-namespace.md
   - Reference:
       - Glossary: glossary.md
       - CRD API: reference/crds.md

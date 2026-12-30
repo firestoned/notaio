@@ -16,6 +16,7 @@ use kube::runtime::controller::Action;
 use kube::runtime::reflector::Store;
 use kube::{Resource, ResourceExt};
 use notaio::adopt;
+use notaio::bundle_watch::Owner;
 use notaio::events;
 use notaio::guard::{self, Evaluated};
 use notaio::published::{backed_audience_version, needs_check, Annotated, Subject, KIND_AUDIENCE};
@@ -213,6 +214,10 @@ pub async fn reconcile_audience(
     // A published object deleted or changed under the controller is written again now, not at the
     // next refresh (ADR-0051). Only when this reconcile would publish anyway.
     let publishes = out.bundle.is_some() && ctx.signer.is_some() && !name_taken;
+    if publishes {
+        ctx.bundle_watch
+            .published(&ns, &cm_name, Owner::Audience, &name);
+    }
     let found = published.as_ref().map(|c| refresh::Found {
         version: cm_version,
         digest: c

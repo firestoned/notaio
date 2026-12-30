@@ -1701,20 +1701,17 @@ fn a_lab_profile_under_a_ceiling_that_lists_none_publishes_nothing() {
 }
 
 #[test]
-fn a_ceiling_that_lists_no_profiles_publishes_with_a_warning() {
+fn a_ceiling_that_lists_no_profiles_publishes_nothing() {
     let po = policy("standard", vec![]);
     let mut c = covering_ceiling(&po);
     c.spec.profiles = vec![];
     let o = run_with_ceiling(&po, Some(&profile("standard")), &[], None, Some(&c));
-    assert!(o.bundle.is_some(), "{:?}", o.findings);
+    assert!(
+        o.bundle.is_none(),
+        "a profile was signed under a ceiling naming none"
+    );
     let l046: Vec<_> = o.findings.iter().filter(|f| f.code == "L046").collect();
     assert_eq!(l046.len(), 1, "{:?}", o.findings);
-    assert_eq!(l046[0].severity, Severity::Warning);
-    let valid = o
-        .status
-        .conditions
-        .iter()
-        .find(|c| c.type_ == "Valid")
-        .expect("Valid");
-    assert!(valid.message.contains("L046"), "{}", valid.message);
+    assert_eq!(l046[0].severity, Severity::Error);
+    assert_eq!(ready_reason(&o), Some("ExposureAboveCeiling"));
 }

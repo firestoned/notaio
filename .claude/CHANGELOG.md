@@ -2,6 +2,45 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-29 16:30] - A ceiling must name its profiles; published bundles are watched; fuzzing runs in CI
+
+**Author:** Erick Bourgeois
+
+### Changed
+- `crates/sandboxpolicy-core/src/lint.rs`, `crates/notaio/src/guard.rs`: a ceiling with no
+  `profiles` approves none, for every profile and not only a `LabOnly` one (L046, ADR-0048
+  amended). `lint_ceiling_profile` loses its `scope` parameter. The CRD field stays optional, so an
+  old ceiling is still read, and refused with a finding that says what to add.
+- `crates/notaio/src/bundle_watch.rs` (new), `reconcile.rs`, `audience.rs`, `main.rs`: one
+  metadata-only watch per policy namespace on the bundle ConfigMaps notaio labels, so a deleted or
+  edited one is written again within seconds (ADR-0060, new; ADR-0051 amended). At most one wake per
+  object every ten seconds. The one-minute check stays, and is all there is where the watch is
+  refused and for the trap catalogue's Secret.
+- `deploy/policy-namespace/notaio-bundles.yaml`: the per-namespace Role gains `list` and `watch` on
+  ConfigMaps. The ClusterRole is unchanged.
+- `.github/workflows/fuzz.yaml` (new), `scripts/fuzz_seeds.py` (new), `Makefile` (`fuzz-install`,
+  `fuzz-seeds`, `fuzz-seeds-test`, `fuzz-smoke`): the four fuzz targets run in CI from generated
+  seeds, a minute each on a pull request and ten minutes each every night, on a pinned nightly
+  compiler and cargo-fuzz (ADR-0046 decision 8 amended). Not a required check.
+- `docs/threat-model-mapping.md`: full pass against ADR-0060. The T5.4, metrics and "notaio's own
+  record" rows changed; every other row walked and unchanged. `docs/air/mapping.yaml`: `L046`.
+
+### Why
+An unset `profiles` left the choice of profile to the policy author, which is Security's decision
+(T8.2). A deleted bundle was an outage of up to a minute at every consumer that looked it up. The
+fuzz targets existed and ran only when someone remembered to.
+
+### Impact
+- [x] Breaking change (CRD schema, bundle schema, public API): a ceiling with no `profiles` stops
+  its policy from publishing, and the last bundle expires. Before upgrading, list the approved
+  profiles on every ExposureCeiling (raising its serial, and signing it where delivery is signed).
+  `lint_ceiling_profile` changed signature.
+- [x] Requires cluster rollout (CRDs, profiles or controller): apply the new
+  `notaio-bundles` Role in each policy namespace. Until then a republish takes up to a minute, and
+  the controller logs the refused watch once.
+- [ ] Config or examples change only
+- [ ] Documentation only
+
 ## [2026-12-27 17:00] - The link checker's lockfile takes the fixed undici, domutils, brace-expansion, glob and minimatch
 
 **Author:** Erick Bourgeois

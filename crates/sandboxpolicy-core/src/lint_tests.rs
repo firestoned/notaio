@@ -1037,35 +1037,35 @@ fn ceiling_listing(profiles: &[&str]) -> ExposureCeilingSpec {
 #[test]
 fn l046_a_listed_profile_passes() {
     let c = ceiling_listing(&["standard", "hardened"]);
-    assert!(lint_ceiling_profile(Some(&c), "standard", DataScope::Internal).is_empty());
+    assert!(lint_ceiling_profile(Some(&c), "standard").is_empty());
     let lab = ceiling_listing(&["lab"]);
-    assert!(lint_ceiling_profile(Some(&lab), "lab", DataScope::LabOnly).is_empty());
+    assert!(lint_ceiling_profile(Some(&lab), "lab").is_empty());
 }
 
 #[test]
 fn l046_a_profile_the_ceiling_does_not_list_is_refused() {
     let c = ceiling_listing(&["standard"]);
-    for (profile, scope) in [("lab", DataScope::LabOnly), ("loose", DataScope::Internal)] {
-        let f = lint_ceiling_profile(Some(&c), profile, scope);
+    for profile in ["lab", "loose"] {
+        let f = lint_ceiling_profile(Some(&c), profile);
         assert_eq!(codes(&f), ["L046"], "{profile}");
         assert_eq!(f[0].severity, Severity::Error, "{profile}");
     }
 }
 
 #[test]
-fn l046_with_none_listed_a_lab_profile_is_refused_and_any_other_warns() {
+fn l046_with_none_listed_every_profile_is_refused() {
     let c = ceiling_listing(&[]);
-    let lab = lint_ceiling_profile(Some(&c), "lab", DataScope::LabOnly);
-    assert_eq!(codes(&lab), ["L046"]);
-    assert_eq!(lab[0].severity, Severity::Error);
-    let standard = lint_ceiling_profile(Some(&c), "standard", DataScope::Internal);
-    assert_eq!(codes(&standard), ["L046"]);
-    assert_eq!(standard[0].severity, Severity::Warning);
+    for profile in ["lab", "standard", "hardened"] {
+        let f = lint_ceiling_profile(Some(&c), profile);
+        assert_eq!(codes(&f), ["L046"], "{profile}");
+        assert_eq!(f[0].severity, Severity::Error, "{profile}");
+        assert!(f[0].message.contains(profile), "{}", f[0].message);
+    }
 }
 
 #[test]
 fn l046_no_ceiling_is_left_to_l015() {
-    assert!(lint_ceiling_profile(None, "lab", DataScope::LabOnly).is_empty());
+    assert!(lint_ceiling_profile(None, "lab").is_empty());
 }
 
 #[test]

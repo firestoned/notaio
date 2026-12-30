@@ -84,8 +84,8 @@ pub struct ExposureCeilingSpec {
     #[schemars(length(max = MAX_CEILING_TOOLS))]
     pub tools: Vec<String>,
     /// The `SandboxProfile` names the policy may use (ADR-0048), at most 16 (L043). A policy whose
-    /// `profileRef` is not listed publishes nothing (lint L046). Empty approves no `LabOnly`
-    /// profile, and any other with an L046 warning, until every ceiling lists its profiles.
+    /// `profileRef` is not listed publishes nothing (lint L046). Empty approves no
+    /// profile.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(length(max = MAX_CEILING_PROFILES))]
     pub profiles: Vec<String>,

@@ -395,7 +395,10 @@ async fn run_controller() -> anyhow::Result<()> {
         controller: "notaio".to_string(),
         instance: Some(identity.clone()),
     };
+    // What notaio publishes is watched too, namespace by namespace, as it is published (ADR-0060).
+    let (bundle_watch, wakes) = notaio::bundle_watch::BundleWatch::new(client.clone());
     let ctx = Arc::new(Ctx {
+        bundle_watch,
         leading: elector.leading(),
         client: client.clone(),
         signer,
@@ -507,6 +510,8 @@ async fn run_controller() -> anyhow::Result<()> {
                 Some(r)
             },
         )
+        // A published bundle changed or deleted wakes the policy it is for (ADR-0060).
+        .reconcile_on(wakes.policies)
         .shutdown_on_signal()
         .run(reconcile_policy, error_policy, ctx.clone())
         .for_each(|res| async move {
@@ -542,6 +547,7 @@ async fn run_controller() -> anyhow::Result<()> {
                             triggers::<SandboxAudience>(audiences_api.clone(), &counters),
                             move |a| colliding(&own, &a),
                         )
+                        .reconcile_on(wakes.audiences)
                         .shutdown_on_signal()
                         .run(reconcile_audience, error_audience, actx)
                         .for_each(|res| async move {

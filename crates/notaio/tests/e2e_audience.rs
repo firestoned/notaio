@@ -38,6 +38,8 @@ const ANN_TRAPS_BODY: &str = "sandbox.firestoned.io/traps-body";
 /// How long a version must hold still after the mark is removed. A stale `bundleTraps` left by the
 /// status write would move it on every reconcile, and each status write triggers the next one.
 const SETTLE: std::time::Duration = std::time::Duration::from_secs(10);
+/// How soon a deleted bundle must be back, as in e2e_bundle (ADR-0060).
+const REPUBLISH_WITHIN: std::time::Duration = std::time::Duration::from_secs(25);
 
 /// A CA digest, 64 lowercase hexadecimal characters. The controller never reads the ConfigMap
 /// (ADR-0027, decision 1), so none needs to exist for the audience to publish.
@@ -152,6 +154,27 @@ async fn a_team_audience_is_published_verified_kept_on_a_finding_and_deleted_wit
     let owner = cm.owner_references().first().expect("an owner reference");
     assert_eq!(owner.kind, "SandboxAudience");
     assert_eq!(Some(owner.uid.as_str()), a1.uid().as_deref());
+
+    // Deleted under the controller, twice in a row, it is back in seconds: the watch, not the
+    // minute check (ADR-0060; see e2e_bundle for why twice).
+    for round in 1..=2 {
+        let cm_name = audience_object_name(&name);
+        let gone = cms.get(&cm_name).await.unwrap().uid();
+        cms.delete(&cm_name, &DeleteParams::default())
+            .await
+            .expect("delete the bundle ConfigMap");
+        let deleted = tokio::time::Instant::now();
+        wait_for(&format!("{cm_name} written again"), || async {
+            let cm = cms.get_opt(&cm_name).await.ok()??;
+            (cm.uid() != gone).then_some(())
+        })
+        .await;
+        assert!(
+            deleted.elapsed() <= REPUBLISH_WITHIN,
+            "round {round}: written again only after {:?}",
+            deleted.elapsed()
+        );
+    }
 
     // 2. A finding (L022) publishes nothing new: Ready turns false, the last bundle stays.
     let patch = json!({ "spec": { "credential": { "backend": "sts", "source": null } } });

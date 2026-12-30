@@ -65,6 +65,7 @@ code that implements it, and every implemented ADR ends with a full pass over th
 | [ADR-0057](0057-the-signing-and-admission-bars-are-stated-as-the-permissions-that-reach-them.md) | The signing and admission bars are stated as the permissions that reach them |
 | [ADR-0058](0058-the-conformance-schemas-carry-the-verifiers-bounds.md) | The conformance schemas carry the verifier's bounds |
 | [ADR-0059](0059-a-token-for-notaio-only-to-its-pods-and-none-for-an-impersonated-applier.md) | A token for notaio is issued only to its Pods, and none for an impersonated applier |
+| [ADR-0060](0060-the-published-bundles-are-watched-in-each-policy-namespace.md) | The published bundles are watched, in each policy namespace |
 
 ADRs live in [`docs/adr/`](https://github.com/firestoned/notaio/tree/main/docs/adr) in the
 repository and are never renumbered.

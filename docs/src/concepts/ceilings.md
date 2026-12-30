@@ -47,8 +47,7 @@ included, and compares it with the ceiling:
 | A serial annotation that is not a decimal integer from 1 to 2^53 - 1 | `L045` | `CeilingNotApproved` |
 | A serial below the one recorded for the policy, or none once one was recorded | none (needs the cluster's record) | `CeilingSerialBelowRecorded` |
 | A policy on a `LabOnly` profile exposes an audience the ceiling does not classify `LabOnly` | `L020` | `ExposureAboveCeiling` |
-| The policy's profile is not in `profiles`, or `profiles` is empty and the profile is `LabOnly` | `L046` | `ExposureAboveCeiling` |
-| `profiles` is empty and the profile is not `LabOnly` (a warning: the policy publishes) | `L046` | none |
+| The policy's profile is not in `profiles` (an empty list approves none) | `L046` | `ExposureAboveCeiling` |
 | A ceiling list past its bound: more than 160 audiences, 16 endpoints on one audience, 320 egress hosts, 320 tools, 16 profiles or 16 approvals (five times a policy's lists, so a composite fits). Nothing else is checked against it | `L043` | `ExposureAboveCeiling` |
 
 In each case nothing new is published, and `maxExposure` is still reported so the approvers can see
@@ -60,10 +59,8 @@ repository's pull requests, so a change that would not publish fails review firs
 The profile sets every knob a policy starts from, so moving a policy to another profile can relax
 more than any grant could, and a `LabOnly` profile also switches off half of the toxic-combination
 check. `profiles` lists the profiles Security approves for the policy; a policy on any other
-publishes nothing. A ceiling with no `profiles` never approves a `LabOnly` profile, and approves
-any other with a warning asking for the list, so existing ceilings keep working through an
-upgrade. Upgrade notaio first, then add `profiles` to each ceiling: a CRD that does not know the
-field drops it.
+publishes nothing. A ceiling with no `profiles` approves none, so its policy publishes nothing.
+(v0.16.0 and v0.17.0 let it publish, with a warning, unless the profile was `LabOnly`.)
 
 ## Read means reads
 

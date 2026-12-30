@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-26
 - **Deciders:** Erick Bourgeois
+- **Amended:** 2026-12-29 by [ADR-0060](0060-the-published-bundles-are-watched-in-each-policy-namespace.md) (Decision 1: ConfigMaps are also watched; the check stays)
 - **Related:** Amends [ADR-0010](0010-health-metrics-and-events.md) decision 4 (metrics); builds
   on [ADR-0018](0018-tightening-latency.md) (an unchanged bundle is still re-signed at half its
   lifetime) and

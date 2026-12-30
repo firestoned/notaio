@@ -95,9 +95,11 @@ the metrics.
 Lease's 15 seconds, so two minutes rules out a normal failover.
 
 `NotaioBundleRepublished` fires when notaio found a published bundle object missing, or with a
-version or digest other than the one it recorded, and wrote it again. notaio checks each published
-object at least once a minute, so a deleted bundle is back within about a minute, but something
-outside notaio deleted or edited it: find out what. `NotaioDevelopmentSigner` fires when the
+version or digest other than the one it recorded, and wrote it again. notaio watches the
+bundle ConfigMaps it publishes and also checks every published object at least once a minute, so a
+deleted bundle is back within seconds, or within about a minute where the namespace's
+`notaio-bundles` Role has no `list` and `watch`. Something outside notaio deleted or edited it: find
+out what. `NotaioDevelopmentSigner` fires when the
 controller signs with a development key read from disk, which is for local experiments only; the
 controller also logs a warning at startup when it does.
 

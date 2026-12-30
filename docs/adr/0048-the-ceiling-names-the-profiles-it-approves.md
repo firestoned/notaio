@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-26
 - **Deciders:** Erick Bourgeois
+- **Amended:** 2026-12-29 (Decisions 3, 4 and 5: a ceiling that lists no profiles approves none)
 - **Related:** Amends [ADR-0007](0007-exposure-ceiling.md) (what a ceiling approves) and
   [ADR-0017](0017-audience-classification.md) (a `LabOnly` profile relies on Security's
   classification); bounded by [ADR-0039](0039-endpoint-rule-paths-and-lists-are-bounded.md) (L043);
@@ -35,23 +36,26 @@ The profile is the largest single choice in a policy. It belongs in what Securit
    `Ready=False` and reason `ExposureAboveCeiling`, like any other exposure the ceiling does not
    cover. It is checked with the ceiling, so a policy with `publish: false` (included, never
    signed) needs no listing.
-3. **A ceiling with no `profiles` approves no `LabOnly` profile (L046, error).** A lab profile
-   turns a leg of the toxic-combination check off; only Security naming it turns that on.
-4. **A ceiling with no `profiles` and a profile that is not `LabOnly` publishes, with an L046
-   warning** naming the profile and asking for the list. This keeps every existing ceiling working
-   through the upgrade. A field rather than an annotation (unlike ADR-0043's serial) because it is
-   a statement Security makes about exposure, and a CRD that does not know it would prune it: the
-   controller is upgraded first, then the ceilings list their profiles.
-5. **The fail-open guard checks the same** before signing (ADR-0010, decision 4): a listed
-   profile, or, with none listed, a profile that is not `LabOnly`.
+3. **A ceiling with no `profiles` approves no profile (L046, error)**, `LabOnly` or not
+   *(amended 2026-12-29: the first form refused only a `LabOnly` profile)*. An empty list means what
+   an empty `audiences` or `tools` means: nothing of that kind is approved. The finding names the
+   policy's profile and asks for the list.
+4. **The field stays optional in the CRD** *(amended 2026-12-29)*. A ceiling without it is a valid
+   object that approves nothing, and says so as L046 in `notaio lint` and on the policy, rather than
+   an object the API server refuses to store. In v0.16.0 and v0.17.0 such a ceiling published, with
+   an L046 warning, for any profile that is not `LabOnly`; that was the upgrade path and it is over.
+   A field rather than an annotation (unlike ADR-0043's serial) because it is a statement Security
+   makes about exposure.
+5. **The fail-open guard checks the same** before signing (ADR-0010, decision 4): the profile is
+   listed *(amended 2026-12-29)*.
 
 ## Consequences
 
 - Switching a policy's profile is a ceiling change, reviewed and signed by Security, like widening
   its audiences.
-- Every existing ceiling shows the L046 warning, on the policy's `Valid` condition and in
-  `notaio lint`, until it lists its profiles.
-- **Follow-up:** once policy repositories list their profiles, a later release makes a missing
-  `profiles` an error for every profile, and decision 4 is superseded. Until then, a policy author
-  can still move between two non-lab profiles under a ceiling that lists none.
+- **Breaking (2026-12-29):** a policy whose ceiling lists no profiles stops publishing when the
+  controller is upgraded, and its last bundle runs out at `notAfter`. Every ceiling lists its
+  profiles before the upgrade; v0.16.0 and v0.17.0 name each one that does not with an L046
+  warning, so `notaio lint` from either, with no L046 warning, is the check to run first.
+- A policy author can no longer move between two profiles, lab or not, without Security.
 - The CRD gains `spec.profiles` and is regenerated.
