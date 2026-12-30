@@ -1,0 +1,67 @@
+# Copyright (c) 2026 Erick Bourgeois, notaio
+# SPDX-License-Identifier: Apache-2.0
+#
+# Fuzzing (ADR-0046, decision 8): the cargo-fuzz targets for what reads untrusted bytes, a minute
+# each on a pull request and ten every night. Not a required check: a run is random, so a crash in
+# old code can turn up on a pull request that did not cause it.
+#
+# The log names a target that crashed and never shows the input, and no artifact holds it: this
+# repository is public, and a crash is a private report first (SECURITY.md).
+#
+# All the logic is `make fuzz-install fuzz-smoke`, the same locally.
+
+name: Fuzz
+
+on:
+  pull_request:
+    branches:
+      - main
+    # Everything but documentation, the same allowlist as e2e.yaml (ADR-0046).
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!*.md'
+      - '!.claude/**'
+      - '!.wolf/**'
+      - '!.opencode/**'
+      - '!.github/community/**'
+      - '!LICENSE'
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_call:
+    inputs:
+      fuzz_seconds:
+        description: 'Seconds each target runs'
+        required: false
+        type: string
+        default: '60'
+  workflow_dispatch:
+    inputs:
+      fuzz_seconds:
+        description: 'Seconds each target runs'
+        required: false
+        type: string
+        default: '600'
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    name: 🐛 Fuzz the parsers of untrusted bytes
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned nightly toolchain and cargo-fuzz
+        run: make fuzz-install
+
+      - name: Fuzz every target
+        env:
+          FUZZ_SECONDS: ${{ inputs.fuzz_seconds || (github.event_name == 'schedule' && '600' || '60') }}
+          FUZZ_QUIET: '1'
+        run: make fuzz-smoke

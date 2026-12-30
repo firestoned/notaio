@@ -12,6 +12,8 @@ make manifests         # regenerate deploy/crds/ and deploy/profiles/ from the R
 make manifests-check   # fail if those generated files drifted
 make air-check         # fail if docs/framework-mapping.md drifted from docs/air/
 make deny              # licences, advisories and sources (deny.toml)
+make fuzz-install      # once: the pinned nightly compiler and cargo-fuzz
+make fuzz-smoke        # every fuzz target for a minute each, from seeds (FUZZ_SECONDS=600 for longer)
 ```
 
 `deploy/crds/` and `deploy/profiles/` are generated. Never edit them by hand.

@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-26
 - **Deciders:** Erick Bourgeois
+- **Amended:** 2026-12-29 (Decision 8: the fuzz targets run in CI, seeded)
 - **Related:** Amends [ADR-0009](0009-release-and-supply-chain.md) decisions 2 and 3
   (when an image is tagged and signed) and [ADR-0012](0012-image-scanning-and-vex.md) decision 6
   (the review blocks a release on a stale statement); uses
@@ -108,7 +109,14 @@ build or a publish run ahead of the checks meant to stand in front of it:
    envelope reader and verifier (`verify_envelope`), the payload checks behind a valid signature
    (`verify_signed_payload`), JCS (`jcs_canonicalize`, which also asserts canonical form is a
    fixed point) and the floor file (`floor_file`). `make fuzz-smoke` runs each for
-   `FUZZ_SECONDS`. They need a nightly toolchain, so they are not wired into CI by this ADR.
+   `FUZZ_SECONDS`. *(Amended 2026-12-29.)* The Fuzz workflow (`fuzz.yaml`) runs them, a minute each
+   on a pull request that is not documentation only and ten minutes each every night, with a
+   nightly toolchain pinned by date, cargo-fuzz pinned by version, and the workspace's own
+   `Cargo.lock`, so what is fuzzed is what ships. The corpora are seeded from the conformance
+   vectors (`make fuzz-seeds`): unseeded, libFuzzer makes inputs of at most 4 KiB, shorter than one
+   hybrid envelope. The run is not a required check, since a crash in old code can turn up on a pull
+   request that did not cause it. The log names the target that crashed and withholds the input,
+   and nothing is uploaded: the repository is public, and a crash is a private report first.
 9. **Smaller pins.** The kind CLI is checked against a SHA-256 pinned in the Makefile per
    platform, not one read from the same release page. A Dependabot review that is not an approval
    runs in a concurrency group of its own, so it cannot cancel a gate already running.
@@ -131,5 +139,5 @@ build or a publish run ahead of the checks meant to stand in front of it:
   until the allowlist change lands first, or a maintainer merges over the check.
 - Follow-ups: the audit job's `firestoned/github-actions` `rust/security-scan` composite chooses
   its own toolchain, so pinning it to `rust-toolchain.toml` is a change in that repository and
-  then a bump of the pin here. Running the fuzz targets in CI (a nightly job, non-blocking at
-  first) is a follow-up too.
+  then a bump of the pin here. The nightly fuzz run starts from the seeds each time; keeping the
+  corpus it grows between runs is a follow-up.

@@ -21,7 +21,8 @@ RUST_LOG         ?= info
         kind-cert-manager kind-openbao cluster-deploy cluster-undeploy cluster-smoke openbao-e2e \
         docs docs-serve docs-clean docs-linkcheck docs-reference docs-reference-check policy-lint openbao-dev openbao-dev-check \
         license-check scripts-secret-argv-check bundle-deps-check conformance conformance-check cargo-auditable release-binary release-version sbom-check grype-install vexctl-install python-tools vex-evidence vex-evidence-test vex-assemble vex-review vex-review-test dependabot-classify dependabot-classify-test image-scan image-gate release-manifest release-manifest-sign release-manifest-test release-tests release-binary-assets release-binary-sign release-binary-assets-test set-version set-version-test release-version-test image-tag-test image-version-check image-version-check-test release-assets-check release-assets-check-test admission-manifest admission-manifest-test \
-        ci-code-changed-test workflow-gates-check workflow-gates-test toolchain-pinned-check toolchain-pinned-test sast-gate sast-gate-test image-sign image-tag fuzz-smoke
+        ci-code-changed-test workflow-gates-check workflow-gates-test toolchain-pinned-check toolchain-pinned-test sast-gate sast-gate-test image-sign image-tag fuzz-smoke \
+        fuzz-install fuzz-seeds fuzz-seeds-test
 
 help: ## Show this help
 	@echo 'Usage: make [target] [VAR=value ...]'
@@ -767,17 +768,56 @@ sast-gate-test: ## Tests for the SARIF gate: an error-level result fails, a warn
 # cargo-fuzz targets for what reads untrusted bytes: the envelope parser and verifier, the
 # payload checks behind a valid signature, JCS, and the floor file. fuzz/ is its own crate,
 # outside the workspace, and needs a nightly toolchain (libFuzzer's sanitizer flags) and
-# `cargo install cargo-fuzz`. A short smoke run of each target:
-FUZZ_TARGETS ?= verify_envelope verify_signed_payload jcs_canonicalize floor_file
-FUZZ_SECONDS ?= 30
-FUZZ_TOOLCHAIN ?= nightly
+# cargo-fuzz, both at a pinned version: `make fuzz-install`. The Fuzz workflow runs the same target
+# briefly on a pull request and longer every night.
+FUZZ_TARGETS       ?= verify_envelope verify_signed_payload jcs_canonicalize floor_file
+FUZZ_SECONDS       ?= 30
+FUZZ_TOOLCHAIN     ?= nightly-2026-12-28
+CARGO_FUZZ_VERSION ?= 0.13.2
+# 1 keeps a crash's input out of the output. CI sets it: its logs are public, and a crash is a
+# private report first (SECURITY.md).
+FUZZ_QUIET         ?=
 
-fuzz-smoke: ## Run each cargo-fuzz target for FUZZ_SECONDS (needs a nightly toolchain and cargo-fuzz)
-	@command -v cargo-fuzz >/dev/null || { echo "fuzz-smoke: cargo install cargo-fuzz first"; exit 1; }
-	@cd fuzz && for t in $(FUZZ_TARGETS); do \
+fuzz-install: ## Install the pinned nightly toolchain and cargo-fuzz for fuzz-smoke
+	@rustup toolchain install $(FUZZ_TOOLCHAIN) --profile minimal --no-self-update
+	@[ "$$(cargo fuzz --version 2>/dev/null)" = "cargo-fuzz $(CARGO_FUZZ_VERSION)" ] || \
+	  cargo install cargo-fuzz --version $(CARGO_FUZZ_VERSION) --locked --force
+
+fuzz-seeds: ## Write the seed corpora under fuzz/corpus from the conformance vectors
+	@python3 scripts/fuzz_seeds.py crates/sandboxpolicy-bundle/conformance fuzz/corpus
+
+fuzz-seeds-test: ## Tests for the seed writer: every target seeded, a whole hybrid envelope included
+	@cd scripts && python3 -m unittest -q test_fuzz_seeds
+
+# Builds with the workspace's own Cargo.lock, so what is fuzzed is what ships. The targets then run
+# side by side, one core each, and every one runs its full time whatever the others find.
+fuzz-smoke: fuzz-seeds ## Run every cargo-fuzz target for FUZZ_SECONDS, side by side (make fuzz-install first)
+	@command -v cargo-fuzz >/dev/null || { echo "fuzz-smoke: make fuzz-install first"; exit 1; }
+	@cp Cargo.lock fuzz/Cargo.lock
+	@cd fuzz && for t in $(FUZZ_TARGETS); do cargo +$(FUZZ_TOOLCHAIN) fuzz build "$$t" || exit 1; done
+	@mkdir -p fuzz/logs; cd fuzz; pids=""; \
+	for t in $(FUZZ_TARGETS); do \
 	  echo "fuzz-smoke: $$t for $(FUZZ_SECONDS)s"; \
-	  cargo +$(FUZZ_TOOLCHAIN) fuzz run "$$t" -- -max_total_time=$(FUZZ_SECONDS) || exit 1; \
-	done
+	  cargo +$(FUZZ_TOOLCHAIN) fuzz run "$$t" -- -max_total_time=$(FUZZ_SECONDS) > "logs/$$t.log" 2>&1 & \
+	  pids="$$pids $$t:$$!"; \
+	done; \
+	rc=0; \
+	for p in $$pids; do \
+	  t=$${p%%:*}; \
+	  if wait "$${p##*:}"; then \
+	    echo "fuzz-smoke: $$t ok, $$(grep -E '^Done [0-9]+ runs' "logs/$$t.log")"; \
+	  else \
+	    rc=1; \
+	    echo "fuzz-smoke: $$t FAILED"; \
+	    if [ -n "$(FUZZ_QUIET)" ]; then \
+	      echo "  The input is not shown here: a crash is reported privately first (SECURITY.md)."; \
+	      echo "  Reproduce it locally: make fuzz-install fuzz-smoke FUZZ_TARGETS=$$t FUZZ_SECONDS=600"; \
+	    else \
+	      tail -40 "logs/$$t.log"; \
+	    fi; \
+	  fi; \
+	done; \
+	exit $$rc
 
 # ----- kind ------------------------------------------------------------------
 
