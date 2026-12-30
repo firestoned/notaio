@@ -45,7 +45,7 @@ fn ceiling() -> ExposureCeiling {
             audiences: vec![],
             egress_hosts: vec![],
             tools: vec![],
-            profiles: vec![],
+            profiles: vec!["hardened".into()],
             max_lease_seconds: u32::MAX,
             approvals: vec![Approval {
                 role: Role::Security,

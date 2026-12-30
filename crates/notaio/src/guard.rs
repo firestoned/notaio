@@ -86,8 +86,8 @@ fn access_rank(a: Access) -> u8 {
 }
 
 /// Whether the ceiling covers the compiled content, recomputed from the content alone: a Security
-/// approval with a reference (ADR-0056); the profile listed, or with none listed not `LabOnly` (ADR-0048); every audience in
-/// the ceiling with no more access, no longer a token and only approved endpoints, classified
+/// approval with a reference (ADR-0056); the profile listed (ADR-0048); every audience in the
+/// ceiling with no more access, no longer a token and only approved endpoints, classified
 /// `LabOnly` under a `LabOnly` profile, and carrying only read rules under an approved `Read`;
 /// every egress host and tool approved; the lease no longer. What needs an audience's definition
 /// (the definition half of L014, an empty `rules` under `Read`) stays the evaluator's.
@@ -101,12 +101,7 @@ fn covered(c: &Coverage<'_>) -> bool {
     {
         return false;
     }
-    let profile_ok = if ceiling.profiles.is_empty() {
-        c.profile_scope != DataScope::LabOnly
-    } else {
-        ceiling.profiles.contains(&content.profile.name)
-    };
-    if !profile_ok {
+    if !ceiling.profiles.contains(&content.profile.name) {
         return false;
     }
     let audiences_ok = content.audiences.iter().all(|a| {

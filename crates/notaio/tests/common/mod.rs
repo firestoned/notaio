@@ -156,6 +156,7 @@ pub fn hardened_ceiling(policy: &str, namespace: &str) -> Value {
             "audiences": [
                 { "name": "internal-git", "access": "Read", "maxTtlSeconds": 300 }
             ],
+            "profiles": ["hardened"],
             "egressHosts": [],
             "tools": [],
             "maxLeaseSeconds": 14400,

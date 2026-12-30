@@ -52,7 +52,7 @@ Checked by the controller and by `notaio lint`, from `crates/sandboxpolicy-core/
 | `L043` | A policy, audience, grant or ceiling list longer than its bound: 32 audiences or rules, 16 endpoints, headers or approvals, 32 scopes, 64 groups, egress entries or tools; a ceiling's audiences, egress hosts and tools five times the policy's, and 16 profiles |
 | `L044` | A grant with `access: Read` and a rule that does not read (`GET`, `HEAD`, or `POST` to a path ending in `/git-upload-pack`, a git fetch), or with no rules where they do not resolve to such rules of its definition |
 | `L045` | A ceiling serial (`sandbox.firestoned.io/ceiling-serial`) that is not a decimal integer from 1 to 2^53 - 1 |
-| `L046` | A policy whose profile its ceiling does not list, or a LabOnly profile under a ceiling that lists none (with none listed, any other profile is a warning, it publishes) |
+| `L046` | A policy whose profile its ceiling does not list; a ceiling that lists none approves none |
 | `L048` | An approval reference, on a grant or a ceiling, that is not an `https://` link with one spelling (a lowercase host name, no user information, a path with no empty, `.` or `..` segment, no `%` escape, at most 512 bytes), or outside the operator's allowed prefixes |
 
 ## Input rules

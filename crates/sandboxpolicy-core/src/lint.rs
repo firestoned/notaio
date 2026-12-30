@@ -46,7 +46,7 @@
 //! | L043 | A policy, audience, grant or ceiling list longer than its bound: 32 audiences or rules, 16 endpoints, headers or approvals, 32 scopes, 64 groups, egress entries or tools; a ceiling's audiences, egress hosts and tools five times the policy's, and 16 profiles |
 //! | L044 | A grant with `access: Read` and a rule that does not read (`GET`, `HEAD`, or `POST` to a path ending in `/git-upload-pack`, a git fetch), or with no rules where they do not resolve to such rules of its definition |
 //! | L045 | A ceiling serial (`sandbox.firestoned.io/ceiling-serial`) that is not a decimal integer from 1 to 2^53 - 1 |
-//! | L046 | A policy whose profile its ceiling does not list, or a `LabOnly` profile under a ceiling that lists none (with none listed, any other profile is a warning, it publishes) |
+//! | L046 | A policy whose profile its ceiling does not list; a ceiling that lists none approves none |
 //! | L048 | An approval reference, on a grant or a ceiling, that is not an `https://` link with one spelling (a lowercase host name, no user information, a path with no empty, `.` or `..` segment, no `%` escape, at most 512 bytes), or outside the operator's allowed prefixes |
 //!
 //! L022 to L029 and the definition half of L014 are ADR-0020's, and apply only once the platform
@@ -235,7 +235,7 @@ pub const RULES: &[(&str, &str)] = &[
     ),
     (
         "L046",
-        "A policy whose profile its ceiling does not list, or a LabOnly profile under a ceiling that lists none (with none listed, any other profile is a warning, it publishes)",
+        "A policy whose profile its ceiling does not list; a ceiling that lists none approves none",
     ),
     (
         "L048",
@@ -1315,47 +1315,27 @@ pub fn ceiling_serial(ceiling: &ExposureCeiling) -> Result<Option<u64>, Finding>
         })
 }
 
-/// L046 (ADR-0048): does the approved `ceiling` approve the policy's `profile`, whose data scope is
-/// `scope`? Listed, the profile must be in the list. With none listed, a `LabOnly` profile is
-/// refused, since it turns the sensitive-data leg of L003 off and only Security naming it may do
-/// that, and any other profile is a warning that asks for the list. `None` is L015's.
-pub fn lint_ceiling_profile(
-    ceiling: Option<&ExposureCeilingSpec>,
-    profile: &str,
-    scope: DataScope,
-) -> Vec<Finding> {
+/// L046 (ADR-0048): does the approved `ceiling` approve the policy's `profile`? Only by listing it:
+/// a ceiling that lists none approves none, as one with no audiences approves no audience. The
+/// profile sets every knob the policy starts from, so it is Security's to name. `None` is L015's.
+pub fn lint_ceiling_profile(ceiling: Option<&ExposureCeilingSpec>, profile: &str) -> Vec<Finding> {
     let Some(c) = ceiling else {
         return Vec::new();
     };
-    if !c.profiles.is_empty() {
-        if c.profiles.iter().any(|p| p == profile) {
-            return Vec::new();
-        }
-        return vec![Finding::err(
-            "L046",
-            "profiles",
-            format!(
-                "the ceiling does not approve profile {profile:?}: it lists {}",
-                c.profiles.join(", ")
-            ),
-        )];
+    if c.profiles.iter().any(|p| p == profile) {
+        return Vec::new();
     }
-    if scope == DataScope::LabOnly {
-        return vec![Finding::err(
-            "L046",
-            "profiles",
-            format!(
-                "profile {profile:?} is LabOnly, and the ceiling lists no profiles: a LabOnly profile needs the ceiling to name it"
-            ),
-        )];
-    }
-    vec![Finding::warn(
-        "L046",
-        "profiles",
+    let message = if c.profiles.is_empty() {
         format!(
-            "the ceiling lists no profiles, so it approves {profile:?} without naming it: list the profiles it approves"
-        ),
-    )]
+            "the ceiling lists no profiles, so it does not approve {profile:?}: list the profiles it approves"
+        )
+    } else {
+        format!(
+            "the ceiling does not approve profile {profile:?}: it lists {}",
+            c.profiles.join(", ")
+        )
+    };
+    vec![Finding::err("L046", "profiles", message)]
 }
 
 /// Is `exposure` covered by the approved `ceiling` (ADR-0007)? Every exposed audience must be in

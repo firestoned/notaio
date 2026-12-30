@@ -42,6 +42,7 @@ spec:
     - name: internal-git
       access: Read
       maxTtlSeconds: 300
+  profiles: [hardened]
   egressHosts: []
   tools: []
   maxLeaseSeconds: 14400

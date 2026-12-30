@@ -68,6 +68,7 @@ fn ceiling(name: &str, ns: &str, tool: &str) -> Value {
                 { "name": "internal-git", "access": "Read", "maxTtlSeconds": 300,
                   "endpoints": ["git.foo.io:443"] }
             ],
+            "profiles": ["hardened"],
             "egressHosts": [],
             "tools": [tool],
             "maxLeaseSeconds": 14400,
