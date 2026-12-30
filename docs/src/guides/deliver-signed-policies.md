@@ -180,8 +180,12 @@ Then close what the serial does not cover, in the registry, where nothing in eit
 
 1. Limit write access to both packages to the publishing workflow. Nobody's personal token needs
    to push to them.
-2. Make the content tags immutable, so a digest, once tagged, keeps its tag.
-3. Alert when `latest` resolves to a new digest without a matching publish run.
+2. Make the content tags immutable, so a digest, once tagged, keeps its tag, where the registry
+   offers it. Where it does not, read the source commit from the artifact's own revision
+   annotation, which the signature covers, never from its tag.
+3. On a schedule, compare `latest` with what the default branch published last, and alert when they
+   differ: a digest from an older commit, from a commit that is not on the branch, or without CI's
+   signature.
 
 The `policies` artifact has no serial: a rollback of it can bring back an older policy or remove a
 newer one, but never past the current ceilings. The registry steps above are what protect it.
