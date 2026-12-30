@@ -228,13 +228,14 @@ something the controller does not produce yet, the controller moves first.
 | v0.13.0 to v0.15.0 | v0.15.1 | none | Nothing: no CRD, signed byte or API change |
 | v0.13.0 to v0.15.1 | v0.16.0 | none | OpenBao policy allows `read` on both transit keys; `notaio lint` from v0.16.0 passes on the policy repository; no grant past its cap from creation; the CRDs from v0.16.0 applied first |
 | v0.13.0 to v0.16.0 | v0.17.0 | none | Everything the v0.16.0 row lists; `notaio lint` from v0.17.0 passes (every approval reference an `https://` link); the admission manifest applied after the controller, on kubelets that authenticate as `system:node:<node>` |
+| v0.13.0 to v0.17.0 | v0.18.0 | none | Everything the v0.17.0 row lists, unless already done; `notaio lint` from v0.18.0 passes (every ceiling lists its `profiles`) |
 
 The notes for each release, below, say why each stop exists.
 
 From v0.13.0, an upgrade changes no signature and no bundle schema until an author uses a new
 field. v0.14.0 changes only the bundle crate, so a controller on v0.13.0 can go straight to
-v0.15.0, v0.15.1, v0.16.0 or v0.17.0. Consumers keep their pins and verify the new controller's bundles
-unchanged. A consumer moves its pin on its own schedule, with the code changes its release notes
+v0.15.0 or any later release up to v0.18.0. Consumers keep their pins and verify the new
+controller's bundles unchanged. A consumer moves its pin on its own schedule, with the code changes its release notes
 list.
 
 ### Upgrade a running controller
@@ -334,7 +335,10 @@ ConfigMap's annotation.
     then notaio.
 
 !!! warning "Upgrading to v0.18.0"
-    Do the first step before the controller moves. No signed byte changes.
+    Coming from v0.17.0, the steps below are what changed. Coming from v0.16.0 or earlier, do
+    every step of "Upgrading to v0.17.0" below first, with v0.18.0's manifests and `notaio lint`.
+    Do the first step here before the controller moves. No signed byte changes, and nothing
+    changes for consumers: the bundle crate is v0.17.0's.
 
     1. **Every ceiling lists its profiles.** A ceiling with no `profiles` now approves none
        (`L046`): its policy publishes nothing new, and its last bundle runs out within one

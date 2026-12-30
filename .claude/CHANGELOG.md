@@ -2,6 +2,47 @@
 
 Newest first. Every entry carries `**Author:**` (`update-changelog` skill).
 
+## [2026-12-29 21:00] - Release v0.18.0
+
+**Author:** Erick Bourgeois
+
+### Changed
+- Workspace version 0.18.0 (`Cargo.toml`, `Cargo.lock`); the consume-a-bundle guide pins v0.18.0
+  and says a pin on v0.17.0 moves with no code change.
+- `docs/src/guides/install.md`: an upgrade-table row (v0.13.0 to v0.17.0 go straight to v0.18.0),
+  and the "Upgrading to v0.18.0" warning says which earlier notes still apply.
+
+### Why
+A minor release, not v0.17.1: #211 makes a ceiling with no `profiles` approve none (L046, ADR-0048
+amended), which v0.17.0 let publish with a warning. It also carries the watch on published bundles
+(ADR-0060) and the fuzz targets in CI (ADR-0046), and the link checker's lockfile (#210).
+
+Consumers: `sandboxpolicy-bundle` and `sandboxpolicy-types`, the conformance vectors included, are
+v0.17.0's apart from the version number. mediatore pins v0.17.0 and needs no change. No
+`Derived from` copy exists to check against RustSec (ADR-0035).
+
+VEX review (`.claude/rules/vex-review.md`, release prep): the base tag
+`gcr.io/distroless/cc-debian13:nonroot` still resolves to
+`sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd`, the digest on the
+`FROM` line. The Build run on `main` at 2b13b12 (2026-12-30 UTC) reviewed the image it pushed,
+`sha256:27552f5ea44fcb6630f5cbd0c12d79ea753067dc23809fd53b8de0745f40ac9a`: 5 statements, 0 stale,
+0 covering a finding that has a fix, and the fixable High and Critical gate passed. Nothing bumped,
+removed or added.
+
+### Tests
+On the build host: the full gate (`lint`, `test`, `manifests-check`, `docs-reference-check`,
+`bundle-deps-check`, `conformance-check`, `air-check`, `toolchain-pinned-check`,
+`workflow-gates-check`, `fuzz-seeds-test`, `license-check`) and `release-tests`: 820 tests passed,
+none failed. On the workstation: the docs build (strict); gitleaks clean. Every workflow on `main`
+at 2b13b12 passed, e2e included.
+
+### Impact
+- [x] Breaking change (CRD schema, bundle schema, public API): L046, as above; no schema change.
+- [x] Requires cluster rollout (CRDs, profiles or controller): list `profiles` on every ceiling
+  before the controller moves; apply the `notaio-bundles` Role in each policy namespace.
+- [ ] Config or examples change only
+- [ ] Documentation only
+
 ## [2026-12-29 16:30] - A ceiling must name its profiles; published bundles are watched; fuzzing runs in CI
 
 **Author:** Erick Bourgeois
